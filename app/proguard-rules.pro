@@ -56,11 +56,6 @@
 }
 #----------------- PersistentCookieJar End ----------------------------
 
-#----------------- Bugly Start ----------------------------
--dontwarn com.tencent.bugly.**
--keep public class com.tencent.bugly.**{*;}
-#----------------- Bugly End ----------------------------
-
 #----------------- Jsoup Start ----------------------------
 -keeppackagenames org.jsoup.nodes
 -keep class org.jsoup.**
@@ -90,18 +85,6 @@
 
 ##---------------End: proguard configuration for Gson  ----------
 -keep class android.support.v7.widget.SearchView { *; }
-##END
-
-## WEIXIN
--keep class com.tencent.mm.opensdk.** {
-   *;
-}
--keep class com.tencent.wxop.** {
-   *;
-}
--keep class com.tencent.mm.sdk.** {
-   *;
-}
 ##END
 
 ## eventbus START
@@ -182,14 +165,6 @@
 # Logger library
 -keep class com.orhanobut.logger.** { *; }
 -dontwarn com.orhanobut.logger.**
-
-# Flurry Analytics (referenced in CLAUDE.md)
--keep class com.flurry.** { *; }
--dontwarn com.flurry.**
-
-# Sentry (referenced in CLAUDE.md) 
--keep class io.sentry.** { *; }
--dontwarn io.sentry.**
 
 # Keep only essential application classes (allow most classes to be obfuscated)
 -keep class me.ghui.v2er.BuildConfig { *; }

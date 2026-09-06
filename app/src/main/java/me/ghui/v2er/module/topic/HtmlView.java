@@ -18,13 +18,13 @@ import com.bumptech.glide.load.engine.GlideException;
 import com.bumptech.glide.request.RequestListener;
 import com.bumptech.glide.request.target.Target;
 
+import org.json.JSONObject;
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
 import org.jsoup.nodes.Element;
 import org.jsoup.select.Elements;
 
 import java.io.File;
-import java.net.URLEncoder;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -75,9 +75,10 @@ public class HtmlView extends WebView {
         settings.setLayoutAlgorithm(WebSettings.LayoutAlgorithm.SINGLE_COLUMN);
         settings.setLoadWithOverviewMode(true);
         settings.setUseWideViewPort(true);
+        // 离线图片机制依赖 file 访问：占位图指向 file:///android_asset/...，
+        // 下载完成后经 reloadImg 回填 file:///data/... 本地路径
         settings.setAllowFileAccess(true);
         settings.setTextZoom(100);
-        settings.setAllowUniversalAccessFromFileURLs(true);
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
         setWebViewClient(new V2exWebViewClient());
         setVerticalScrollBarEnabled(false);
@@ -101,6 +102,14 @@ public class HtmlView extends WebView {
         float fontSize = FontSizeUtil.getHtmlFontSize();
         String params = isDark + ", " + "'" + fontSize + "px" + "'";
         return html.replace("{INJECT_PARAMS}", params);
+    }
+
+    /**
+     * JS 调用参数必须经 JSON 转义：url/localPath 来自帖子内容（不可信），
+     * 直接字符串拼接会逃逸出 reloadImg 调用执行任意 JS
+     */
+    private static String jsArg(String raw) {
+        return JSONObject.quote(raw == null ? "" : raw);
     }
 
     /**
@@ -184,7 +193,7 @@ public class HtmlView extends WebView {
                             public boolean onLoadFailed(@Nullable GlideException e, Object model, Target<File> target, boolean isFirstResource) {
                                 // TODO: 2018/12/23 click load again
                                 String localPath = "file:///android_asset/html/image_holder_failed.png";
-                                HtmlView.this.loadUrl("javascript:reloadImg(" + "'" + url + "'" + "," + "'" + localPath + "'" + ");");
+                                HtmlView.this.loadUrl("javascript:reloadImg(" + jsArg(url) + "," + jsArg(localPath) + ");");
                                 Voast.debug("load image failed");
                                 return false;
                             }
@@ -214,9 +223,7 @@ public class HtmlView extends WebView {
                                             @Override
                                             public void onConsume(String localPath) {
                                                 L.d("reload image: " + localPath);
-                                                String encodeUrl = URLEncoder.encode(url);
-                                                String js = "javascript:reloadImg(" + "'" + encodeUrl + "'" + "," + "'" + localPath + "'" + ");";
-                                                HtmlView.this.loadUrl(js);
+                                                HtmlView.this.loadUrl("javascript:reloadImg(" + jsArg(url) + "," + jsArg(localPath) + ");");
                                             }
                                         });
                                 return false;

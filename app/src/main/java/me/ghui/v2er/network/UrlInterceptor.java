@@ -71,7 +71,7 @@ public class UrlInterceptor {
         }
         String host = uri.getHost();
         if (Check.isEmpty(host)) return false;
-        if (!forchOpenedInWebview && !host.contains(Constants.HOST_NAME)) {
+        if (!forchOpenedInWebview && !isV2exHost(host)) {
             // 1. 外站
             boolean useBuiltinBrowser = Pref.readBool(R.string.pref_key_use_builtin_browser);
             if (useBuiltinBrowser) {
@@ -96,12 +96,13 @@ public class UrlInterceptor {
             return true;
         }
 
-        // 2. 内站
-        if (url.contains("/t/")) {
+        // 2. 内站（严格 host 白名单 + path 前缀判断，子串匹配会放过 v2ex.com.evil.com 之类域名）
+        String path = uri.getPath() == null ? "" : uri.getPath();
+        if (path.startsWith("/t/")) {
             //topic link
             TopicActivity.open(url, context);
             result = true;
-        } else if (url.contains("/go/")) {
+        } else if (path.startsWith("/go/")) {
             //node link
             int page;
             try {
@@ -112,7 +113,7 @@ public class UrlInterceptor {
             }
             NodeTopicActivity.open(url, page, context);
             result = true;
-        } else if (url.contains("/member/")) {
+        } else if (path.startsWith("/member/")) {
             //user page
             String userName = UriUtils.getLastSegment(url);
             L.d("userName: " + userName);
@@ -131,6 +132,10 @@ public class UrlInterceptor {
         return result;
     }
 
+
+    private static boolean isV2exHost(String host) {
+        return host.equals(Constants.HOST_NAME) || host.endsWith("." + Constants.HOST_NAME);
+    }
 
     /**
      * @param url

@@ -92,8 +92,13 @@ public class APIService {
                     .retryOnConnectionFailure(true)
                     .addInterceptor(new ConfigInterceptor());
             if (BuildConfig.DEBUG) {
-                builder.addInterceptor(new HttpLoggingInterceptor(L::v)
-                        .setLevel(HttpLoggingInterceptor.Level.BODY));
+                HttpLoggingInterceptor logging = new HttpLoggingInterceptor(L::v);
+                logging.setLevel(HttpLoggingInterceptor.Level.BODY);
+                // 会话凭据不落日志
+                logging.redactHeader("Cookie");
+                logging.redactHeader("Set-Cookie");
+                logging.redactHeader("Authorization");
+                builder.addInterceptor(logging);
             }
             sHttpClient = builder.build();
         }

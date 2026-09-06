@@ -25,7 +25,8 @@ fastlane/*.json
 # Bundle
 vendor/bundle/
 .bundle/
-Gemfile.lockfastlane/node_modules/
+Gemfile.lock
+fastlane/node_modules/
 
 # Documentation
 .doc/

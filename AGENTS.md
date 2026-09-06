@@ -178,14 +178,10 @@ org.gradle.jvmargs=--add-exports=java.base/sun.nio.ch=ALL-UNNAMED
 
 ## Third-Party Services
 
-### Sentry Crash Reporting
-- Configuration: `sentry.properties`
-- DSN configured in app
-- Automatic crash and error reporting
-
-### Flurry Analytics
-- Configuration: `app/flurry.config`
-- Analytics tracking for user engagement
+The upstream app shipped Sentry and Flurry integrations, but neither SDK is a
+dependency of this fork anymore (`sentry.properties` and `app/flurry.config`
+have been removed from the repository). There is currently no analytics or
+crash reporting SDK in the build.
 
 ## Development Guidelines
 

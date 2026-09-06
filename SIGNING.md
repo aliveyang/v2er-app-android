@@ -1,55 +1,59 @@
 # Signing Configuration
 
-This document explains how to set up signing for the V2er Android app.
+This document describes how signing works for the V2er Android fork.
 
-## CI/CD Signing (GitHub Actions)
+## Current Scheme: Committed Fork Signing Key
 
-The release pipeline uses GitHub secrets as the single source of truth for signing:
+This fork uses a **committed public signing key** so that GitHub Releases can
+publish installable APKs without repository secrets, and so that fork builds
+can upgrade over earlier fork builds:
 
-1. **KEYSTORE_BASE64**: Base64-encoded keystore file (the only source for the keystore)
-2. **KEYSTORE_PASSWORD**: Password for the keystore
-3. **KEY_PASSWORD**: Password for the signing key
-4. **KEY_ALIAS**: Alias of the signing key
+- Keystore file: `app/keystore.jks` (committed to the repository)
+- Key alias: `v2er-fork`
+- Store/key password fallback: `v2er-fork-signing` (see `app/build.gradle`)
+- Release APK certificate SHA-256:
+  `5e61dc7f6ff91f79f9cb5a7023800b8ab01c4cdb69b3f34988c73b3e1540af60`
 
-The pipeline will:
-1. Decode the keystore from the KEYSTORE_BASE64 secret
-2. Place it temporarily as `app/keystore.jks`
-3. Build signed APK/AAB files
-4. Clean up the keystore file after building
+`KEYSTORE_PASSWORD`, `KEY_ALIAS`, and `KEY_PASSWORD` environment variables may
+override the fallback values, but do not change them for normal fork releases.
+
+### Security Implications (read this)
+
+- The keystore and its password are **public by design**. Anyone can build an
+  APK signed with the same certificate.
+- This means the signature does **not** provide tamper-evidence or publisher
+  verification for fork builds. Only trust APKs taken from the official
+  GitHub Releases page of this repository.
+- Keeping the key stable is required so new fork builds can install over
+  previous ones; rotating it would break upgrades for existing users.
+- If a device has the upstream/Play Store app installed, uninstall it before
+  installing this fork (same package name, different signing certificate).
+- The `.gitignore` excludes `*.jks`/`*.keystore` except `app/keystore.jks`
+  (`!app/keystore.jks`), which is intentional.
+
+## CI/CD (GitHub Actions)
+
+- `release.yml` builds signed APKs with the committed fork key (secrets, if
+  present, override the fallback credentials).
+- `fastlane-deploy.yml` (Google Play) additionally supports a
+  `KEYSTORE_BASE64` secret: it decodes the keystore to a temporary location
+  for the build and removes it afterwards. This is optional; without the
+  secret the committed key is used.
 
 ## Local Development
 
-For local development, use the debug build variant which uses Android's default debug keystore:
+For local development, use the debug build variant which uses Android's
+default debug keystore:
 
 ```bash
 ./gradlew assembleDebug
 ```
 
-If you need to test release builds locally:
-1. Obtain the base64-encoded keystore from the project maintainer
-2. Decode it and place it as `app/keystore.jks`:
-   ```bash
-   echo "$KEYSTORE_BASE64" | base64 --decode > app/keystore.jks
-   ```
-3. Set environment variables:
-   ```bash
-   export GHUI_KEYSTORE_PASSWORD="your-keystore-password"
-   export GHUI_KEY_PASSWORD="your-key-password"
-   export GHUI_KEY_ALIAS="your-key-alias"  # Optional, defaults to "ghui"
-   ```
-4. Build the release variant:
-   ```bash
-   ./gradlew assembleRelease
-   ```
-5. **Important**: Remove the keystore file after building:
-   ```bash
-   rm app/keystore.jks
-   ```
+Release builds work out of the box with the committed key:
 
-## Security Notes
+```bash
+./gradlew assembleRelease
+```
 
-- The keystore is ONLY stored as a base64-encoded GitHub secret
-- Never commit keystore files to the repository
-- Always clean up temporary keystore files after use
-- The `.gitignore` file excludes all `.jks` and `.keystore` files
-- For production releases, always use the GitHub Actions release pipeline
+Set `KEYSTORE_PASSWORD` / `KEY_ALIAS` / `KEY_PASSWORD` only if you need to
+sign with a different key.
