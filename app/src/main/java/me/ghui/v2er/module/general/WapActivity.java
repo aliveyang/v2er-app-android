@@ -198,7 +198,9 @@ public class WapActivity extends BaseActivity {
     }
 
     protected void onWapReceivedSslError(SslErrorHandler sslErrorHandler, SslError error) {
-
+        // 证书错误必须显式拒绝，避免 WebView 证书校验进入未定义状态
+        sslErrorHandler.cancel();
+        hideLoading();
     }
 
     protected boolean checkIntercept(String currentUrl) {

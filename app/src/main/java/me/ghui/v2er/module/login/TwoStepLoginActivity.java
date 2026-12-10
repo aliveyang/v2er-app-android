@@ -9,8 +9,6 @@ import android.text.TextWatcher;
 import android.widget.Button;
 
 
-import org.jsoup.helper.StringUtil;
-
 import java.util.HashMap;
 import java.util.Map;
 
@@ -45,6 +43,7 @@ public class TwoStepLoginActivity extends BaseActivity implements ClipboardManag
     Button mPositiveBtn;
     private String mOnce;
     private ClipboardManager mClipboardManager;
+    private boolean mMonitoringClipboard;
 
     public static void open(String once, Context context) {
         Navigator.from(context)
@@ -136,17 +135,28 @@ public class TwoStepLoginActivity extends BaseActivity implements ClipboardManag
     }
 
     private void startMonitor() {
+        if (mMonitoringClipboard) return;
         if (mClipboardManager == null) {
             mClipboardManager = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
         }
+        if (mClipboardManager == null) return;
         mClipboardManager.addPrimaryClipChangedListener(this);
+        mMonitoringClipboard = true;
+    }
+
+    private void stopMonitor() {
+        if (mClipboardManager != null) {
+            mClipboardManager.removePrimaryClipChangedListener(this);
+        }
+        mMonitoringClipboard = false;
     }
 
     @Override
     public void onPrimaryClipChanged() {
         if (mClipboardManager.hasPrimaryClip()) {
             CharSequence text = mClipboardManager.getPrimaryClip().getItemAt(0).getText();
-            if (Check.notEmpty(text) && StringUtil.isNumeric(text.toString()) && text.length() == 6) {
+            String code = text == null ? "" : text.toString();
+            if (code.matches("[0-9]{6}")) {
                 mTextInputLayout.getEditText().setText(text);
                 mTextInputLayout.getEditText().setSelection(text.length());
             }
@@ -161,9 +171,7 @@ public class TwoStepLoginActivity extends BaseActivity implements ClipboardManag
             startMonitor();
             return;
         }
-        if (mClipboardManager != null) {
-            mClipboardManager.removePrimaryClipChangedListener(this);
-        }
+        stopMonitor();
 
         Map<String, String> map = new HashMap<>();
         map.put("once", mOnce);
@@ -191,5 +199,10 @@ public class TwoStepLoginActivity extends BaseActivity implements ClipboardManag
                 });
     }
 
+    @Override
+    protected void onDestroy() {
+        stopMonitor();
+        super.onDestroy();
+    }
 
 }

@@ -7,6 +7,8 @@ import androidx.annotation.Nullable;
 import android.view.Window;
 import android.view.WindowManager;
 
+import java.util.Locale;
+
 import me.ghui.v2er.R;
 import me.ghui.v2er.general.Navigator;
 import me.ghui.v2er.module.home.MainActivity;
@@ -49,11 +51,18 @@ public class RouteActivity extends Activity {
             return;
         }
 
-        switch (data.getScheme()) {
+        String scheme = data.getScheme();
+        if (scheme == null) {
+            Navigator.from(this).to(MainActivity.class).start();
+            return;
+        }
+        scheme = scheme.toLowerCase(Locale.ROOT);
+
+        switch (scheme) {
             case "https":
             case "http":
                 // TODO: 15/10/2017 black window when entered
-                UrlInterceptor.openWapPage(data.getPath(), this);
+                UrlInterceptor.openWapPage(data.toString(), this);
                 return;
             case "v2er":
                 v2erRoute(data);
@@ -62,7 +71,12 @@ public class RouteActivity extends Activity {
     }
 
     private void v2erRoute(Uri data) {
-        switch (data.getPath()) {
+        String path = data.getPath();
+        if (path == null) {
+            Navigator.from(this).to(MainActivity.class).start();
+            return;
+        }
+        switch (path) {
             case "/daily_hot":
                 Navigator.from(this).to(DailyHotShortcut.class).start();
                 break;

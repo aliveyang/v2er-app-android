@@ -12,10 +12,11 @@ function addClickToImg() {
 
 function reloadImg(original_img, localPath) {
 //    console.error(localPath);
-    var imgs = document.querySelectorAll("*[original_src='" + original_img + "']");
+    var imgs = document.getElementsByTagName("img");
     for (var i=0; i<imgs.length; i++) {
-        console.error(imgs[i]);
-        imgs[i].setAttribute("src", localPath);
+        if (imgs[i].getAttribute('original_src') === original_img) {
+            imgs[i].setAttribute("src", localPath);
+        }
     }
 }
 
@@ -24,3 +25,9 @@ function injectOnLoad(isDark, fontSize) {
     document.body.className += isDark ? 'dark ' : ' ';
     document.body.style.fontSize = fontSize;
 }
+
+document.addEventListener('DOMContentLoaded', function () {
+    var body = document.body;
+    injectOnLoad(body.getAttribute('data-dark') === 'true',
+        body.getAttribute('data-font-size') || '16px');
+});

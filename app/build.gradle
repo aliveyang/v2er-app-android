@@ -125,6 +125,7 @@ dependencies {
     implementation 'me.ghui:Fruit:1.0.4'
     implementation 'me.ghui:fruit-converter-retrofit:1.0.5'
     implementation 'me.ghui:global-retrofit-converter:1.0.2'
+    implementation 'org.jsoup:jsoup:1.24.1'
     // Using JitPack version of RecyclerView-FlexibleDivider (maintained fork)
     implementation 'com.github.mazenrashed:RecyclerView-FlexibleDivider:1.5.0'
     implementation 'com.davemorrissey.labs:subsampling-scale-image-view:3.10.0'

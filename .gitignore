@@ -13,6 +13,10 @@
 keystore.jks
 !app/keystore.jks
 
+# Service credentials
+sentry.properties
+app/flurry.config
+
 # Fastlane
 fastlane/report.xml
 fastlane/Preview.html

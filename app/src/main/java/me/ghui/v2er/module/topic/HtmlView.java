@@ -22,6 +22,7 @@ import org.json.JSONObject;
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
 import org.jsoup.nodes.Element;
+import org.jsoup.safety.Safelist;
 import org.jsoup.select.Elements;
 
 import java.io.File;
@@ -29,6 +30,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import io.reactivex.Observable;
+import okhttp3.HttpUrl;
 import me.ghui.v2er.util.Assets;
 import me.ghui.v2er.util.Check;
 import me.ghui.v2er.BuildConfig;
@@ -48,6 +50,14 @@ import me.ghui.v2er.util.Voast;
 import okio.Okio;
 
 public class HtmlView extends WebView {
+    private static final String BASE_URL = "https://www.v2ex.com";
+    private static final String[] ALLOWED_IFRAME_HOSTS = {
+            "youtube.com", "youtube-nocookie.com", "youtu.be", "vimeo.com",
+            "bilibili.com", "v.qq.com", "youku.com", "acfun.cn", "douyin.com",
+            "tiktok.com", "spotify.com", "music.163.com", "soundcloud.com"
+    };
+    private static final Safelist CONTENT_SAFELIST = buildContentSafelist();
+
     private List<String> mImgs = new ArrayList<>();
     private OnHtmlRenderListener onHtmlRenderListener;
 
@@ -78,8 +88,12 @@ public class HtmlView extends WebView {
         // 离线图片机制依赖 file 访问：占位图指向 file:///android_asset/...，
         // 下载完成后经 reloadImg 回填 file:///data/... 本地路径
         settings.setAllowFileAccess(true);
+        settings.setAllowContentAccess(false);
+        settings.setAllowFileAccessFromFileURLs(false);
+        settings.setAllowUniversalAccessFromFileURLs(false);
         settings.setTextZoom(100);
-        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
+        // 兼容模式保留历史 HTTP 图片，但拦截脚本/iframe 等主动混合内容
+        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
         setWebViewClient(new V2exWebViewClient());
         setVerticalScrollBarEnabled(false);
         addJavascriptInterface(new ImgClickJSInterface(), "imagelistener");
@@ -100,8 +114,8 @@ public class HtmlView extends WebView {
     private String injectParams(String html) {
         boolean isDark = DarkModelUtils.isDarkMode();
         float fontSize = FontSizeUtil.getHtmlFontSize();
-        String params = isDark + ", " + "'" + fontSize + "px" + "'";
-        return html.replace("{INJECT_PARAMS}", params);
+        return html.replace("{INJECT_DARK}", String.valueOf(isDark))
+                .replace("{INJECT_FONT_SIZE}", fontSize + "px");
     }
 
     /**
@@ -121,10 +135,13 @@ public class HtmlView extends WebView {
      */
     private String replaceImageSrc(String html) {
         mImgs.clear();
-        Document doc = Jsoup.parse(html);
+        String sanitized = Jsoup.clean(html, BASE_URL, CONTENT_SAFELIST);
+        Document doc = Jsoup.parseBodyFragment(sanitized, BASE_URL);
+        doc.outputSettings().prettyPrint(false);
+        filterIframes(doc);
         Elements es = doc.getElementsByTag("img");
         for (Element e : es) {
-            String imgUrl = UriUtils.checkSchema(e.attr("src"));
+            String imgUrl = UriUtils.checkSchema(e.absUrl("src"));
             if (Check.isEmpty(imgUrl)) {
                 continue;
             }
@@ -133,6 +150,59 @@ public class HtmlView extends WebView {
             e.attr("src", "file:///android_asset/html/image_holder_loading.gif");
         }
         return doc.body().html();
+    }
+
+    private static Safelist buildContentSafelist() {
+        return Safelist.relaxed()
+                .addTags("video", "source", "figure", "figcaption", "del", "ins",
+                        "mark", "table", "thead", "tbody", "tfoot", "tr", "th", "td",
+                        "hr", "iframe")
+                .addAttributes(":all", "class")
+                .addAttributes("span", "data-cfemail")
+                .addAttributes("a", "href", "title", "data-cfemail")
+                .addAttributes("img", "src", "alt", "title", "width", "height")
+                .addAttributes("video", "src", "controls", "poster", "width", "height")
+                .addAttributes("source", "src", "type")
+                .addAttributes("td", "colspan", "rowspan")
+                .addAttributes("th", "colspan", "rowspan")
+                .addAttributes("iframe", "src", "width", "height", "allowfullscreen",
+                        "frameborder")
+                .addProtocols("a", "href", "http", "https", "mailto")
+                .addProtocols("img", "src", "http", "https")
+                .addProtocols("video", "src", "http", "https")
+                .addProtocols("video", "poster", "http", "https")
+                .addProtocols("source", "src", "http", "https")
+                .addProtocols("iframe", "src", "https")
+                .preserveRelativeLinks(true);
+    }
+
+    private static void filterIframes(Document doc) {
+        for (Element iframe : doc.getElementsByTag("iframe")) {
+            String src = iframe.attr("src");
+            if (src.indexOf('\\') >= 0) {
+                iframe.remove();
+                continue;
+            }
+            HttpUrl url = HttpUrl.parse(src);
+            if (url == null || !"https".equals(url.scheme())
+                    || !url.username().isEmpty() || !url.password().isEmpty()
+                    || !isAllowedIframeHost(url.host())) {
+                iframe.remove();
+                continue;
+            }
+            iframe.attr("src", url.toString());
+            iframe.attr("sandbox", "allow-scripts allow-same-origin allow-presentation");
+        }
+    }
+
+    private static boolean isAllowedIframeHost(String host) {
+        if (Check.isEmpty(host)) return false;
+        for (String allowed : ALLOWED_IFRAME_HOSTS) {
+            if (host.equals(allowed) || host.endsWith("." + allowed)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public interface OnHtmlRenderListener {
@@ -193,7 +263,7 @@ public class HtmlView extends WebView {
                             public boolean onLoadFailed(@Nullable GlideException e, Object model, Target<File> target, boolean isFirstResource) {
                                 // TODO: 2018/12/23 click load again
                                 String localPath = "file:///android_asset/html/image_holder_failed.png";
-                                HtmlView.this.loadUrl("javascript:reloadImg(" + jsArg(url) + "," + jsArg(localPath) + ");");
+                                HtmlView.this.evaluateJavascript("reloadImg(" + jsArg(url) + "," + jsArg(localPath) + ");", null);
                                 Voast.debug("load image failed");
                                 return false;
                             }
@@ -223,7 +293,7 @@ public class HtmlView extends WebView {
                                             @Override
                                             public void onConsume(String localPath) {
                                                 L.d("reload image: " + localPath);
-                                                HtmlView.this.loadUrl("javascript:reloadImg(" + jsArg(url) + "," + jsArg(localPath) + ");");
+                                                HtmlView.this.evaluateJavascript("reloadImg(" + jsArg(url) + "," + jsArg(localPath) + ");", null);
                                             }
                                         });
                                 return false;
@@ -233,7 +303,7 @@ public class HtmlView extends WebView {
         }
 
         private void addIMGClickListener() {
-            HtmlView.this.post(() -> HtmlView.this.loadUrl("javascript:addClickToImg()"));
+            HtmlView.this.post(() -> HtmlView.this.evaluateJavascript("addClickToImg()", null));
         }
 
     }
@@ -241,6 +311,16 @@ public class HtmlView extends WebView {
     private class ImgClickJSInterface {
         @JavascriptInterface
         public void openImage(int index, String[] imgs) {
+            if (imgs == null || imgs.length == 0 || imgs.length > 100
+                    || index < 0 || index >= imgs.length) {
+                return;
+            }
+            for (String img : imgs) {
+                if (img == null || img.length() > 2048
+                        || !(img.startsWith("https://") || img.startsWith("http://"))) {
+                    return;
+                }
+            }
             ImagesInfo imagesInfo = new ImagesInfo(index, imgs);
             GalleryActivity.open(imagesInfo, getContext());
         }
