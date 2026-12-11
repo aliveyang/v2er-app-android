@@ -35,12 +35,12 @@ jobs:
           fetch-depth: 0
 
       - name: Run Claude Code Review
-        uses: anthropics/claude-code-action@beta
+        uses: anthropics/claude-code-action@c3d45e8e941e1b2ad7b278c57482d9c5bf1f35b3 # v1.0.99
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           
           # Customize prompt based on review type
-          direct_prompt: |
+          prompt: |
             Please review PR #${{ inputs.pr_number }} with focus on:
             ${{ inputs.review_type == 'security-focused' && '- Security vulnerabilities and best practices' || 
                 inputs.review_type == 'performance-focused' && '- Performance optimizations and bottlenecks' ||
