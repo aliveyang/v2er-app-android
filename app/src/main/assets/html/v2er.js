@@ -7,7 +7,15 @@ function addClickToImg() {
         let index = urls.length;
         urls.push(original);
         imgs[i].onclick = function () {
-            window.imagelistener.openImage(index, urls);
+            var bridge = window.imagelistener;
+            if (!bridge) return;
+            if (typeof bridge.postMessage === 'function') {
+                bridge.postMessage(JSON.stringify({
+                    action: 'openImage',
+                    index: index,
+                    imgs: urls
+                }));
+            }
         };
     }
 }

@@ -3,21 +3,26 @@ package me.ghui.v2er.module.topic;
 import android.annotation.SuppressLint;
 import android.content.Context;
 import android.graphics.Bitmap;
+import android.net.Uri;
 import androidx.annotation.Nullable;
 import android.util.AttributeSet;
 import android.view.ViewGroup;
-import android.webkit.JavascriptInterface;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
+import androidx.webkit.WebMessageCompat;
+import androidx.webkit.WebViewCompat;
+import androidx.webkit.WebViewFeature;
+
 import com.bumptech.glide.load.DataSource;
 import com.bumptech.glide.load.engine.GlideException;
 import com.bumptech.glide.request.RequestListener;
 import com.bumptech.glide.request.target.Target;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
@@ -27,7 +32,9 @@ import org.jsoup.select.Elements;
 
 import java.io.File;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 
 import io.reactivex.Observable;
 import okhttp3.HttpUrl;
@@ -41,6 +48,7 @@ import me.ghui.v2er.module.gallery.GalleryActivity;
 import me.ghui.v2er.module.imgviewer.ImagesInfo;
 import me.ghui.v2er.network.BaseConsumer;
 import me.ghui.v2er.network.ImageNetworkGuard;
+import me.ghui.v2er.network.UrlInterceptor;
 import me.ghui.v2er.util.DarkModelUtils;
 import me.ghui.v2er.util.FontSizeUtil;
 import me.ghui.v2er.util.L;
@@ -97,7 +105,7 @@ public class HtmlView extends WebView {
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
         setWebViewClient(new V2exWebViewClient());
         setVerticalScrollBarEnabled(false);
-        addJavascriptInterface(new ImgClickJSInterface(), "imagelistener");
+        setupImageBridge();
         setBackgroundColor(DarkModelUtils.isDarkMode() ?
                 getContext().getResources().getColor(R.color.night_default_page_bg) :
                 getContext().getResources().getColor(R.color.default_page_bg));
@@ -109,7 +117,7 @@ public class HtmlView extends WebView {
         String container = Assets.getString("html/v2er.html", getContext());
         container = injectParams(container);
         formattedHtml = container.replace("{injecttedContent}", formattedHtml);
-        loadDataWithBaseURL("https://www.v2ex.com", formattedHtml, "text/html", "UTF-8", null);
+        loadDataWithBaseURL(BASE_URL, formattedHtml, "text/html", "UTF-8", BASE_URL);
     }
 
     private String injectParams(String html) {
@@ -170,11 +178,21 @@ public class HtmlView extends WebView {
         String value = element.attr(attr);
         if (Check.isEmpty(value)) return;
         String absolute = element.absUrl(attr);
-        if (Check.isEmpty(absolute) || !ImageNetworkGuard.isSafeUrl(absolute)) {
+        if (!isAllowedVideoUrl(absolute)) {
             element.removeAttr(attr);
         } else {
             element.attr(attr, absolute);
         }
+    }
+
+    private static boolean isAllowedVideoUrl(String value) {
+        HttpUrl url = HttpUrl.parse(value);
+        if (url == null || !"https".equals(url.scheme())
+                || !ImageNetworkGuard.isSafeUrl(url)) {
+            return false;
+        }
+        String host = url.host().toLowerCase(Locale.ROOT);
+        return UrlInterceptor.isV2exHost(host) || isAllowedIframeHost(host);
     }
 
     private static Safelist buildContentSafelist() {
@@ -203,11 +221,12 @@ public class HtmlView extends WebView {
 
     private static void filterIframes(Document doc) {
         for (Element iframe : doc.getElementsByTag("iframe")) {
-            String src = iframe.attr("src");
-            if (src.indexOf('\\') >= 0) {
+            String rawSrc = iframe.attr("src");
+            if (rawSrc.indexOf('\\') >= 0) {
                 iframe.remove();
                 continue;
             }
+            String src = iframe.absUrl("src");
             HttpUrl url = HttpUrl.parse(src);
             if (url == null || !"https".equals(url.scheme())
                     || !isAllowedIframeHost(url.host())
@@ -222,6 +241,7 @@ public class HtmlView extends WebView {
 
     private static boolean isAllowedIframeHost(String host) {
         if (Check.isEmpty(host)) return false;
+        host = host.toLowerCase(Locale.ROOT);
         for (String allowed : ALLOWED_IFRAME_HOSTS) {
             if (host.equals(allowed) || host.endsWith("." + allowed)) {
                 return true;
@@ -253,7 +273,11 @@ public class HtmlView extends WebView {
 
         @Override
         public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-            Utils.openWap(request.getUrl().toString(), getContext());
+            Uri uri = request.getUrl();
+            if (!request.isForMainFrame()) {
+                return !isAllowedIframeNavigation(uri);
+            }
+            Utils.openWap(uri.toString(), getContext());
             return true;
         }
 
@@ -333,23 +357,81 @@ public class HtmlView extends WebView {
 
     }
 
-    private class ImgClickJSInterface {
-        @JavascriptInterface
-        public void openImage(int index, String[] imgs) {
-            if (imgs == null || imgs.length == 0 || imgs.length > 100
-                    || index < 0 || index >= imgs.length) {
+    private static boolean isAllowedIframeNavigation(Uri uri) {
+        if (uri == null) return false;
+        String scheme = uri.getScheme();
+        if ("about".equalsIgnoreCase(scheme)) return true;
+        return "https".equalsIgnoreCase(scheme)
+                && isAllowedIframeHost(uri.getHost())
+                && ImageNetworkGuard.isSafeUrl(uri.toString());
+    }
+
+    private void setupImageBridge() {
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+            WebViewCompat.addWebMessageListener(this, "imagelistener",
+                    Collections.singleton(BASE_URL),
+                    (view, message, sourceOrigin, isMainFrame, replyProxy) ->
+                            handleImageMessage(message, sourceOrigin, isMainFrame));
+            return;
+        }
+        L.w("WebMessageListener unavailable, image click bridge disabled");
+    }
+
+    private void handleImageMessage(WebMessageCompat message, Uri sourceOrigin,
+                                    boolean isMainFrame) {
+        if (!isMainFrame || message == null
+                || message.getType() != WebMessageCompat.TYPE_STRING
+                || !isBaseOrigin(sourceOrigin)) {
+            return;
+        }
+        String data = message.getData();
+        if (data == null || data.length() > 220_000) return;
+        try {
+            JSONObject payload = new JSONObject(data);
+            if (!"openImage".equals(payload.optString("action"))) return;
+            Object indexValue = payload.opt("index");
+            if (!(indexValue instanceof Integer)) return;
+            JSONArray imgsJson = payload.optJSONArray("imgs");
+            if (imgsJson == null || imgsJson.length() == 0 || imgsJson.length() > 100) {
                 return;
             }
-            for (String img : imgs) {
-                if (img == null || img.length() > 2048
-                        || !ImageNetworkGuard.isSafeUrl(img)) {
-                    return;
-                }
+            String[] imgs = new String[imgsJson.length()];
+            for (int i = 0; i < imgsJson.length(); i++) {
+                Object value = imgsJson.opt(i);
+                if (!(value instanceof String)) return;
+                imgs[i] = (String) value;
             }
-            ImagesInfo imagesInfo = new ImagesInfo(index, imgs);
-            GalleryActivity.open(imagesInfo, getContext());
+            openImages((Integer) indexValue, imgs);
+        } catch (Exception e) {
+            L.w("Ignored invalid image bridge message");
         }
+    }
 
+    private static boolean isBaseOrigin(Uri origin) {
+        if (origin == null || !"https".equalsIgnoreCase(origin.getScheme())
+                || !"www.v2ex.com".equalsIgnoreCase(origin.getHost())
+                || origin.getUserInfo() != null) {
+            return false;
+        }
+        int port = origin.getPort();
+        if (port != -1 && port != 443) return false;
+        String path = origin.getPath();
+        return path == null || path.isEmpty() || "/".equals(path);
+    }
+
+    private void openImages(int index, String[] imgs) {
+        if (imgs == null || imgs.length == 0 || imgs.length > 100
+                || index < 0 || index >= imgs.length) {
+            return;
+        }
+        for (String img : imgs) {
+            if (img == null || img.length() > 2048
+                    || !ImageNetworkGuard.isSafeUrl(img)) {
+                return;
+            }
+        }
+        ImagesInfo imagesInfo = new ImagesInfo(index, imgs);
+        GalleryActivity.open(imagesInfo, getContext());
     }
 
 }
