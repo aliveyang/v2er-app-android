@@ -153,7 +153,7 @@
         <item name="tl_indicator_height">3.5dp</item>
         <item name="tl_indicator_color">?attr/tablayout_selected_color</item>
         <item name="tl_indicator_width_equal_title">true</item>
-        <item name="tl_tab_padding">22dp</item>
+        <item name="tl_tab_padding">12dp</item>
         <item name="tl_tab_space_equal">true</item>
         <item name="tl_textSelectColor">?attr/tablayout_selected_color</item>
         <item name="tl_textUnselectColor">?attr/tablayout_unselected_color</item>

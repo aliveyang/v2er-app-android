@@ -49,7 +49,7 @@ public class NodeTopicModule {
                 ViewHolderFontHelper.setTextWithSize(holder, R.id.user_name_tv,
                         item.getUserName(), FontSizeUtil.getSubTextSize());
                 ViewHolderFontHelper.setTextWithSize(holder, R.id.click_count_tv,
-                        "点击" + item.getClickNum(), FontSizeUtil.getSubTextSize());
+                        item.getTime(), FontSizeUtil.getSubTextSize());
 
                 TextView commentTV = holder.getTextView(R.id.comment_num_tv);
                 ViewHolderFontHelper.setTextWithSize(holder, R.id.comment_num_tv,

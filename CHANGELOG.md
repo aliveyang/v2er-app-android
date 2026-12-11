@@ -10,6 +10,8 @@ All notable changes to V2er Android app will be documented in this file.
 5. Documentation: Refresh README, privacy policy, release notes guidance, and remediation status.
 6. Improvement: Clear all Android lint findings and update AndroidX/Material/Dagger dependencies.
 7. Improvement: Migrate back navigation to OnBackPressedDispatcher, extract 63 hardcoded strings, and validate core flows on an Android 16 device.
+8. Feature: Replace the Nodes home tab with a VXNA aggregated feed, add VXNA/Nodes sub-tab switching, pull-to-refresh and pagination, and remove the login-only Nodes filter.
+9. Fix: Parse the current V2EX node page markup so node links open without a false login prompt.
 
 ## v2.3.16 (Build 246)
 1. Feature: Native VShare page for improved sharing experience

@@ -50,10 +50,6 @@ public class NodesNavFragment extends BaseHomeFragment<NodesNavConstract.IPresen
         return fragment;
     }
 
-    public static NodesNavFragment newInstance() {
-        return newInstance(null);
-    }
-
     public RestoreData<NodesNavInfoWrapper> getRestoreData() {
         int pos = mLayoutManager.findFirstVisibleItemPosition();
         int offset = 0;

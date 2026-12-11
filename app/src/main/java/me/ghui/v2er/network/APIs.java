@@ -28,6 +28,7 @@ import me.ghui.v2er.network.bean.TopicStarInfo;
 import me.ghui.v2er.network.bean.UserInfo;
 import me.ghui.v2er.network.bean.UserPageInfo;
 import me.ghui.v2er.network.bean.VshareVersionInfo;
+import me.ghui.v2er.network.bean.XnaInfo;
 import me.ghui.v2er.util.RefererUtils;
 import okhttp3.ResponseBody;
 import retrofit2.Response;
@@ -81,6 +82,11 @@ public interface APIs {
     Observable<NewsInfo> recentNews(@Query("p") int page);
 
     @Html
+    @Headers("user-agent: " + APIService.WEB_USER_AGENT)
+    @GET("/xna")
+    Observable<XnaInfo> xna(@Query("p") int page);
+
+    @Html
     @GET("/signin?next=/mission/daily")
     Observable<LoginParam> loginParam();
 
@@ -117,7 +123,6 @@ public interface APIs {
 
     @GET("/planes")
     Observable<ResponseBody> nodesNavHtml();
-
 
     @Html
     @GET("/go/{node}")

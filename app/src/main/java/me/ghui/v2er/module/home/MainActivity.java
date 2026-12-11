@@ -66,7 +66,7 @@ import me.ghui.v2er.widget.listener.AppBarStateChangeListener;
 
 public class MainActivity extends BaseActivity implements View.OnClickListener,
         UpdateUnReadMsgDelegate, CheckInContract.IView, OnTabSelectListener,
-        HomeFilterMenu.OnMenuItemClickListener {
+        HomeFilterMenu.OnMenuItemClickListener, XnaTabFragment.Host {
 
     private static final String TAB_INDEX = KEY("tab_index");
     private static final String PAGE_ONE_DATA = KEY("page_one_data");
@@ -76,7 +76,7 @@ public class MainActivity extends BaseActivity implements View.OnClickListener,
     private static final String TOPIC_IS_APPBAR_EXPANDED = KEY("toolbar_is_appbar_expanded");
 
     public static boolean isAlive;
-    private final String[] TAB_TITLES = {" 全部", "消息", "节点", "收藏"};
+    private final String[] TAB_TITLES = {" 全部", "消息", "VXNA", "收藏"};
     @BindView(R.id.left_draw_layout)
     DrawerLayout mDrawerLayout;
     @BindView(R.id.navigationview_main)
@@ -93,7 +93,7 @@ public class MainActivity extends BaseActivity implements View.OnClickListener,
     AppBarLayout mAppBarLayout;
     private NewsFragment mNewsFragment;
     private MsgFragment mMsgFragment;
-    private NodesNavFragment mNavFragment;
+    private XnaTabFragment mXnaFragment;
     private NodeStarFragment mNodeStarFragment;
     private View mNavHeaderView;
     private ImageView mAvatarImg;
@@ -102,6 +102,9 @@ public class MainActivity extends BaseActivity implements View.OnClickListener,
     private CheckInPresenter mCheckInPresenter;
     private TextView mTab1View;
     private ImageView mTab1ArrowView;
+    private TextView mXnaTabView;
+    private ImageView mXnaArrowView;
+    private XnaSubTabMenu mXnaSubTabMenu;
     private MenuItem mNightMenuItem;
     private SwitchCompat mNightSwitch;
     private HomeFilterMenu mFilterMenu;
@@ -325,6 +328,7 @@ public class MainActivity extends BaseActivity implements View.OnClickListener,
         mSlidingTabLayout.setViewPager(mViewPager, TAB_TITLES);
         mSlidingTabLayout.setOnTabSelectListener(this);
         configNewsTabTitle();
+        configXnaTabTitle();
         initCheckIn();
         initVshareVersionChecker();
 
@@ -342,7 +346,7 @@ public class MainActivity extends BaseActivity implements View.OnClickListener,
                 .putExtra(TOPIC_IS_APPBAR_EXPANDED, isAppbarExpanded)
                 .putExtra(PAGE_ONE_DATA, mNewsFragment.getRestoreData())
                 .putExtra(PAGE_TWO_DATA, mMsgFragment.getRestoreData())
-                .putExtra(PAGE_THREE_DATA, mNavFragment.getRestoreData())
+                .putExtra(PAGE_THREE_DATA, mXnaFragment.getRestoreData())
                 .putExtra(PAGE_FOUR_DATA, mNodeStarFragment.getRestoreData())
                 .reload();
     }
@@ -382,6 +386,25 @@ public class MainActivity extends BaseActivity implements View.OnClickListener,
         lp.addRule(RelativeLayout.CENTER_VERTICAL);
         lp.leftMargin = ScaleUtils.dp(6);
         tabContainer.addView(mTab1ArrowView, lp);
+    }
+
+    private void configXnaTabTitle() {
+        int padding = ScaleUtils.dp(6f);
+        mSlidingTabLayout.setTitleViewVerticalPadding(2, padding);
+        mXnaTabView = mSlidingTabLayout.getTitleView(2);
+        mXnaTabView.setCompoundDrawables(null, null, null, null);
+        mXnaTabView.setText(XnaTabFragment.getSavedTitle());
+        ViewGroup tabContainer = (ViewGroup) mXnaTabView.getParent();
+        mXnaArrowView = new ImageView(this);
+        mXnaArrowView.setImageResource(R.drawable.vector_triangle_down);
+        mXnaArrowView.setColorFilter(Theme.getColor(
+                R.attr.tablayout_unselected_color, this));
+        RelativeLayout.LayoutParams lp = new RelativeLayout.LayoutParams(
+                ScaleUtils.dp(7), ScaleUtils.dp(7));
+        lp.addRule(RelativeLayout.RIGHT_OF, R.id.tv_tab_title);
+        lp.addRule(RelativeLayout.CENTER_VERTICAL);
+        lp.leftMargin = ScaleUtils.dp(6);
+        tabContainer.addView(mXnaArrowView, lp);
     }
 
     private void initCheckIn() {
@@ -611,7 +634,7 @@ public class MainActivity extends BaseActivity implements View.OnClickListener,
             case 1:
                 return mMsgFragment;
             case 2:
-                return mNavFragment;
+                return mXnaFragment;
             case 3:
                 return mNodeStarFragment;
         }
@@ -626,13 +649,17 @@ public class MainActivity extends BaseActivity implements View.OnClickListener,
     @Override
     public void onTabSelect(int position) {
         L.d("onTabSelect");
-        if (position == 0) {
-            mTab1ArrowView.setColorFilter(Theme.getColor(R.attr.tablayout_selected_color, this));
-        } else {
-            mTab1ArrowView.setColorFilter(Theme.getColor(R.attr.tablayout_unselected_color, this));
-            if (mFilterMenu != null && mFilterMenu.isShowing()) {
-                mFilterMenu.hide();
-            }
+        mTab1ArrowView.setColorFilter(Theme.getColor(position == 0
+                ? R.attr.tablayout_selected_color : R.attr.tablayout_unselected_color, this));
+        if (mXnaArrowView != null) {
+            mXnaArrowView.setColorFilter(Theme.getColor(position == 2
+                    ? R.attr.tablayout_selected_color : R.attr.tablayout_unselected_color, this));
+        }
+        if (position != 0 && mFilterMenu != null && mFilterMenu.isShowing()) {
+            mFilterMenu.hide();
+        }
+        if (position != 2 && mXnaSubTabMenu != null && mXnaSubTabMenu.isShowing()) {
+            mXnaSubTabMenu.hide();
         }
     }
 
@@ -640,11 +667,35 @@ public class MainActivity extends BaseActivity implements View.OnClickListener,
     public void onTabReselect(int position) {
         L.d("onTabReSelect");
         if (position == 0) {
+            if (mXnaSubTabMenu != null && mXnaSubTabMenu.isShowing()) {
+                mXnaSubTabMenu.hide();
+            }
             if (mFilterMenu == null) {
                 mFilterMenu = new HomeFilterMenu(mTabMenuContainer, mTab1View, mTab1ArrowView);
                 mFilterMenu.setOnItemClickListner(this);
             }
             mFilterMenu.toggle();
+        } else if (position == 2) {
+            if (mFilterMenu != null && mFilterMenu.isShowing()) {
+                mFilterMenu.hide();
+            }
+            if (mXnaSubTabMenu == null) {
+                mXnaSubTabMenu = new XnaSubTabMenu(
+                        mTabMenuContainer, mXnaTabView, mXnaArrowView);
+                mXnaSubTabMenu.setOnSubTabSelectedListener(value -> {
+                    if (mXnaFragment != null) {
+                        mXnaFragment.selectSubTab(value);
+                    }
+                });
+            }
+            mXnaSubTabMenu.toggle();
+        }
+    }
+
+    @Override
+    public void onXnaSubTabChanged(String value) {
+        if (mXnaTabView != null) {
+            mXnaTabView.setText(XnaTabFragment.SUB_TAB_NODES.equals(value) ? "节点" : "VXNA");
         }
     }
 
@@ -689,7 +740,7 @@ public class MainActivity extends BaseActivity implements View.OnClickListener,
                     break;
                 case 2:
                     restoreData = (BaseHomeFragment.RestoreData) getIntent().getSerializableExtra(PAGE_THREE_DATA);
-                    fragment = NodesNavFragment.newInstance(restoreData);
+                    fragment = XnaTabFragment.newInstance(restoreData);
                     break;
                 case 3:
                     NodeStarFragment.RestoreData nodeStarRestoreData = (NodeStarFragment.RestoreData) getIntent()
@@ -711,7 +762,7 @@ public class MainActivity extends BaseActivity implements View.OnClickListener,
                     mMsgFragment = (MsgFragment) fragment;
                     break;
                 case 2:
-                    mNavFragment = (NodesNavFragment) fragment;
+                    mXnaFragment = (XnaTabFragment) fragment;
                     break;
                 case 3:
                     mNodeStarFragment = (NodeStarFragment) fragment;

@@ -10,7 +10,6 @@ import me.ghui.fruit.annotations.Pick;
 import me.ghui.v2er.util.Check;
 import me.ghui.v2er.network.Constants;
 import me.ghui.v2er.util.UriUtils;
-import me.ghui.v2er.util.Utils;
 import me.ghui.v2er.util.L;
 
 /**
@@ -85,8 +84,7 @@ public class NodeTopicInfo extends BaseInfo {
 
     @Override
     public boolean isValid() {
-        if (Utils.listSize(items) <= 0) return true;
-        return Check.notEmpty(items.get(0).userName);
+        return items != null;
     }
 
     public static class Item implements Serializable {
@@ -94,10 +92,10 @@ public class NodeTopicInfo extends BaseInfo {
         private String avatar;
         @Pick("span.item_title")
         private String title;
-        @Pick("span.small.fade strong")
+        @Pick("span.small.fade strong, span.topic_info strong")
         private String userName;
-        @Pick(value = "span.small.fade", attr = Attrs.OWN_TEXT)
-        private String clickedAndContentLength;
+        @Pick(value = "span.small.fade, span.topic_info span", attr = Attrs.OWN_TEXT)
+        private String time;
         @Pick("a[class^=count_]")
         private int commentNum;
         @Pick(value = "span.item_title a", attr = Attrs.HREF)
@@ -126,32 +124,10 @@ public class NodeTopicInfo extends BaseInfo {
             return commentNum;
         }
 
-        public int getClickNum() {
-            //  •  719 个字符  •  109 次点击
-            if (Check.isEmpty(clickedAndContentLength)) {
-                return 0;
-            } else {
-                int count;
-                try {
-                    String result = clickedAndContentLength.substring(clickedAndContentLength.lastIndexOf("•") + 1);
-                    result = result.replaceAll("[^0-9]", "");
-                    count = Integer.parseInt(result);
-                } catch (Exception e) {
-                    e.printStackTrace();
-                    count = 0;
-                }
-                return count;
-            }
-        }
-
-        public int getContentLength() {
-            if (Check.isEmpty(clickedAndContentLength)) return 0;
-            else {
-                clickedAndContentLength = clickedAndContentLength.trim();
-                String result = clickedAndContentLength.substring(0, clickedAndContentLength.lastIndexOf("•")).trim();
-                result = result.split(" ")[1].trim();
-                return Integer.parseInt(result);
-            }
+        public String getTime() {
+            if (time == null) return null;
+            int divider = time.lastIndexOf('•');
+            return divider >= 0 ? time.substring(divider + 1).trim() : time.trim();
         }
     }
 }

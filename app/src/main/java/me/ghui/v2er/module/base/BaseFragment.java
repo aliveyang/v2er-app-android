@@ -51,6 +51,7 @@ public abstract class BaseFragment<T extends BaseContract.IPresenter> extends Rx
     private View mLoadingView;
     private boolean mHasAutoLoaded = false;
     private boolean isPageShow;
+    private boolean mForceLoad;
 
     /**
      * if you want to support ptr, then attach a PtrHandler to it
@@ -114,8 +115,9 @@ public abstract class BaseFragment<T extends BaseContract.IPresenter> extends Rx
     @Override
     public void onViewCreated(View view, @Nullable Bundle savedInstanceState) {
         super.onViewCreated(view, savedInstanceState);
-        if (isPageShow) {
+        if (isPageShow || mForceLoad) {
             L.d("lazyLoad in onViewCreated");
+            mForceLoad = false;
             lazyLoad();
         }
     }
@@ -189,6 +191,14 @@ public abstract class BaseFragment<T extends BaseContract.IPresenter> extends Rx
 //            getPtrLayout().autoRefresh();
             mPresenter.start();
             mHasAutoLoaded = true;
+        }
+    }
+
+    public void loadWhenReady() {
+        if (mRootView != null) {
+            lazyLoad();
+        } else {
+            mForceLoad = true;
         }
     }
 

@@ -12,8 +12,8 @@ import me.ghui.v2er.util.Utils;
  */
 
 public class TabInfo {
-    private final static String[] TAB_1_TITLES = {"全部", "技术", "创意", "好玩", "Apple", "酷工作", "交易", "城市", "问与答", "最热", "R2", "节点", "关注"};
-    private final static String[] TAB_1_VALUES = {"all", "tech", "creative", "play", "apple", "jobs", "deals", "city", "qna", "hot", "r2", "nodes", "members"};
+    private final static String[] TAB_1_TITLES = {"全部", "技术", "创意", "好玩", "Apple", "酷工作", "交易", "城市", "问与答", "最热", "R2", "关注"};
+    private final static String[] TAB_1_VALUES = {"all", "tech", "creative", "play", "apple", "jobs", "deals", "city", "qna", "hot", "r2", "members"};
     private final static String LAST_SELECTED_TAB_KEY = Utils.KEY("last_select_tab");
     private static List<TabInfo> defaults = new ArrayList<>(TAB_1_TITLES.length);
     public String title;
@@ -28,7 +28,7 @@ public class TabInfo {
         if (!defaults.isEmpty()) return defaults;
         for (int i = 0; i < TAB_1_TITLES.length; i++) {
             TabInfo tabInfo = new TabInfo(TAB_1_TITLES[i], TAB_1_VALUES[i]);
-            if ((tabInfo.value.equals("nodes") || tabInfo.value.equals("members"))) {
+            if (tabInfo.value.equals("members")) {
                 tabInfo.needLogin = true;
             }
             defaults.add(tabInfo);
@@ -45,7 +45,8 @@ public class TabInfo {
         if (Check.isEmpty(value)) value = TAB_1_VALUES[0];
         List<TabInfo> defaults = getDefault();
         for (int i = 0; i < defaults.size(); i++) {
-            if (defaults.get(i).value.equals(value)) return defaults.get(i);
+            TabInfo tabInfo = defaults.get(i);
+            if (tabInfo.value.equals(value)) return tabInfo;
         }
         return defaults.get(0);
     }
