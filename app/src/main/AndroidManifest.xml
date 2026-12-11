@@ -50,11 +50,23 @@
                     android:pathPrefix="@string/node_url_prefix"
                     android:scheme="@string/scheme_https" />
                 <data
+                    android:host="@string/master_host_www"
+                    android:pathPrefix="@string/node_url_prefix"
+                    android:scheme="@string/scheme_https" />
+                <data
                     android:host="@string/master_host"
                     android:pathPrefix="@string/member_url_prefix"
                     android:scheme="@string/scheme_https" />
                 <data
+                    android:host="@string/master_host_www"
+                    android:pathPrefix="@string/member_url_prefix"
+                    android:scheme="@string/scheme_https" />
+                <data
                     android:host="@string/master_host"
+                    android:pathPrefix="@string/topic_url_prefix"
+                    android:scheme="@string/scheme_https" />
+                <data
+                    android:host="@string/master_host_www"
                     android:pathPrefix="@string/topic_url_prefix"
                     android:scheme="@string/scheme_https" />
 

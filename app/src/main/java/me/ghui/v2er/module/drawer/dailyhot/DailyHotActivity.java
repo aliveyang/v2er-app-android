@@ -78,10 +78,16 @@ public class DailyHotActivity extends BaseActivity<DailyHotContract.IPresenter> 
         if (dailyHotInfoWrapper != null) {
             mData = dailyHotInfoWrapper.dailyHotInfo;
             fillView(mData);
-            int pos = getIntent().getIntExtra(TOPIC_PAGE_Y_POS_KEY, 0);
-            int offset = getIntent().getIntExtra(TOPIC_Y_POS_OFFSET_KEY, 0);
-            L.d("1findFirstCompletelyVisibleItemPosition: " + pos + ", offset: " + offset);
-            post(()-> mLayoutManager.scrollToPositionWithOffset(pos, offset));
+            int count = mDailyHotAdapter.getItemCount();
+            if (count > 0) {
+                int pos = Math.max(0, Math.min(
+                        getIntent().getIntExtra(TOPIC_PAGE_Y_POS_KEY, 0), count - 1));
+                int maxOffset = getResources().getDisplayMetrics().heightPixels;
+                int offset = Math.max(-maxOffset, Math.min(
+                        getIntent().getIntExtra(TOPIC_Y_POS_OFFSET_KEY, 0), maxOffset));
+                L.d("1findFirstCompletelyVisibleItemPosition: " + pos + ", offset: " + offset);
+                post(() -> mLayoutManager.scrollToPositionWithOffset(pos, offset));
+            }
         }
     }
 

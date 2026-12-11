@@ -7,6 +7,7 @@ import androidx.browser.customtabs.CustomTabsIntent;
 
 import java.net.URI;
 import java.net.URISyntaxException;
+import java.util.Locale;
 
 import me.ghui.v2er.util.Check;
 import me.ghui.v2er.R;
@@ -48,7 +49,7 @@ public class UrlInterceptor {
             return true;
         }
 
-        if (!url.startsWith(Constants.HTTPS_SCHEME) && !url.startsWith(Constants.HTTP_SCHEME)) {
+        if (!hasWebScheme(url)) {
             //url is path
             if (url.startsWith("/")) {
                 url = Constants.BASE_URL + url;
@@ -133,8 +134,30 @@ public class UrlInterceptor {
     }
 
 
-    private static boolean isV2exHost(String host) {
-        return host.equals(Constants.HOST_NAME) || host.endsWith("." + Constants.HOST_NAME);
+    public static boolean isV2exHost(String host) {
+        if (Check.isEmpty(host)) return false;
+        String normalized = host.toLowerCase(Locale.ROOT);
+        return normalized.equals(Constants.HOST_NAME)
+                || normalized.endsWith("." + Constants.HOST_NAME);
+    }
+
+    public static boolean isAllowedDeepLink(String host, String path) {
+        if (Check.isEmpty(host) || Check.isEmpty(path)) return false;
+        String normalized = host.toLowerCase(Locale.ROOT);
+        if (!normalized.equals(Constants.HOST_NAME)
+                && !normalized.equals("www." + Constants.HOST_NAME)) {
+            return false;
+        }
+        return path.startsWith("/t/") || path.startsWith("/go/")
+                || path.startsWith("/member/");
+    }
+
+    public static boolean hasWebScheme(String url) {
+        return url != null
+                && (url.regionMatches(true, 0, Constants.HTTPS_SCHEME, 0,
+                Constants.HTTPS_SCHEME.length())
+                || url.regionMatches(true, 0, Constants.HTTP_SCHEME, 0,
+                Constants.HTTP_SCHEME.length()));
     }
 
     /**

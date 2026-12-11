@@ -45,12 +45,13 @@ public class RouteActivity extends Activity {
     }
 
     private void route() {
-        Uri data = getIntent().getData();
-        if (data == null) {
+        Uri rawData = getIntent().getData();
+        if (rawData == null) {
             Navigator.from(this).to(MainActivity.class).start();
             return;
         }
 
+        Uri data = rawData.normalizeScheme();
         String scheme = data.getScheme();
         if (scheme == null) {
             Navigator.from(this).to(MainActivity.class).start();
@@ -61,6 +62,9 @@ public class RouteActivity extends Activity {
         switch (scheme) {
             case "https":
             case "http":
+                if (!UrlInterceptor.isAllowedDeepLink(data.getHost(), data.getPath())) {
+                    return;
+                }
                 // TODO: 15/10/2017 black window when entered
                 UrlInterceptor.openWapPage(data.toString(), this);
                 return;

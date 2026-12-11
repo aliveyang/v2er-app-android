@@ -120,7 +120,8 @@ public class StarActivity extends BaseActivity {
         int padding = ScaleUtils.dp(6f);
         mSlidingTabLayout.setTitleViewVerticalPadding(0, padding);
         mSlidingTabLayout.setTitleViewVerticalPadding(1, padding);
-        int index = getIntent().getIntExtra(TAB_INDEX, 0);
+        int index = Math.max(0, Math.min(getIntent().getIntExtra(TAB_INDEX, 0),
+                mFragments.size() - 1));
         mSlidingTabLayout.setCurrentTab(index);
         isAppbarExpanted = getIntent().getBooleanExtra(TOPIC_IS_APPBAR_EXPANDED, true);
         mAppBarLayout.setExpanded(isAppbarExpanted);

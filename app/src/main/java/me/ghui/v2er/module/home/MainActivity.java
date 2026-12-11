@@ -326,7 +326,8 @@ public class MainActivity extends BaseActivity implements View.OnClickListener,
         initCheckIn();
         initVshareVersionChecker();
 
-        int index = getIntent().getIntExtra(TAB_INDEX, 0);
+        int index = Math.max(0, Math.min(getIntent().getIntExtra(TAB_INDEX, 0),
+                TAB_TITLES.length - 1));
         mSlidingTabLayout.setCurrentTab(index);
         isAppbarExpanded = getIntent().getBooleanExtra(TOPIC_IS_APPBAR_EXPANDED, true);
         mAppBarLayout.setExpanded(isAppbarExpanded);
