@@ -92,7 +92,8 @@ public class APIService {
                     .retryOnConnectionFailure(true)
                     .addInterceptor(new ConfigInterceptor());
             if (BuildConfig.DEBUG) {
-                HttpLoggingInterceptor logging = new HttpLoggingInterceptor(L::v);
+                HttpLoggingInterceptor logging = new HttpLoggingInterceptor(
+                        message -> L.v(redactSensitiveLog(message)));
                 logging.setLevel(HttpLoggingInterceptor.Level.BODY);
                 // 会话凭据不落日志
                 logging.redactHeader("Cookie");
@@ -103,6 +104,26 @@ public class APIService {
             sHttpClient = builder.build();
         }
         return sHttpClient;
+    }
+
+    static String redactSensitiveLog(String message) {
+        if (Check.isEmpty(message)) return message;
+        String redacted = message.replaceAll(
+                "(?i)\\b(password|passwd|pwd|code|once)=([^&\\s]+)",
+                "$1=<REDACTED>");
+        redacted = redacted.replaceAll(
+                "(?i)(\"(?:password|passwd|pwd|code|once)\"\\s*:\\s*)"
+                        + "(\"(?:\\\\.|[^\"\\\\])*\"|[^,}\\s]+)",
+                "$1<REDACTED>");
+        redacted = redacted.replaceAll(
+                "(?i)(<input\\b[^>]*name\\s*=\\s*[\"'](?:password|passwd|pwd|code|once)"
+                        + "[\"'][^>]*value\\s*=\\s*[\"'])[^\"']*([\"'])",
+                "$1<REDACTED>$2");
+        return redacted.replaceAll(
+                "(?i)(<input\\b[^>]*value\\s*=\\s*[\"'])[^\"']*"
+                        + "([\"'][^>]*name\\s*=\\s*[\"'](?:password|passwd|pwd|code|once)"
+                        + "[\"'])",
+                "$1<REDACTED>$2");
     }
 
     public static WebkitCookieManagerProxy cookieJar() {

@@ -15,6 +15,7 @@ import me.ghui.v2er.R;
 import me.ghui.v2er.general.ActivityReloader;
 import me.ghui.v2er.general.Navigator;
 import me.ghui.v2er.module.base.BaseActivity;
+import me.ghui.v2er.util.IntentUtils;
 import me.ghui.v2er.util.ScaleUtils;
 import me.ghui.v2er.util.Utils;
 import me.ghui.v2er.util.ViewUtils;
@@ -92,10 +93,10 @@ public class StarActivity extends BaseActivity {
     @Override
     protected void init() {
         configToolBar();
-        TopicStarFragment.RestoreData restoreData1 = (TopicStarFragment.RestoreData) getIntent()
-                .getSerializableExtra(PAGE_ONE_DATA);
-        NodeStarFragment.RestoreData restoreData2 = (NodeStarFragment.RestoreData) getIntent()
-                .getSerializableExtra(PAGE_TWO_DATA);
+        TopicStarFragment.RestoreData restoreData1 = IntentUtils.getSerializableExtra(
+                getIntent(), PAGE_ONE_DATA, TopicStarFragment.RestoreData.class);
+        NodeStarFragment.RestoreData restoreData2 = IntentUtils.getSerializableExtra(
+                getIntent(), PAGE_TWO_DATA, NodeStarFragment.RestoreData.class);
         mFragments.add(mTopicStarFragment = TopicStarFragment.newInstance(restoreData1));
         mFragments.add(mNodeStarFragment = NodeStarFragment.newInstance(restoreData2));
         mSlidingTabLayout.setViewPager(mViewPager, new String[]{"主题", "节点"}, getActivity(), mFragments);

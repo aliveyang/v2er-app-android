@@ -15,6 +15,8 @@ import com.bumptech.glide.module.AppGlideModule;
 import java.io.InputStream;
 
 import me.ghui.v2er.network.APIService;
+import me.ghui.v2er.network.ImageNetworkGuard;
+import okhttp3.OkHttpClient;
 
 /**
  * Created by ghui on 13/09/2017.
@@ -30,7 +32,11 @@ public class MyAppGlideModule extends AppGlideModule {
 
     @Override
     public void registerComponents(Context context, Glide glide, Registry registry) {
-        OkHttpUrlLoader.Factory factory = new OkHttpUrlLoader.Factory(APIService.httpClient());
+        OkHttpClient imageClient = APIService.httpClient().newBuilder()
+                .dns(ImageNetworkGuard.INSTANCE)
+                .addNetworkInterceptor(ImageNetworkGuard.INSTANCE)
+                .build();
+        OkHttpUrlLoader.Factory factory = new OkHttpUrlLoader.Factory(imageClient);
         registry.replace(GlideUrl.class, InputStream.class, factory);
     }
 

@@ -18,6 +18,7 @@ import me.ghui.v2er.module.base.BaseActivity;
 import me.ghui.v2er.module.topic.TopicActivity;
 import me.ghui.v2er.network.bean.DailyHotInfo;
 import me.ghui.v2er.network.bean.TopicBasicInfo;
+import me.ghui.v2er.util.IntentUtils;
 import me.ghui.v2er.util.L;
 import me.ghui.v2er.util.Utils;
 import me.ghui.v2er.widget.BaseRecyclerView;
@@ -72,7 +73,8 @@ public class DailyHotActivity extends BaseActivity<DailyHotContract.IPresenter> 
         mRecyclerView.setLayoutManager(mLayoutManager);
         mRecyclerView.setAdapter(mDailyHotAdapter);
         mDailyHotAdapter.setOnItemClickListener(this);
-        DailyHotInfoWrapper dailyHotInfoWrapper = (DailyHotInfoWrapper) getIntent().getSerializableExtra(TOPIC_DATA_KEY);
+        DailyHotInfoWrapper dailyHotInfoWrapper = IntentUtils.getSerializableExtra(
+                getIntent(), TOPIC_DATA_KEY, DailyHotInfoWrapper.class);
         if (dailyHotInfoWrapper != null) {
             mData = dailyHotInfoWrapper.dailyHotInfo;
             fillView(mData);

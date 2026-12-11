@@ -29,6 +29,7 @@ import me.ghui.v2er.network.bean.CreateTopicPageInfo;
 import me.ghui.v2er.network.bean.NewUserBannedCreateInfo;
 import me.ghui.v2er.network.bean.NodesInfo;
 import me.ghui.v2er.network.bean.TopicInfo;
+import me.ghui.v2er.util.IntentUtils;
 import me.ghui.v2er.util.Utils;
 import me.ghui.v2er.widget.BaseToolBar;
 import me.ghui.v2er.widget.dialog.ConfirmDialog;
@@ -79,12 +80,15 @@ public class CreateTopicActivity extends BaseActivity<CreateTopicContract.IPrese
         Intent intent = getIntent();
         mTitleEt.setText(intent.getStringExtra(KEY_TITLE));
         mContentEt.setText(intent.getStringExtra(KEY_CONTENT));
-        mSelectNode = (NodesInfo.Node) intent.getSerializableExtra(KEY_TOPIC_SELECT_NODE);
+        mSelectNode = IntentUtils.getSerializableExtra(
+                intent, KEY_TOPIC_SELECT_NODE, NodesInfo.Node.class);
         if (mSelectNode != null) {
             mNodeTv.setText(mSelectNode.text);
         }
-        mTopicPageInfo = (CreateTopicPageInfo) intent.getSerializableExtra(KEY_CREATE_TOPIC_INFO);
-        mNodesInfo = (NodesInfo) intent.getSerializableExtra(KEY_NODES_INFO);
+        mTopicPageInfo = IntentUtils.getSerializableExtra(
+                intent, KEY_CREATE_TOPIC_INFO, CreateTopicPageInfo.class);
+        mNodesInfo = IntentUtils.getSerializableExtra(
+                intent, KEY_NODES_INFO, NodesInfo.class);
         mPresenter.restoreData(mTopicPageInfo, mNodesInfo);
 
         // Initialize image upload helper

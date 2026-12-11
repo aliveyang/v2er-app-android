@@ -2,10 +2,12 @@ function addClickToImg() {
     var imgs = document.getElementsByTagName("img");
     var urls = new Array();
     for (var i = 0; i < imgs.length; i++) {
-        const index = i;
-        urls[i] = imgs[i].getAttribute('original_src');
+        var original = imgs[i].getAttribute('original_src');
+        if (!original) continue;
+        let index = urls.length;
+        urls.push(original);
         imgs[i].onclick = function () {
-           window.imagelistener.openImage(index, urls);
+            window.imagelistener.openImage(index, urls);
         };
     }
 }

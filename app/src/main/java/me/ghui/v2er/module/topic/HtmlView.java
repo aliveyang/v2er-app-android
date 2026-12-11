@@ -40,6 +40,7 @@ import me.ghui.v2er.general.GlideApp;
 import me.ghui.v2er.module.gallery.GalleryActivity;
 import me.ghui.v2er.module.imgviewer.ImagesInfo;
 import me.ghui.v2er.network.BaseConsumer;
+import me.ghui.v2er.network.ImageNetworkGuard;
 import me.ghui.v2er.util.DarkModelUtils;
 import me.ghui.v2er.util.FontSizeUtil;
 import me.ghui.v2er.util.L;
@@ -139,10 +140,13 @@ public class HtmlView extends WebView {
         Document doc = Jsoup.parseBodyFragment(sanitized, BASE_URL);
         doc.outputSettings().prettyPrint(false);
         filterIframes(doc);
+        sanitizeMediaUrls(doc);
         Elements es = doc.getElementsByTag("img");
         for (Element e : es) {
             String imgUrl = UriUtils.checkSchema(e.absUrl("src"));
-            if (Check.isEmpty(imgUrl)) {
+            if (Check.isEmpty(imgUrl) || !ImageNetworkGuard.isSafeUrl(imgUrl)) {
+                e.attr("src", "file:///android_asset/html/image_holder_failed.png");
+                e.removeAttr("original_src");
                 continue;
             }
             mImgs.add(imgUrl);
@@ -150,6 +154,27 @@ public class HtmlView extends WebView {
             e.attr("src", "file:///android_asset/html/image_holder_loading.gif");
         }
         return doc.body().html();
+    }
+
+    private static void sanitizeMediaUrls(Document doc) {
+        for (Element video : doc.getElementsByTag("video")) {
+            sanitizeMediaAttr(video, "src");
+            sanitizeMediaAttr(video, "poster");
+            for (Element source : video.getElementsByTag("source")) {
+                sanitizeMediaAttr(source, "src");
+            }
+        }
+    }
+
+    private static void sanitizeMediaAttr(Element element, String attr) {
+        String value = element.attr(attr);
+        if (Check.isEmpty(value)) return;
+        String absolute = element.absUrl(attr);
+        if (Check.isEmpty(absolute) || !ImageNetworkGuard.isSafeUrl(absolute)) {
+            element.removeAttr(attr);
+        } else {
+            element.attr(attr, absolute);
+        }
     }
 
     private static Safelist buildContentSafelist() {
@@ -185,8 +210,8 @@ public class HtmlView extends WebView {
             }
             HttpUrl url = HttpUrl.parse(src);
             if (url == null || !"https".equals(url.scheme())
-                    || !url.username().isEmpty() || !url.password().isEmpty()
-                    || !isAllowedIframeHost(url.host())) {
+                    || !isAllowedIframeHost(url.host())
+                    || !ImageNetworkGuard.isSafeUrl(url)) {
                 iframe.remove();
                 continue;
             }
@@ -317,7 +342,7 @@ public class HtmlView extends WebView {
             }
             for (String img : imgs) {
                 if (img == null || img.length() > 2048
-                        || !(img.startsWith("https://") || img.startsWith("http://"))) {
+                        || !ImageNetworkGuard.isSafeUrl(img)) {
                     return;
                 }
             }
