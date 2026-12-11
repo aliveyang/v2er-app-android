@@ -23,9 +23,8 @@ On Windows, use `gradlew.bat` instead of `./gradlew`.
 
 ## Signing
 
-Release builds use `app/keystore.jks` with the `v2er-fork` key by default.
-Environment variables `KEYSTORE_PASSWORD`, `KEY_ALIAS`, and `KEY_PASSWORD` can
-override the fallback values. See [SIGNING.md](SIGNING.md) before publishing.
+Release builds use `app/keystore.jks` with the fork signing credentials configured
+in `app/build.gradle`. See [SIGNING.md](SIGNING.md) before publishing.
 
 ## Documentation
 

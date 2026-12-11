@@ -147,15 +147,13 @@ The project uses GitHub Actions for continuous integration:
 - **Build Commands**: Various gradle tasks for test, lint, and build
 
 ### Release Signing
-This fork uses a committed public signing key at `app/keystore.jks` so GitHub Releases can publish installable APKs without repository secrets.
+This fork uses a committed signing key at `app/keystore.jks` so GitHub Releases can publish installable APKs without repository secrets.
 
-- Key alias: `v2er-fork`
-- Store/key password fallback: `v2er-fork-signing`
-- Release APK certificate SHA-256: `5e61dc7f6ff91f79f9cb5a7023800b8ab01c4cdb69b3f34988c73b3e1540af60`
-- Keep this key stable so future fork builds can upgrade over earlier fork builds.
-- If a device has the upstream/Play Store app installed, uninstall it before installing this fork because the package name is the same but the signing certificate differs.
-- `KEYSTORE_PASSWORD`, `KEY_ALIAS`, and `KEY_PASSWORD` environment variables may override the fallback values, but do not change them for normal fork releases.
-
+- Signing credentials are pinned in `app/build.gradle`; environment variables do not override them.
+- Release APK certificate SHA-256: `7e3825b9c4d9e314953216a99cf43f66ba65924e3ff414b659b86ac18dafdfe9`
+- Keep this key stable so future fork builds can upgrade over earlier ones.
+- The key was rotated for v2.3.19. Devices with an older fork build or the upstream/Play Store app installed must uninstall it before installing this build because the package name is the same but the signing certificate differs.
+- Do not change the keystore, alias, or passwords for normal fork releases.
 ## Project Configuration
 
 ### Version Management

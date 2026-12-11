@@ -60,10 +60,6 @@ jobs:
 
       - name: Build APK
         id: build
-        env:
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           echo "Building signed release APK with the fork signing key"
           ./gradlew assembleRelease --stacktrace

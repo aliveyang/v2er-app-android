@@ -4,28 +4,27 @@ This document describes how signing works for the V2er Android fork.
 
 ## Current Scheme: Committed Fork Signing Key
 
-This fork uses a **committed public signing key** so that GitHub Releases can
-publish installable APKs without repository secrets, and so that fork builds
-can upgrade over earlier fork builds:
+This fork uses a committed signing key so GitHub Releases can publish
+installable APKs without repository secrets:
 
 - Keystore file: `app/keystore.jks` (committed to the repository)
-- Key alias: `v2er-fork`
-- Store/key password fallback: `v2er-fork-signing` (see `app/build.gradle`)
+- Alias and passwords: pinned in `app/build.gradle`
 - Release APK certificate SHA-256:
-  `5e61dc7f6ff91f79f9cb5a7023800b8ab01c4cdb69b3f34988c73b3e1540af60`
+  `7e3825b9c4d9e314953216a99cf43f66ba65924e3ff414b659b86ac18dafdfe9`
 
-`KEYSTORE_PASSWORD`, `KEY_ALIAS`, and `KEY_PASSWORD` environment variables may
-override the fallback values, but do not change them for normal fork releases.
+The key and passwords are intentionally committed. Do not rely on environment
+variables or repository secrets for release signing.
 
 ### Security Implications (read this)
 
 - The keystore and its password are **public by design**. Anyone can build an
   APK signed with the same certificate.
-- This means the signature does **not** provide tamper-evidence or publisher
-  verification for fork builds. Only trust APKs taken from the official
-  GitHub Releases page of this repository.
-- Keeping the key stable is required so new fork builds can install over
-  previous ones; rotating it would break upgrades for existing users.
+- The signature does **not** provide tamper-evidence or publisher verification
+  for fork builds. Only trust APKs taken from the official GitHub Releases page
+  of this repository.
+- The signing key was rotated for v2.3.19. Existing users of older fork builds
+  must uninstall once before installing a new build; upgrades preserve the new
+  key from then on.
 - If a device has the upstream/Play Store app installed, uninstall it before
   installing this fork (same package name, different signing certificate).
 - The `.gitignore` excludes `*.jks`/`*.keystore` except `app/keystore.jks`
@@ -33,8 +32,8 @@ override the fallback values, but do not change them for normal fork releases.
 
 ## CI/CD (GitHub Actions)
 
-- `release.yml` builds signed APKs with the committed fork key (secrets, if
-  present, override the fallback credentials).
+- `release.yml` builds signed APKs with the committed fork key and does not use
+  signing secrets.
 
 ## Local Development
 
@@ -50,6 +49,3 @@ Release builds work out of the box with the committed key:
 ```bash
 ./gradlew assembleRelease
 ```
-
-Set `KEYSTORE_PASSWORD` / `KEY_ALIAS` / `KEY_PASSWORD` only if you need to
-sign with a different key.

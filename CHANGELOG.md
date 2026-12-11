@@ -2,6 +2,10 @@
 
 All notable changes to V2er Android app will be documented in this file.
 
+## v2.3.19 (Build 249)
+1. Security: Rotate the fork signing key and pin the signing credentials in the build configuration.
+2. Distribution: Existing fork or upstream installs must be uninstalled once because the signing certificate changed.
+
 ## v2.3.18 (Build 248)
 1. Security: Harden WebView content, deep links, exported components, debug logging, and image network access.
 2. Feature: Replace static shortcut definitions with dynamic shortcuts targeting the shared route entry.

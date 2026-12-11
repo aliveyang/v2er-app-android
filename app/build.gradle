@@ -1,10 +1,5 @@
 apply plugin: 'com.android.application'
 
-def envOrDefault(String name, String fallback) {
-    def value = System.getenv(name)
-    return value == null || value.trim().isEmpty() ? fallback : value.trim()
-}
-
 android {
     compileSdk 36
     buildToolsVersion "36.0.0"
@@ -26,11 +21,11 @@ android {
         }
 
         release {
-            // Public fork signing key. Keep this stable so fork builds can upgrade over each other.
+            // Committed fork signing key. Credentials are pinned here for reproducible releases.
             storeFile file("keystore.jks")
-            storePassword envOrDefault("KEYSTORE_PASSWORD", "v2er-fork-signing")
-            keyAlias envOrDefault("KEY_ALIAS", "v2er-fork")
-            keyPassword envOrDefault("KEY_PASSWORD", "v2er-fork-signing")
+            storePassword "2d1c7b6d37700bdebbfec429c2a0b2373acf014aae862a70"
+            keyAlias "v2er-00b4ed1df6af"
+            keyPassword "2d1c7b6d37700bdebbfec429c2a0b2373acf014aae862a70"
         }
     }
 
