@@ -2,6 +2,11 @@
 
 All notable changes to V2er Android app will be documented in this file.
 
+## v2.3.20 (Build 250)
+1. Fix: Migrate sign-in, two-step verification, Google sign-in, and captcha requests to edge.v2ex.com.
+2. Fix: Parse the current login form captcha fields and show V2EX error messages instead of a generic failure.
+3. Fix: Mirror the edge login session to www so authenticated requests continue to work after sign-in.
+
 ## v2.3.19 (Build 249)
 1. Security: Rotate the fork signing key and pin the signing credentials in the build configuration.
 2. Distribution: Existing fork or upstream installs must be uninstalled once because the signing certificate changed.
