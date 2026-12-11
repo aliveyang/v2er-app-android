@@ -1,11 +1,8 @@
 package me.ghui.v2er.module.imgur;
 
-import android.Manifest;
 import android.app.Activity;
 import android.content.Intent;
 import android.net.Uri;
-import android.os.Build;
-import android.provider.MediaStore;
 
 import androidx.annotation.Nullable;
 
@@ -21,7 +18,6 @@ import me.ghui.v2er.general.App;
 import me.ghui.v2er.network.imgur.ImgurService;
 import me.ghui.v2er.network.imgur.ImgurUploadHistory;
 import me.ghui.v2er.network.imgur.ImgurUploadResponse;
-import pub.devrel.easypermissions.EasyPermissions;
 
 /**
  * Helper class for picking and uploading images to Imgur
@@ -29,11 +25,6 @@ import pub.devrel.easypermissions.EasyPermissions;
 public class ImageUploadHelper {
 
     public static final int REQUEST_CODE_PICK_IMAGE = 1001;
-    public static final int REQUEST_CODE_PERMISSION = 1002;
-
-    private static final String[] REQUIRED_PERMISSIONS_LEGACY = {
-            Manifest.permission.READ_EXTERNAL_STORAGE
-    };
 
     private final Activity mActivity;
     private final OnUploadListener mListener;
@@ -57,22 +48,8 @@ public class ImageUploadHelper {
      * Open image picker
      */
     public void pickImage() {
-        // For Android 13+, READ_MEDIA_IMAGES is needed but usually granted with photo picker
-        // For Android 10-12, scoped storage handles this
-        // For Android 9 and below, need READ_EXTERNAL_STORAGE
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-            if (!EasyPermissions.hasPermissions(mActivity, REQUIRED_PERMISSIONS_LEGACY)) {
-                EasyPermissions.requestPermissions(
-                        mActivity,
-                        "Need storage permission to select images",
-                        REQUEST_CODE_PERMISSION,
-                        REQUIRED_PERMISSIONS_LEGACY
-                );
-                return;
-            }
-        }
-
-        Intent intent = new Intent(Intent.ACTION_PICK, MediaStore.Images.Media.EXTERNAL_CONTENT_URI);
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.setType("image/*");
         mActivity.startActivityForResult(intent, REQUEST_CODE_PICK_IMAGE);
     }

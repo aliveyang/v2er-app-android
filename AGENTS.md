@@ -25,8 +25,6 @@ This file provides guidance to Codex (Codex.ai/code) when working with code in t
 ./gradlew testDebugUnitTest
 ./gradlew testReleaseUnitTest
 
-# Run instrumented tests (requires connected device/emulator)
-./gradlew connectedAndroidTest
 ```
 
 ### Device Testing
@@ -130,6 +128,11 @@ The app follows MVP (Model-View-Presenter) architecture with dependency injectio
    - `https://v2ex.com/t/*` - Topic pages
    - `https://v2ex.com/member/*` - User profiles
    - `https://v2ex.com/go/*` - Node pages
+
+6. **Shortcuts**: Launcher shortcuts are registered dynamically from `App`,
+   all target `RouteActivity`, and route through the existing `v2er://` URIs.
+   Do not reintroduce static `shortcuts.xml` entries or exported shortcut
+   wrapper activities.
 
 ## CI/CD Configuration
 

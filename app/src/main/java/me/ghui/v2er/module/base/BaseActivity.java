@@ -63,7 +63,6 @@ import me.ghui.v2er.util.Utils;
 import me.ghui.v2er.util.Voast;
 import me.ghui.v2er.widget.BaseToolBar;
 import me.ghui.v2er.widget.dialog.ConfirmDialog;
-import pub.devrel.easypermissions.EasyPermissions;
 
 /**
  * Created by ghui on 05/03/2017.
@@ -72,6 +71,7 @@ import pub.devrel.easypermissions.EasyPermissions;
 public abstract class BaseActivity<T extends BaseContract.IPresenter> extends RxActivity implements BaseContract.IView,
         IBindToLife, IBackHandler, BaseToolBar.OnDoubleTapListener {
     public static long FIRST_LOADING_DELAY = 100;
+    public static final String EXTRA_DISABLE_SLIDE_BACK = "extra_disable_slide_back";
     @Inject
     public T mPresenter;
     protected FrameLayout mRootView;
@@ -329,7 +329,7 @@ public abstract class BaseActivity<T extends BaseContract.IPresenter> extends Rx
     }
 
     protected boolean supportSlideBack() {
-        return true;
+        return !getIntent().getBooleanExtra(EXTRA_DISABLE_SLIDE_BACK, false);
     }
 
     protected boolean supportShareElement() {
@@ -570,13 +570,6 @@ public abstract class BaseActivity<T extends BaseContract.IPresenter> extends Rx
             return;
         }
         super.finish();
-    }
-
-    @Override
-    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
-        // Forward results to EasyPermissions
-        EasyPermissions.onRequestPermissionsResult(requestCode, permissions, grantResults, this);
     }
 
 }

@@ -4,17 +4,16 @@ import android.app.Activity;
 import android.net.Uri;
 import android.os.Bundle;
 import androidx.annotation.Nullable;
-import android.view.Window;
-import android.view.WindowManager;
 
 import java.util.Locale;
 
 import me.ghui.v2er.R;
 import me.ghui.v2er.general.Navigator;
+import me.ghui.v2er.module.create.CreateTopicActivity;
+import me.ghui.v2er.module.base.BaseActivity;
+import me.ghui.v2er.module.drawer.dailyhot.DailyHotActivity;
+import me.ghui.v2er.module.drawer.star.StarActivity;
 import me.ghui.v2er.module.home.MainActivity;
-import me.ghui.v2er.module.shortcuts.CreateTopicShortcut;
-import me.ghui.v2er.module.shortcuts.DailyHotShortcut;
-import me.ghui.v2er.module.shortcuts.StarTopicShortcut;
 import me.ghui.v2er.network.UrlInterceptor;
 import me.ghui.v2er.util.DarkModelUtils;
 
@@ -82,14 +81,21 @@ public class RouteActivity extends Activity {
         }
         switch (path) {
             case "/daily_hot":
-                Navigator.from(this).to(DailyHotShortcut.class).start();
+                openShortcut(DailyHotActivity.class);
                 break;
             case "/create_topic":
-                Navigator.from(this).to(CreateTopicShortcut.class).start();
+                openShortcut(CreateTopicActivity.class);
                 break;
             case "/my_star":
-                Navigator.from(this).to(StarTopicShortcut.class).start();
+                openShortcut(StarActivity.class);
                 break;
         }
+    }
+
+    private <T extends Activity> void openShortcut(Class<T> target) {
+        Navigator.from(this)
+                .to(target)
+                .putExtra(BaseActivity.EXTRA_DISABLE_SLIDE_BACK, true)
+                .start();
     }
 }

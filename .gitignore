@@ -1,6 +1,7 @@
 *.iml
 .gradle
 .idea
+.openidea/
 /local.properties
 .DS_Store
 /build
@@ -15,7 +16,7 @@ keystore.jks
 
 # Service credentials
 sentry.properties
-app/flurry.config
+flurry.config
 
 # Fastlane
 fastlane/report.xml

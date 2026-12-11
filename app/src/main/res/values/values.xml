@@ -3,9 +3,6 @@
     <string name="share_element_avatar">share_element_avatar</string>
     <string name="share_element_replier_avatar">share_element_replier_avatar</string>
     <string name="share_element_node">share_element_node</string>
-    <string name="share_element_topic_title">share_element_topic_title</string>
-
-    <string name="scheme_http" translatable="false">http</string>
     <string name="scheme_https" translatable="false">https</string>
 
     <string name="master_host" translatable="false">v2ex.com</string>

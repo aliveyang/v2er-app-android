@@ -6,7 +6,6 @@ import android.graphics.Paint;
 import android.graphics.Rect;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
-import android.os.Build;
 import androidx.annotation.NonNull;
 import com.google.android.material.appbar.AppBarLayout;
 import android.view.View;
@@ -74,15 +73,9 @@ public class ViewUtils {
         boolean result = false;
         Context ctx = App.get();
         if (ctx != null && imageView != null && imageView.getDrawable() != null) {
-            Drawable.ConstantState constantState;
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                constantState = ctx.getResources()
-                        .getDrawable(imageResource, ctx.getTheme())
-                        .getConstantState();
-            } else {
-                constantState = ctx.getResources().getDrawable(imageResource)
-                        .getConstantState();
-            }
+            Drawable.ConstantState constantState = ctx.getResources()
+                    .getDrawable(imageResource, ctx.getTheme())
+                    .getConstantState();
             if (imageView.getDrawable().getConstantState() == constantState) {
                 result = true;
             }

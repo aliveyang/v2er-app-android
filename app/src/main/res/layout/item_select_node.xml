@@ -17,7 +17,7 @@
         android:text="热门节点"
         android:visibility="visible" />
 
-    <CheckedTextView xmlns:tools="http://schemas.android.com/tools"
+    <CheckedTextView
         android:id="@+id/node_name_tv"
         style="@style/BodyText"
         android:layout_width="match_parent"

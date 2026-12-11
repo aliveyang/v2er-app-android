@@ -1,9 +1,7 @@
 package me.ghui.v2er.widget;
 
-import android.annotation.TargetApi;
 import android.content.Context;
 import android.content.res.TypedArray;
-import android.os.Build;
 import android.util.AttributeSet;
 import android.widget.ScrollView;
 
@@ -36,7 +34,6 @@ public class MaxHeightScrollView extends ScrollView {
         }
     }
 
-    @TargetApi(Build.VERSION_CODES.LOLLIPOP)
     public MaxHeightScrollView(Context context, AttributeSet attrs, int defStyleAttr, int defStyleRes) {
         super(context, attrs, defStyleAttr, defStyleRes);
         if (!isInEditMode()) {

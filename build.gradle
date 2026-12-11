@@ -16,8 +16,6 @@ allprojects {
         google()
         mavenCentral()
         maven { url "https://jitpack.io" }
-        // Add repository for dependencies that were on JCenter
-        maven { url "https://oss.sonatype.org/content/repositories/snapshots/" }
         // For FlycoTabLayout
         maven { url 'https://maven.aliyun.com/repository/public' }
     }

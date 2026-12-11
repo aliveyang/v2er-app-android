@@ -7,7 +7,7 @@ import com.google.gson.GsonBuilder;
 import java.io.IOException;
 import java.util.concurrent.TimeUnit;
 
-import javax.annotation.Nullable;
+import androidx.annotation.Nullable;
 
 import me.ghui.fruit.Fruit;
 import me.ghui.fruit.converter.retrofit.FruitConverterFactory;

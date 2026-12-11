@@ -35,10 +35,6 @@
         <item name="android:textColor">?attr/hintTextColor</item>
     </style>
 
-    <style name="TitleEditText" parent="TitleText">
-        <item name="android:textColorHint">?attr/hintTextColor</item>
-    </style>
-
     <style name="EditText" parent="BodyText">
         <item name="android:textColorHint">?attr/hintTextColor</item>
     </style>
@@ -66,11 +62,6 @@
         <item name="android:inputType">textNoSuggestions</item>
     </style>
 
-
-    <style name="NormalBtn">
-        <item name="android:background">@drawable/default_submit_btn_selector</item>
-        <item name="android:textColor">@color/white</item>
-    </style>
 
     <style name="Toolbar.TitleText" parent="TextAppearance.Widget.AppCompat.Toolbar.Title">
         <item name="android:textSize">@dimen/largeTextSize</item>
@@ -154,16 +145,6 @@
         <item name="android:foreground">?android:attr/selectableItemBackgroundBorderless</item>
     </style>
 
-    <style name="ProItem" parent="@style/SubTitleText">
-        <item name="android:paddingTop">8dp</item>
-        <item name="android:paddingBottom">8dp</item>
-        <item name="android:clickable">true</item>
-        <item name="android:paddingStart">16dp</item>
-        <item name="android:paddingEnd">16dp</item>
-        <item name="android:layout_width">match_parent</item>
-        <item name="android:gravity">left</item>
-    </style>
-
     <style name="CSTablayout">
         <item name="android:layout_width">match_parent</item>
         <item name="android:layout_height">wrap_content</item>
@@ -189,5 +170,4 @@
     <style name="LoadingView" parent="Widget.AppCompat.ProgressBar">
     </style>
 
-    <dimen name="progress_bar_size_medium">76</dimen>
 </resources>

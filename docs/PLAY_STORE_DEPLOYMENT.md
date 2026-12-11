@@ -57,6 +57,10 @@ This guide explains how to set up automatic deployment to Google Play Store for 
 
 Add these secrets to your GitHub repository (Settings > Secrets and variables > Actions):
 
+The fork's GitHub Release workflow uses the committed public keystore by
+default. Fastlane Play deployment may override signing with these secrets;
+never commit Play service-account JSON or private production keys.
+
 | Secret Name | Description | How to Get |
 |------------|-------------|------------|
 | `KEYSTORE_BASE64` | Base64 encoded keystore file | `base64 -i your-keystore.jks` (Mac) or `base64 your-keystore.jks` (Linux) |
@@ -166,14 +170,14 @@ bundle exec fastlane android complete_rollout
 
 ### Version Code and Name
 
-Update in `app/build.gradle`:
+Update the centralized versions in `config.gradle`:
 
 ```gradle
-android {
-    defaultConfig {
-        versionCode 123  // Increment for each release
-        versionName "1.2.3"  // User-visible version
-    }
+ext {
+    app = [
+        versionCode: 123,
+        versionName: "1.2.3"
+    ]
 }
 ```
 
@@ -227,7 +231,7 @@ fastlane/
    - Ensure permissions are granted in Play Console
 
 2. **Version Code Already Exists**
-   - Increment versionCode in build.gradle
+   - Increment `versionCode` in `config.gradle`
    - Each upload must have unique version code
 
 3. **Signing Issues**

@@ -3,7 +3,4 @@ ext {
             versionCode: 246,
             versionName: "2.3.16"
     ]
-    android = [
-            supportVersion: '26.1.0'
-    ]
 }
