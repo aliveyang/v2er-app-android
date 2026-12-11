@@ -99,6 +99,9 @@ public class APIService {
                 logging.redactHeader("Cookie");
                 logging.redactHeader("Set-Cookie");
                 logging.redactHeader("Authorization");
+                logging.redactHeader("Proxy-Authorization");
+                logging.redactHeader("X-CSRF-Token");
+                logging.redactHeader("X-Auth-Token");
                 builder.addInterceptor(logging);
             }
             sHttpClient = builder.build();
@@ -109,19 +112,27 @@ public class APIService {
     static String redactSensitiveLog(String message) {
         if (Check.isEmpty(message)) return message;
         String redacted = message.replaceAll(
-                "(?i)\\b(password|passwd|pwd|code|once)=([^&\\s]+)",
+                "(?i)\\b(password|passwd|pwd|pass|code|once|token|access_token"
+                        + "|refresh_token|auth|authorization|csrf|csrf_token|nonce"
+                        + "|secret|session|api_key|apikey)=([^&\\s]+)",
                 "$1=<REDACTED>");
         redacted = redacted.replaceAll(
-                "(?i)(\"(?:password|passwd|pwd|code|once)\"\\s*:\\s*)"
+                "(?i)(\"(?:password|passwd|pwd|pass|code|once|token|access_token"
+                        + "|refresh_token|auth|authorization|csrf|csrf_token|nonce"
+                        + "|secret|session|api_key|apikey)\"\\s*:\\s*)"
                         + "(\"(?:\\\\.|[^\"\\\\])*\"|[^,}\\s]+)",
                 "$1<REDACTED>");
         redacted = redacted.replaceAll(
-                "(?i)(<input\\b[^>]*name\\s*=\\s*[\"'](?:password|passwd|pwd|code|once)"
+                "(?i)(<input\\b[^>]*name\\s*=\\s*[\"'](?:password|passwd|pwd|pass|code|once"
+                        + "|token|access_token|refresh_token|auth|authorization|csrf"
+                        + "|csrf_token|nonce|secret|session|api_key|apikey)"
                         + "[\"'][^>]*value\\s*=\\s*[\"'])[^\"']*([\"'])",
                 "$1<REDACTED>$2");
         return redacted.replaceAll(
                 "(?i)(<input\\b[^>]*value\\s*=\\s*[\"'])[^\"']*"
-                        + "([\"'][^>]*name\\s*=\\s*[\"'](?:password|passwd|pwd|code|once)"
+                        + "([\"'][^>]*name\\s*=\\s*[\"'](?:password|passwd|pwd|pass|code|once"
+                        + "|token|access_token|refresh_token|auth|authorization|csrf"
+                        + "|csrf_token|nonce|secret|session|api_key|apikey)"
                         + "[\"'])",
                 "$1<REDACTED>$2");
     }

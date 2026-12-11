@@ -10,6 +10,8 @@ public class APIServiceTest {
     public void redactsFormSecrets() {
         assertEquals("password=<REDACTED>&x=1",
                 APIService.redactSensitiveLog("password=abc&x=1"));
+        assertEquals("access_token=<REDACTED>&x=1",
+                APIService.redactSensitiveLog("access_token=abc&x=1"));
         assertEquals("notcode=abc",
                 APIService.redactSensitiveLog("notcode=abc"));
     }
@@ -30,5 +32,8 @@ public class APIServiceTest {
                 APIService.redactSensitiveLog("<input name=\"once\" value=\"abc\">"));
         assertEquals("<input value=\"<REDACTED>\" name=\"code\">",
                 APIService.redactSensitiveLog("<input value=\"abc\" name=\"code\">"));
+        assertEquals("<input name=\"csrf_token\" value=\"<REDACTED>\">",
+                APIService.redactSensitiveLog(
+                        "<input name=\"csrf_token\" value=\"abc\">"));
     }
 }
