@@ -2,7 +2,7 @@
 
 All notable changes to V2er Android app will be documented in this file.
 
-## Unreleased
+## v2.3.17 (Build 247)
 1. Security: Harden WebView content, deep links, exported components, debug logging, and image network access.
 2. Feature: Replace static shortcut definitions with dynamic shortcuts targeting the shared route entry.
 3. Improvement: Remove dead code, unused resources, obsolete dependencies, and stale repository files.
