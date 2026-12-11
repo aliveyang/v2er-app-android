@@ -13,7 +13,9 @@
         android:id="@+id/avatar_img"
         style="@style/AvatarImg"
         android:layout_width="@dimen/common_avatar_size"
-        android:layout_height="@dimen/common_avatar_size" />
+        android:layout_height="@dimen/common_avatar_size"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent" />
 
     <TextView
         android:id="@+id/msg_title_tv"
@@ -25,6 +27,7 @@
         android:paddingLeft="8dp"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toEndOf="@id/avatar_img"
+        app:layout_constraintTop_toTopOf="@id/avatar_img"
         tools:text="aliuwr 感谢了你在主题 › 推荐个 V2EX 的非官方安卓客户端呗！！！ 里的回复" />
 
     <me.ghui.v2er.widget.richtext.HackyTextView

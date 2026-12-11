@@ -7,5 +7,5 @@
     android:textStyle="normal"
     android:gravity="center"
     android:minHeight="?android:listPreferredItemHeight"
-    android:text="退出登录"
+    android:text="@string/logout_str"
     android:textColor="#C54343" />

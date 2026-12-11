@@ -1,5 +1,6 @@
 package me.ghui.v2er.widget;
 
+import android.annotation.SuppressLint;
 import android.content.Context;
 import androidx.annotation.Nullable;
 import android.util.AttributeSet;
@@ -13,6 +14,7 @@ import me.ghui.v2er.util.L;
  * Created by ghui on 20/07/2017.
  */
 
+@SuppressLint("ClickableViewAccessibility")
 public class MentionedRecyclerView extends BaseRecyclerView implements MultiItemTypeAdapter.OnItemCountChangedListener {
 
     private final int MAX_SHOW_SIZE = 3;

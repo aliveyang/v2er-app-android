@@ -4,42 +4,42 @@
     <item
         android:id="@id/action_star"
         android:icon="@drawable/ic_star_normal"
-        android:title="收藏"
+        android:title="@string/action_starred"
         app:showAsAction="always" />
     <item
         android:id="@id/action_append"
-        android:title="添加附言"
+        android:title="@string/action_append_topic"
         android:visible="false" />
     <item
         android:id="@id/action_fade"
-        android:title="下沉"
+        android:title="@string/action_sink"
         android:visible="false" />
     <item
         android:id="@id/action_sticky"
-        android:title="置顶"
+        android:title="@string/action_pin"
         android:visible="false" />
     <item
         android:id="@id/action_reply"
-        android:title="回帖" />
+        android:title="@string/action_reply" />
     <item
         android:id="@id/action_thx"
         android:title="@string/thx_str" />
     <item
         android:id="@id/action_block"
-        android:title="忽略" />
+        android:title="@string/action_ignore" />
     <item
         android:id="@id/action_report"
         android:visible="false"
-        android:title="举报" />
+        android:title="@string/action_report" />
     <item
         android:id="@id/action_share"
         android:icon="@drawable/love_normal_icon"
-        android:title="分享" />
+        android:title="@string/action_share" />
     <item
         android:id="@id/action_scan_order"
         android:icon="@drawable/love_normal_icon"
-        android:title="逆序浏览" />
+        android:title="@string/action_reverse_order" />
     <item
         android:id="@id/action_open_in_browser"
-        android:title="在浏览器中打开" />
+        android:title="@string/open_in_broser" />
 </menu>

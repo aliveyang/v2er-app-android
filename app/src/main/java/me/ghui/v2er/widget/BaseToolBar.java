@@ -1,5 +1,6 @@
 package me.ghui.v2er.widget;
 
+import android.annotation.SuppressLint;
 import android.content.Context;
 import android.graphics.drawable.Drawable;
 import androidx.annotation.Nullable;
@@ -123,6 +124,7 @@ public class BaseToolBar extends Toolbar {
         }
     }
 
+    @SuppressLint("ClickableViewAccessibility")
     public void setOnDoubleTapListener(OnDoubleTapListener onDoubleTapListener) {
         if (onDoubleTapListener != null) {
             GestureDetector gestureDetector = new GestureDetector(getContext(), new GestureDetector.SimpleOnGestureListener() {

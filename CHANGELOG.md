@@ -8,6 +8,8 @@ All notable changes to V2er Android app will be documented in this file.
 3. Improvement: Remove dead code, unused resources, obsolete dependencies, and stale repository files.
 4. Improvement: Remove the legacy Fastlane/Play Store deployment chain, stale Copilot instructions, unused launcher PNGs, and remaining dead code.
 5. Documentation: Refresh README, privacy policy, release notes guidance, and remediation status.
+6. Improvement: Clear all Android lint findings and update AndroidX/Material/Dagger dependencies.
+7. Improvement: Migrate back navigation to OnBackPressedDispatcher, extract 63 hardcoded strings, and validate core flows on an Android 16 device.
 
 ## v2.3.16 (Build 246)
 1. Feature: Native VShare page for improved sharing experience

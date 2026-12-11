@@ -1,5 +1,6 @@
 package me.ghui.v2er.adapter.base;
 
+import android.annotation.SuppressLint;
 import android.content.Context;
 import androidx.annotation.CallSuper;
 import androidx.recyclerview.widget.LinearLayoutManager;
@@ -36,6 +37,7 @@ public class MultiItemTypeAdapter<T> extends RecyclerView.Adapter<ViewHolder> {
         mItemViewDelegateManager = new ItemViewDelegateManager();
     }
 
+    @SuppressLint("NotifyDataSetChanged")
     public void setData(List<T> data, boolean shouldAppend) {
         if (shouldAppend) {
             if (Check.isEmpty(data)) return;

@@ -7,6 +7,7 @@ import android.net.http.SslError;
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
 import android.view.ViewGroup;
 import android.webkit.JsResult;
+import android.webkit.RenderProcessGoneDetail;
 import android.webkit.SslErrorHandler;
 import android.webkit.WebBackForwardList;
 import android.webkit.WebChromeClient;
@@ -23,6 +24,7 @@ import me.ghui.v2er.general.Navigator;
 import me.ghui.v2er.general.ShareManager;
 import me.ghui.v2er.module.base.BaseActivity;
 import me.ghui.v2er.network.UrlInterceptor;
+import me.ghui.v2er.util.L;
 import me.ghui.v2er.util.Utils;
 import me.ghui.v2er.widget.BaseToolBar;
 
@@ -165,11 +167,12 @@ public class WapActivity extends BaseActivity {
     }
 
     @Override
-    public void onBackPressed() {
+    protected boolean handleBackPressed() {
         if (mWebView.canGoBack() && mWebView.isShown()) {
             goBack();
+            return true;
         } else {
-            super.onBackPressed();
+            return super.handleBackPressed();
         }
     }
 
@@ -218,6 +221,12 @@ public class WapActivity extends BaseActivity {
     }
 
     private class BaseWebViewClient extends WebViewClient {
+
+        @Override
+        public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+            L.e("WebView render process gone, didCrash=" + detail.didCrash());
+            return true;
+        }
 
         @SuppressWarnings("deprecation")
         @Override

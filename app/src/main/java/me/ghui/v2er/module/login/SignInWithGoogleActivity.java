@@ -1,5 +1,6 @@
 package me.ghui.v2er.module.login;
 
+import android.annotation.SuppressLint;
 import android.content.Context;
 import android.content.Intent;
 import android.webkit.WebSettings;
@@ -35,6 +36,7 @@ public class SignInWithGoogleActivity extends WapActivity {
                 .start();
     }
 
+    @SuppressLint("SetJavaScriptEnabled")
     @Override
     protected void configWebView(WebSettings settings) {
         super.configWebView(settings);
@@ -53,11 +55,6 @@ public class SignInWithGoogleActivity extends WapActivity {
         headers = new HashMap<>();
         headers.put("Refer", REFER_GOOGLE);
         super.firstLoad(headers);
-    }
-
-    @Override
-    public void onBackPressed() {
-        finish();
     }
 
     @Override

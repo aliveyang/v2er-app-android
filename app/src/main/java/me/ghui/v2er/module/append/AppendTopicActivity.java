@@ -87,7 +87,7 @@ public class AppendTopicActivity extends BaseActivity<AppendTopicContract.IPrese
     }
 
     @Override
-    public void onBackPressed() {
+    protected boolean handleBackPressed() {
         if (!TextUtils.isEmpty(mContentET.getText().toString())) {
             new ConfirmDialog.Builder(this)
                     .title("丢弃附言")
@@ -95,8 +95,9 @@ public class AppendTopicActivity extends BaseActivity<AppendTopicContract.IPrese
                     .positiveText(R.string.ok, dialog -> finish())
                     .negativeText(R.string.cancel)
                     .build().show();
+            return true;
         } else {
-            super.onBackPressed();
+            return super.handleBackPressed();
         }
     }
 

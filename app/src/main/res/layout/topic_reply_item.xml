@@ -61,7 +61,7 @@
         android:paddingTop="2dp"
         android:paddingRight="4dp"
         android:paddingBottom="2dp"
-        android:text="楼主"
+        android:text="@string/label_topic_author"
         android:textSize="@dimen/tinyTinyTextSize"
         app:layout_constraintLeft_toRightOf="@id/reply_thx_tv"
         app:layout_constraintTop_toTopOf="@id/reply_user_name_tv" />
@@ -101,7 +101,7 @@
         android:background="?android:attr/selectableItemBackgroundBorderless"
         android:padding="3dp"
         android:src="@drawable/ic_more"
-        android:tint="?attr/icon_tint_color"
+        app:tint="?attr/icon_tint_color"
         app:layout_constraintRight_toRightOf="parent"
         app:layout_constraintTop_toBottomOf="@id/content_tv" />
 

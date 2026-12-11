@@ -5,6 +5,7 @@
     android:layout_height="wrap_content"
     android:background="?attr/page_bg_color"
     android:foreground="?android:attr/selectableItemBackground"
+    tools:ignore="Overdraw"
     android:clickable="true"
     android:focusable="true"
     android:orientation="horizontal"
@@ -18,6 +19,7 @@
         android:id="@+id/vshare_item_icon"
         android:layout_width="48dp"
         android:layout_height="48dp"
+        android:contentDescription="@string/acc_vshare_product_icon"
         android:scaleType="centerCrop"
         tools:src="@drawable/avatar_placeholder_drawable" />
 

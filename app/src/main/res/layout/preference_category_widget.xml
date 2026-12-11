@@ -5,6 +5,7 @@
     android:layout_height="wrap_content"
     android:background="?attr/page_bg_color"
     android:gravity="center_vertical"
+    tools:ignore="Overdraw"
     android:orientation="horizontal"
     android:paddingLeft="16dp"
     android:paddingTop="16dp"

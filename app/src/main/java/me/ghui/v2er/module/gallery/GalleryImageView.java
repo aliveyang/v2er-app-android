@@ -17,6 +17,7 @@
 
 package me.ghui.v2er.module.gallery;
 
+import android.annotation.SuppressLint;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.drawable.BitmapDrawable;
@@ -141,6 +142,7 @@ public class GalleryImageView extends FrameLayout {
         return mTarget;
     }
 
+    @SuppressLint("ClickableViewAccessibility")
     public void setSwipeToDismissCallback(SwipeToDismissTouchListener.Callback callback) {
         final OnTouchListener listener =
                 SwipeToDismissTouchListener.createFromView(imageView, callback);

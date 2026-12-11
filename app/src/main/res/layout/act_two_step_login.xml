@@ -14,7 +14,7 @@
         android:paddingTop="24dp"
         android:paddingRight="24dp"
         android:paddingBottom="16dp"
-        android:text="两步验证" />
+        android:text="@string/two_step_verification" />
 
     <com.google.android.material.textfield.TextInputLayout
         android:id="@+id/login_code_text_input_layout"
@@ -27,7 +27,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:textColor="?attr/icon_tint_color"
-            android:hint="验证码"
+            android:hint="@string/hint_verification_code"
             android:inputType="number" />
     </com.google.android.material.textfield.TextInputLayout>
 
@@ -50,6 +50,6 @@
         <Button
             android:id="@+id/positive_btn"
             style="@style/DialogButton"
-            android:text="去复制" />
+            android:text="@string/action_copy_code" />
     </LinearLayout>
 </LinearLayout>

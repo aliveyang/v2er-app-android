@@ -7,6 +7,7 @@ import android.graphics.Color;
 import android.media.MediaScannerConnection;
 import androidx.viewpager.widget.ViewPager;
 import androidx.appcompat.widget.Toolbar;
+import androidx.appcompat.content.res.AppCompatResources;
 import android.view.MenuItem;
 import android.view.View;
 import android.widget.TextView;
@@ -108,9 +109,9 @@ public class GalleryActivity extends BaseActivity implements SwipeToDismissTouch
     protected void init() {
         Utils.setPaddingForStatusBar(mToolBar);
         mToolBar.inflateMenu(R.menu.gallery_toolbar_menu);
-        mToolBar.setOverflowIcon(getDrawable(R.drawable.ic_more_vert_white));
+        mToolBar.setOverflowIcon(AppCompatResources.getDrawable(this, R.drawable.ic_more_vert_white));
         mToolBar.setOnMenuItemClickListener(this);
-        mToolBar.setNavigationOnClickListener(v -> GalleryActivity.this.onBackPressed());
+        mToolBar.setNavigationOnClickListener(v -> getOnBackPressedDispatcher().onBackPressed());
 
         mData = (ImagesInfo) getIntent().getSerializableExtra(EXTRA_IMG_DATA);
         GalleryAdapter galleryAdapter = new GalleryAdapter(mData, this);
@@ -135,7 +136,8 @@ public class GalleryActivity extends BaseActivity implements SwipeToDismissTouch
         mViewPager.setOffscreenPageLimit(1);
         mViewPager.setAdapter(galleryAdapter);
         mViewPager.setCurrentItem(mData.getPosition());
-        mIndicatorTv.setText(mData.getPosition() + 1 + "/" + galleryAdapter.getCount());
+        mIndicatorTv.setText(getString(R.string.gallery_indicator,
+                mData.getPosition() + 1, galleryAdapter.getCount()));
         mViewPager.addOnPageChangeListener(new ViewPager.OnPageChangeListener() {
             @Override
             public void onPageScrolled(int position, float positionOffset, int positionOffsetPixels) {
@@ -143,7 +145,8 @@ public class GalleryActivity extends BaseActivity implements SwipeToDismissTouch
 
             @Override
             public void onPageSelected(int position) {
-                mIndicatorTv.setText(position + 1 + "/" + galleryAdapter.getCount());
+                mIndicatorTv.setText(getString(R.string.gallery_indicator,
+                        position + 1, galleryAdapter.getCount()));
             }
 
             @Override

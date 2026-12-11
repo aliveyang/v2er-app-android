@@ -16,7 +16,7 @@
         android:foreground="?android:attr/selectableItemBackgroundBorderless"
         android:gravity="start|center_vertical"
         android:padding="16dp"
-        android:text="回复评论" />
+        android:text="@string/action_reply_comment" />
 
     <Button
         android:id="@+id/reply_dialog_btn2"
@@ -26,7 +26,7 @@
         android:foreground="?android:attr/selectableItemBackgroundBorderless"
         android:gravity="start|center_vertical"
         android:padding="16dp"
-        android:text="拷贝评论" />
+        android:text="@string/action_copy_comment" />
 
     <Button
         android:id="@+id/reply_dialog_btn3"
@@ -36,7 +36,7 @@
         android:foreground="?android:attr/selectableItemBackgroundBorderless"
         android:gravity="start|center_vertical"
         android:padding="16dp"
-        android:text="忽略评论" />
+        android:text="@string/action_ignore_comment" />
 
     <Button
         android:id="@+id/reply_dialog_btn4"
@@ -46,6 +46,6 @@
         android:foreground="?android:attr/selectableItemBackgroundBorderless"
         android:gravity="start|center_vertical"
         android:padding="16dp"
-        android:text="他的主页" />
+        android:text="@string/action_user_home" />
 
 </LinearLayout>

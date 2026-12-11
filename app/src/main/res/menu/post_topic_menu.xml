@@ -4,6 +4,6 @@
     <item
         android:id="@id/action_create_topic"
         android:icon="@drawable/ic_send"
-        android:title="New"
+        android:title="@string/action_new"
         app:showAsAction="always" />
 </menu>

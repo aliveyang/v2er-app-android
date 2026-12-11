@@ -17,6 +17,7 @@
 
 package me.ghui.v2er.module.gallery;
 
+import android.annotation.SuppressLint;
 import android.animation.ValueAnimator;
 import android.content.Context;
 import android.graphics.Matrix;
@@ -29,6 +30,7 @@ import android.view.ScaleGestureDetector;
 import android.view.ViewParent;
 import android.view.animation.AccelerateDecelerateInterpolator;
 
+@SuppressLint("ClickableViewAccessibility")
 public class MultiTouchImageView extends androidx.appcompat.widget.AppCompatImageView
         implements SwipeToDismissTouchListener.SwipeableViewProvider {
     private static final long SCALE_ANIMATION_DURATION = 300L;

@@ -1,5 +1,6 @@
 package me.ghui.v2er.module.base;
 
+import android.annotation.SuppressLint;
 import android.content.Context;
 import android.content.Intent;
 import android.os.Bundle;
@@ -9,6 +10,7 @@ import androidx.annotation.ColorInt;
 import androidx.annotation.LayoutRes;
 import androidx.annotation.Nullable;
 import androidx.annotation.StringRes;
+import androidx.activity.OnBackPressedCallback;
 
 import com.google.android.material.appbar.AppBarLayout;
 
@@ -86,6 +88,16 @@ public abstract class BaseActivity<T extends BaseContract.IPresenter> extends Rx
     @Nullable
     protected SlidrInterface mSlidrInterface;
     protected DayNightModeEvent mDayNightModeEvent;
+    private final OnBackPressedCallback mBackCallback = new OnBackPressedCallback(true) {
+        @Override
+        public void handleOnBackPressed() {
+            if (handleBackPressed()) {
+                return;
+            }
+            setEnabled(false);
+            getOnBackPressedDispatcher().onBackPressed();
+        }
+    };
 
 
     protected static String KEY(String key) {
@@ -130,7 +142,7 @@ public abstract class BaseActivity<T extends BaseContract.IPresenter> extends Rx
         toolBar.setTitle(getTitle());
         toolBar.setNavigationOnClickListener(view -> {
             if (isTaskRoot()) finishToHome();
-            else onBackPressed();
+            else getOnBackPressedDispatcher().onBackPressed();
         });
         toolBar.setOnDoubleTapListener(this);
     }
@@ -185,13 +197,12 @@ public abstract class BaseActivity<T extends BaseContract.IPresenter> extends Rx
         return backable;
     }
 
-    @Override
-    public void onBackPressed() {
+    protected boolean handleBackPressed() {
         if (Check.notEmpty(mBackables)) {
             mBackables.pop().onBackPressed();
-        } else {
-            super.onBackPressed();
+            return true;
         }
+        return false;
     }
 
     protected boolean isBackableEmpty() {
@@ -271,6 +282,7 @@ public abstract class BaseActivity<T extends BaseContract.IPresenter> extends Rx
     @Override
     protected void onCreate(@Nullable Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        getOnBackPressedDispatcher().addCallback(this, mBackCallback);
         initTheme();
         edge2edge();
         Bus.register(this);
@@ -295,6 +307,7 @@ public abstract class BaseActivity<T extends BaseContract.IPresenter> extends Rx
     }
 
     @Override
+    @SuppressLint("GestureBackNavigation")
     public boolean onKeyLongPress(int keyCode, KeyEvent event) {
         if (keyCode == KeyEvent.KEYCODE_BACK) {
             onToolbarDoubleTaped();

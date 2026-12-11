@@ -5,7 +5,8 @@
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:background="?attr/dialog_bg_color"
-    android:orientation="vertical">
+    android:orientation="vertical"
+    tools:ignore="Overdraw">
 
     <TextView
         android:id="@+id/mention_title_tv"
@@ -18,6 +19,7 @@
         tools:text="ghui之前的回复" />
 
     <me.ghui.v2er.widget.BaseRecyclerView
+        android:id="@+id/base_recyclerview"
         style="@style/BaseRecyclerView"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"

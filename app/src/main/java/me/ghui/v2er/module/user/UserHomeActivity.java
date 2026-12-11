@@ -182,7 +182,7 @@ public class UserHomeActivity extends BaseActivity<UserHomeContract.IPresenter> 
         Utils.setPaddingForStatusBar(mToolbar);
         setEnterSharedElementCallback(mCallback);
         mToolbar.setOnDoubleTapListener(this);
-        mToolbar.setNavigationOnClickListener(view -> onBackPressed());
+        mToolbar.setNavigationOnClickListener(view -> getOnBackPressedDispatcher().onBackPressed());
 //        mRecyclerView.addDivider();
         mRecyclerView.setAppBarTracking(this);
         mLayoutManager = new LinearLayoutManager(this);

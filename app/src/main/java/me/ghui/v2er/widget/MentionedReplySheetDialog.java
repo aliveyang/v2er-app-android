@@ -57,7 +57,7 @@ public class MentionedReplySheetDialog extends BottomSheetDialog {
 
 
     public void setData(List<TopicInfo.Reply> replies, String owner) {
-        mTitleTv.setText(owner + " 之前的回复");
+        mTitleTv.setText(getContext().getString(R.string.mention_previous_replies, owner));
         MentionAdapter mentionAdapter = (MentionAdapter) mRecyclerView.getAdapter();
         mentionAdapter.setData(replies);
         mRecyclerView.setVisibility(View.VISIBLE);

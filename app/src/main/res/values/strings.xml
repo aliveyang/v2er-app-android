@@ -36,7 +36,6 @@
     <string name="acc_send_reply">发送回复</string>
     <string name="acc_search_button">搜索</string>
     <string name="acc_nav_menu">首页侧滑菜单</string>
-    <string name="acc_search_edittext">搜索输入框</string>
     <string name="acc_search_clear">清除搜索输入框</string>
 
     <!-- Imgur upload strings -->
@@ -45,7 +44,7 @@
     <string name="my_uploads">我的图片</string>
     <string name="my_uploads_summary">查看上传历史</string>
     <string name="imgur_client_id_summary_default">使用默认 Client ID</string>
-    <string name="imgur_client_id_summary_custom">使用自定义 Client ID</string>
+    <string name="imgur_client_id_summary_custom">使用自定义 Client ID：%1$s</string>
     <string name="imgur_client_id_dialog_title">设置 Imgur Client ID</string>
     <string name="imgur_client_id_dialog_hint">留空则使用默认值</string>
     <string name="imgur_client_id_saved">已保存</string>
@@ -68,5 +67,68 @@
 
     <!-- App version -->
     <string name="pref_key_app_version">pref_key_app_version</string>
+
+    <!-- Screen text and accessibility -->
+    <string name="hint_append_topic_content">在此输入附言内容</string>
+    <string name="hint_username">用户名</string>
+    <string name="hint_password">密码</string>
+    <string name="hint_verification_code">验证码</string>
+    <string name="action_login">登录</string>
+    <string name="action_sign_in_with_google">Sign in with Google</string>
+    <string name="login_slogan">创意工作者们的社区\nWorld is powered by solitude</string>
+    <string name="hint_topic_title">标题</string>
+    <string name="action_select_node">选择节点</string>
+    <string name="hint_topic_content">如果标题能够表达完整内容，此处可为空。</string>
+    <string name="two_step_verification">两步验证</string>
+    <string name="action_copy_code">去复制</string>
+    <string name="status_online">ONLINE</string>
+    <string name="vshare_more_products">来自 V2er 开发者的更多产品</string>
+    <string name="action_post">Post</string>
+    <string name="powered_by_google">Powered by Google</string>
+    <string name="action_save">保存</string>
+    <string name="action_share">分享</string>
+    <string name="gallery_open_in_browser">在浏览器中查看</string>
+    <string name="title_hot_nodes">热门节点</string>
+    <string name="action_register">注册</string>
+    <string name="action_forgot_password">忘记密码？</string>
+    <string name="title_faq">FAQ</string>
+    <string name="title_about">关于</string>
+    <string name="action_search">Search</string>
+    <string name="hint_login_first">请先登录</string>
+    <string name="title_special_care">特别关注</string>
+    <string name="title_starred_topics">收藏主题</string>
+    <string name="title_starred_nodes">收藏节点</string>
+    <string name="title_settings">设置</string>
+    <string name="action_star">Star</string>
+    <string name="hint_search_node">搜索节点</string>
+    <string name="action_new">New</string>
+    <string name="share_telegram">Telegram</string>
+    <string name="share_twitter">Twitter</string>
+    <string name="action_copy">复制</string>
+    <string name="action_more">更多</string>
+    <string name="action_starred">收藏</string>
+    <string name="action_append_topic">添加附言</string>
+    <string name="action_sink">下沉</string>
+    <string name="action_pin">置顶</string>
+    <string name="action_reply">回帖</string>
+    <string name="action_ignore">忽略</string>
+    <string name="action_report">举报</string>
+    <string name="action_reverse_order">逆序浏览</string>
+    <string name="action_reply_comment">回复评论</string>
+    <string name="action_copy_comment">拷贝评论</string>
+    <string name="action_ignore_comment">忽略评论</string>
+    <string name="action_user_home">他的主页</string>
+    <string name="label_topic_author">楼主</string>
+    <string name="action_refresh">刷新</string>
+    <string name="acc_captcha_image">验证码图片</string>
+    <string name="acc_uploaded_image">已上传图片</string>
+    <string name="acc_vshare_product_icon">产品图标</string>
+    <string name="gallery_indicator">%1$d/%2$d</string>
+    <string name="mention_previous_replies">%1$s 之前的回复</string>
+    <string name="node_topic_count">%1$d 个主题</string>
+    <string name="node_star_count">%1$d 个收藏</string>
+    <string name="reply_mention_format">@%1$s </string>
+    <string name="topic_view_count">点击%1$d</string>
+    <string name="topic_comment_count">评论%1$s</string>
 
 </resources>

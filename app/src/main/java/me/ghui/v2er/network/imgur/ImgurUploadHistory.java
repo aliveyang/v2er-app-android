@@ -6,6 +6,7 @@ import java.io.Serializable;
 import java.lang.reflect.Type;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 import me.ghui.v2er.general.Pref;
 import me.ghui.v2er.network.APIService;
@@ -158,9 +159,9 @@ public class ImgurUploadHistory {
             if (size < 1024) {
                 return size + " B";
             } else if (size < 1024 * 1024) {
-                return String.format("%.1f KB", size / 1024.0);
+                return String.format(Locale.US, "%.1f KB", size / 1024.0);
             } else {
-                return String.format("%.2f MB", size / 1024.0 / 1024.0);
+                return String.format(Locale.US, "%.2f MB", size / 1024.0 / 1024.0);
             }
         }
     }

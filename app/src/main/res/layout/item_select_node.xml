@@ -14,7 +14,7 @@
         android:paddingTop="12dp"
         android:paddingRight="12dp"
         android:paddingBottom="12dp"
-        android:text="热门节点"
+        android:text="@string/title_hot_nodes"
         android:visibility="visible" />
 
     <CheckedTextView

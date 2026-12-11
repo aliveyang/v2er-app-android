@@ -752,12 +752,12 @@ public class TopicActivity extends BaseActivity<TopicContract.IPresenter> implem
     }
 
     @Override
-    public void onBackPressed() {
+    protected boolean handleBackPressed() {
         if (mReplyWrapper.getVisibility() == View.VISIBLE) {
             animateEditInnerWrapper(false);
-            return;
+            return true;
         }
-        super.onBackPressed();
+        return super.handleBackPressed();
     }
 
     @OnClick(R.id.reply_fab_btn)
@@ -887,7 +887,8 @@ public class TopicActivity extends BaseActivity<TopicContract.IPresenter> implem
     public void afterIgnoreReply(int position) {
         toast("已忽略");
         mAdapter.getDatas().remove(position);
-        mAdapter.notifyDataSetChanged();
+        mAdapter.notifyItemRemoved(position);
+        mAdapter.notifyItemRangeChanged(position, mAdapter.getItemCount() - position);
     }
 
     @Override
@@ -1021,7 +1022,7 @@ public class TopicActivity extends BaseActivity<TopicContract.IPresenter> implem
                     //reply to the comment
                     if (UserUtils.notLoginAndProcessToLogin(false, getContext())) return;
                     animateEditInnerWrapper(true);
-                    mReplyEt.setText("@" + item.getUserName() + " ");
+                    mReplyEt.setText(getString(R.string.reply_mention_format, item.getUserName()));
                     mReplyEt.setSelection(mReplyEt.getText().length());
                     Utils.toggleKeyboard(true, mReplyEt);
                     break;

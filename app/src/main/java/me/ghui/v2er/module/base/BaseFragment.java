@@ -150,7 +150,7 @@ public abstract class BaseFragment<T extends BaseContract.IPresenter> extends Rx
             View contentView;
             if (attachOnRefreshListener() != null) {
                 SwipeRefreshLayout refreshLayout = (SwipeRefreshLayout) LayoutInflater.from(getContext())
-                        .inflate(R.layout.swipe_refresh, null, false);
+                        .inflate(R.layout.swipe_refresh, container, false);
                 View content = inflater.inflate(attachLayoutRes(), refreshLayout, false);
                 refreshLayout.addView(content);
                 refreshLayout.setOnRefreshListener(attachOnRefreshListener());

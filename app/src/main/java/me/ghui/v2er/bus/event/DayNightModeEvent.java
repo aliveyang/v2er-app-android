@@ -20,6 +20,7 @@ public class DayNightModeEvent implements Cloneable {
         this.mode = mode;
     }
 
+    @DarkModelUtils.DayNightMode
     public int getMode() {
         return mode;
     }

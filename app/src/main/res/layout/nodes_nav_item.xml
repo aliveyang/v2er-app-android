@@ -12,7 +12,7 @@
     <TextView
         android:id="@+id/node_nav_category_tv"
         style="@style/BodyText"
-        android:drawableLeft="@drawable/node_nav_indicator"
+        app:drawableLeftCompat="@drawable/node_nav_indicator"
         android:drawablePadding="5dp"
         android:paddingBottom="8dp"
         tools:text="Geek" />

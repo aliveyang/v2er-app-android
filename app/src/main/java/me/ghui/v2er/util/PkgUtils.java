@@ -24,6 +24,9 @@ public class PkgUtils {
         Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(uri));
         List<ResolveInfo> resolveInfos = App.get().getPackageManager().queryIntentActivities(intent, MATCH_DEFAULT_ONLY);
         //the size of resolveInfos will be 1 if you had set a default app, otherwise will large than 1;
+        if (resolveInfos == null || resolveInfos.isEmpty()) {
+            return null;
+        }
         return resolveInfos.get(0).activityInfo.packageName;
     }
 

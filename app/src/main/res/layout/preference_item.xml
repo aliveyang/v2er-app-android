@@ -3,6 +3,7 @@
     xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
+    android:baselineAligned="false"
     android:minHeight="55dp"
     android:gravity="center_vertical"
     android:background="@drawable/common_bottom_divider"
@@ -13,7 +14,7 @@
     android:paddingBottom="10dp">
 
     <RelativeLayout
-        android:layout_width="match_parent"
+        android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:layout_weight="1">
 

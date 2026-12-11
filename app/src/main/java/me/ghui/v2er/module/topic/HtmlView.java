@@ -9,6 +9,7 @@ import android.util.AttributeSet;
 import android.view.ViewGroup;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
+import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -84,6 +85,7 @@ public class HtmlView extends WebView {
         this.onHtmlRenderListener = onHtmlRenderListener;
     }
 
+    @SuppressLint("SetJavaScriptEnabled")
     private void init() {
         WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG);
         WebSettings settings = getSettings();
@@ -255,6 +257,12 @@ public class HtmlView extends WebView {
     }
 
     private class V2exWebViewClient extends WebViewClient {
+
+        @Override
+        public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+            L.e("WebView render process gone, didCrash=" + detail.didCrash());
+            return true;
+        }
 
         @Override
         public WebResourceResponse shouldInterceptRequest(WebView view, String url) {

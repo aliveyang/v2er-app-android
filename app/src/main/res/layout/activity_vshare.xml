@@ -13,7 +13,7 @@
         android:paddingEnd="16dp"
         android:paddingTop="8dp"
         android:paddingBottom="12dp"
-        android:text="来自 V2er 开发者的更多产品" />
+        android:text="@string/vshare_more_products" />
 
     <me.ghui.v2er.widget.BaseRecyclerView
         android:id="@+id/base_recyclerview"

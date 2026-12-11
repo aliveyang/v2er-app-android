@@ -5,11 +5,11 @@
         android:id="@id/action_star"
         android:checkable="true"
         android:icon="@drawable/ic_star_normal"
-        android:title="Star"
-        app:showAsAction="always" />
+        android:title="@string/action_star"
+        app:showAsAction="ifRoom" />
     <item
         android:id="@id/action_share"
         android:icon="@drawable/ic_share"
-        android:title="分享"
-        app:showAsAction="always" />
+        android:title="@string/action_share"
+        app:showAsAction="ifRoom" />
 </menu>

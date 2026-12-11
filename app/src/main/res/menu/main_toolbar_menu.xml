@@ -4,7 +4,7 @@
     <item
         android:id="@id/action_search"
         android:icon="@drawable/search"
-        android:title="Search"
+        android:title="@string/action_search"
         android:contentDescription="@string/acc_search_button"
         app:showAsAction="always" />
 </menu>

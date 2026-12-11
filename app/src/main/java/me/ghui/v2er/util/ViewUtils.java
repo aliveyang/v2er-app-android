@@ -12,6 +12,8 @@ import android.view.View;
 import android.widget.ImageView;
 import android.widget.TextView;
 
+import androidx.core.content.res.ResourcesCompat;
+
 import me.ghui.v2er.R;
 import me.ghui.v2er.general.App;
 import me.ghui.v2er.general.Pref;
@@ -73,9 +75,11 @@ public class ViewUtils {
         boolean result = false;
         Context ctx = App.get();
         if (ctx != null && imageView != null && imageView.getDrawable() != null) {
-            Drawable.ConstantState constantState = ctx.getResources()
-                    .getDrawable(imageResource, ctx.getTheme())
-                    .getConstantState();
+            Drawable drawable = ResourcesCompat.getDrawable(ctx.getResources(), imageResource, ctx.getTheme());
+            if (drawable == null) {
+                return false;
+            }
+            Drawable.ConstantState constantState = drawable.getConstantState();
             if (imageView.getDrawable().getConstantState() == constantState) {
                 result = true;
             }

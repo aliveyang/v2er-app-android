@@ -1,5 +1,6 @@
 package me.ghui.v2er.util;
 
+import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.ActivityManager;
 import android.content.ActivityNotFoundException;
@@ -95,6 +96,7 @@ public class Utils {
         }
     }
 
+    @SuppressLint({"DiscouragedApi", "InternalInsetResource"})
     public static int getStatusBarHeight() {
         int statusBarHeight;
         int resourceId = App.get().getResources().getIdentifier("status_bar_height", "dimen", "android");
@@ -106,6 +108,7 @@ public class Utils {
         return statusBarHeight;
     }
 
+    @SuppressLint({"DiscouragedApi", "InternalInsetResource"})
     public static int getNavigationBarHeight() {
         // TODO: 2020-01-18
         // 1. 判断手机上是否有NavigationBar个别手机上会出错  -> 遮盖
@@ -141,6 +144,7 @@ public class Utils {
                 || Build.PRODUCT.contains("simulator");
     }
 
+    @SuppressLint("DiscouragedApi")
     public static boolean hasNavBar(Resources resources) {
         if (isEmulator()) return true;
         int id = resources.getIdentifier("config_showNavigationBar", "bool", "android");
@@ -165,11 +169,11 @@ public class Utils {
         PackageManager packageManager = App.get().getPackageManager();
         if (packageManager == null)
             return false;
-        List<PackageInfo> packageInfoList = packageManager.getInstalledPackages(0);
-        for (PackageInfo info : packageInfoList) {
-            for (String packageName : packageNames) {
-                if (info.packageName.equals(packageName))
-                    return true;
+        for (String packageName : packageNames) {
+            try {
+                packageManager.getPackageInfo(packageName, 0);
+                return true;
+            } catch (PackageManager.NameNotFoundException ignored) {
             }
         }
         return false;

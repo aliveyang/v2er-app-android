@@ -192,7 +192,7 @@ public class NodeTopicActivity extends BaseActivity<NodeTopicContract.IPresenter
         mToolbar.setOnDoubleTapListener(this);
         mToolbar.inflateMenu(R.menu.node_info_toolbar_menu);
         mLoveMenuItem = mToolbar.getMenu().findItem(R.id.action_star);
-        mToolbar.setNavigationOnClickListener(view -> onBackPressed());
+        mToolbar.setNavigationOnClickListener(view -> getOnBackPressedDispatcher().onBackPressed());
         mToolbar.setOnMenuItemClickListener(item -> {
             if (item.getItemId() == R.id.action_star) {
                 onStarBtnClicked();
@@ -333,8 +333,8 @@ public class NodeTopicActivity extends BaseActivity<NodeTopicContract.IPresenter
         mNodeText.setText(nodeInfo.getTitle());
         String desc = nodeInfo.getHeader();
         RichText.from(desc).into(mNodeDesTv);
-        mNodeTopicNumTv.setText(mNodeInfo.getTopics() + " 个主题");
-        mNodeStarNumTv.setText(mNodeInfo.getStars() + " 个收藏");
+        mNodeTopicNumTv.setText(getString(R.string.node_topic_count, mNodeInfo.getTopics()));
+        mNodeStarNumTv.setText(getString(R.string.node_star_count, mNodeInfo.getStars()));
         if (mNodeImg.getDrawable() == null || ViewUtils.isSameImgRes(mNodeImg, R.drawable.avatar_placeholder_drawable)) {
             GlideApp.with(this)
                     .load(nodeInfo.getAvatar())

@@ -10,6 +10,7 @@ import android.widget.TimePicker;
 import java.text.DateFormat;
 import java.text.SimpleDateFormat;
 import java.util.Calendar;
+import java.util.Locale;
 
 import me.ghui.v2er.R;
 
@@ -90,7 +91,7 @@ public class TimePreference extends DialogPreference {
         Calendar cal = Calendar.getInstance();
         cal.set(Calendar.HOUR_OF_DAY, lastHour);
         cal.set(Calendar.MINUTE, lastMinute);
-        DateFormat sdf = new SimpleDateFormat("HH:mm");
+        DateFormat sdf = new SimpleDateFormat("HH:mm", Locale.getDefault());
         return sdf.format(cal.getTime());
     }
 

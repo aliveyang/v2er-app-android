@@ -189,7 +189,6 @@ public class NodeSelectFragment extends DialogFragment implements MultiItemTypeA
             @Override
             protected void publishResults(CharSequence constraint, FilterResults results) {
                 setData((List<NodesInfo.Node>) results.values);
-                notifyDataSetChanged();
             }
         }
     }

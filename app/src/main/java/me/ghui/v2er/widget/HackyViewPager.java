@@ -1,5 +1,6 @@
 package me.ghui.v2er.widget;
 
+import android.annotation.SuppressLint;
 import android.content.Context;
 import androidx.viewpager.widget.ViewPager;
 import android.util.AttributeSet;
@@ -9,6 +10,7 @@ import android.view.MotionEvent;
  * Created by ghui on 14/09/2017.
  */
 
+@SuppressLint("ClickableViewAccessibility")
 public class HackyViewPager extends ViewPager {
     public HackyViewPager(Context context) {
         super(context);

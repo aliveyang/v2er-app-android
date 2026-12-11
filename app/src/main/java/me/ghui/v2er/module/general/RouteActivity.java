@@ -1,6 +1,7 @@
 package me.ghui.v2er.module.general;
 
 import android.app.Activity;
+import android.content.pm.ShortcutManager;
 import android.net.Uri;
 import android.os.Bundle;
 import androidx.annotation.Nullable;
@@ -81,14 +82,24 @@ public class RouteActivity extends Activity {
         }
         switch (path) {
             case "/daily_hot":
+                reportShortcutUsed("dailyHot");
                 openShortcut(DailyHotActivity.class);
                 break;
             case "/create_topic":
+                reportShortcutUsed("newPost");
                 openShortcut(CreateTopicActivity.class);
                 break;
             case "/my_star":
+                reportShortcutUsed("myStar");
                 openShortcut(StarActivity.class);
                 break;
+        }
+    }
+
+    private void reportShortcutUsed(String id) {
+        ShortcutManager manager = getSystemService(ShortcutManager.class);
+        if (manager != null) {
+            manager.reportShortcutUsed(id);
         }
     }
 

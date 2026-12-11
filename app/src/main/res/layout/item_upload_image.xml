@@ -8,6 +8,7 @@
         android:id="@+id/upload_image_iv"
         android:layout_width="match_parent"
         android:layout_height="0dp"
+        android:contentDescription="@string/acc_uploaded_image"
         android:scaleType="centerCrop"
         android:background="?attr/page_bg_color" />
 

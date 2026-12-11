@@ -1,12 +1,12 @@
 <resources>
-    <dimen name="extralargeTextSize">24dp</dimen>
-    <dimen name="largeTextSize">20dp</dimen>
-    <dimen name="mediumTextSize">17dp</dimen>
-    <dimen name="smallTextSize">15dp</dimen>
+    <dimen name="extralargeTextSize">24sp</dimen>
+    <dimen name="largeTextSize">20sp</dimen>
+    <dimen name="mediumTextSize">17sp</dimen>
+    <dimen name="smallTextSize">15sp</dimen>
 
-    <dimen name="microTextSize">12dp</dimen>
-    <dimen name="tinyTextSize">10dp</dimen>
-    <dimen name="tinyTinyTextSize">9dp</dimen>
+    <dimen name="microTextSize">12sp</dimen>
+    <dimen name="tinyTextSize">10sp</dimen>
+    <dimen name="tinyTinyTextSize">9sp</dimen>
     <dimen name="small_avatar_size">30dp</dimen>
     <dimen name="common_avatar_size">36dp</dimen>
     <dimen name="medium_avatar_size">75dp</dimen>

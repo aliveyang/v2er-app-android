@@ -1,13 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <androidx.constraintlayout.widget.ConstraintLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:background="?attr/colorPrimary"
     android:paddingStart="16dp"
     android:paddingTop="50dp"
     android:paddingEnd="16dp"
-    android:paddingBottom="20dp">
+    android:paddingBottom="20dp"
+    tools:ignore="Overdraw">
 
     <de.hdodenhof.circleimageview.CircleImageView
         android:id="@+id/avatar_img"
@@ -30,7 +32,7 @@
         android:minWidth="@dimen/medium_avatar_size"
         android:paddingTop="4dp"
         android:paddingBottom="0dp"
-        android:text="请先登录"
+        android:text="@string/hint_login_first"
         android:textColor="?attr/icon_tint_color"
         app:layout_constraintStart_toStartOf="@id/avatar_img"
         app:layout_constraintTop_toBottomOf="@id/avatar_img" />

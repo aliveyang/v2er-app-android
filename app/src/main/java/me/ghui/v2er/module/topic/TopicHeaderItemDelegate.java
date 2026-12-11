@@ -56,7 +56,7 @@ public class TopicHeaderItemDelegate extends ItemViewDelegate<TopicInfo.Item> {
         int viewCount = headerInfo.getViewCount();
         if (viewCount > 0) {
             viewCountTv.setVisibility(View.VISIBLE);
-            viewCountTv.setText("点击" + viewCount);
+            viewCountTv.setText(mContext.getString(R.string.topic_view_count, viewCount));
         } else {
             viewCountTv.setVisibility(View.GONE);
         }
@@ -69,7 +69,7 @@ public class TopicHeaderItemDelegate extends ItemViewDelegate<TopicInfo.Item> {
             commentTV.setVisibility(View.GONE);
         } else {
             commentTV.setVisibility(View.VISIBLE);
-            commentTV.setText("评论" + commentNum);
+            commentTV.setText(mContext.getString(R.string.topic_comment_count, commentNum));
         }
         ViewUtils.highlightCommentNum(commentTV);
     }

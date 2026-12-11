@@ -12,6 +12,7 @@ import org.greenrobot.eventbus.EventBus;
 import java.text.ParseException;
 import java.text.SimpleDateFormat;
 import java.util.Date;
+import java.util.Locale;
 
 import me.ghui.v2er.R;
 import me.ghui.v2er.bus.event.DayNightModeEvent;
@@ -37,7 +38,7 @@ public class DarkModelUtils {
     public @interface DayNightMode {
     }
 
-    private static final SimpleDateFormat sdf = new SimpleDateFormat("HH:mm");
+    private static final SimpleDateFormat sdf = new SimpleDateFormat("HH:mm", Locale.US);
     private static int lasMode = getMode();
 
     @DayNightMode

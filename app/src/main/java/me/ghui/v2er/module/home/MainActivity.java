@@ -1,6 +1,5 @@
 package me.ghui.v2er.module.home;
 
-import android.annotation.SuppressLint;
 import android.content.Intent;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -13,6 +12,8 @@ import android.widget.RelativeLayout;
 import android.widget.TextView;
 
 import androidx.appcompat.widget.SwitchCompat;
+import androidx.appcompat.content.res.AppCompatResources;
+import androidx.core.view.GravityCompat;
 import androidx.drawerlayout.widget.DrawerLayout;
 import androidx.fragment.app.Fragment;
 import androidx.fragment.app.FragmentManager;
@@ -30,6 +31,7 @@ import org.greenrobot.eventbus.Subscribe;
 import org.greenrobot.eventbus.ThreadMode;
 
 import butterknife.BindView;
+import io.reactivex.disposables.Disposable;
 import me.ghui.v2er.R;
 import me.ghui.v2er.bus.Bus;
 import me.ghui.v2er.bus.event.TextSizeChangeEvent;
@@ -108,6 +110,7 @@ public class MainActivity extends BaseActivity implements View.OnClickListener,
     private VshareVersionChecker mVshareVersionChecker;
     private android.graphics.drawable.Drawable mOriginalNavIcon;
     private android.graphics.drawable.LayerDrawable mNavIconWithBadge;
+    private Disposable mVshareCheckDisposable;
 
     @Override
     protected int attachLayoutRes() {
@@ -124,7 +127,6 @@ public class MainActivity extends BaseActivity implements View.OnClickListener,
         return null;
     }
 
-    @SuppressLint({"CheckResult", "WrongConstant"})
     protected void configToolBar() {
         // Apply padding to AppBarLayout for status bar
         Utils.setPaddingForStatusBar(mAppBarLayout);
@@ -135,10 +137,10 @@ public class MainActivity extends BaseActivity implements View.OnClickListener,
         mToolbar.getNavigationIcon().setTint(Theme.getColor(R.attr.icon_tint_color, this));
         mToolbar.inflateMenu(R.menu.main_toolbar_menu);//设置右上角的填充菜单
         mToolbar.setNavigationOnClickListener(v -> {
-            if (mDrawerLayout.isDrawerOpen(Gravity.START)) {
-                mDrawerLayout.closeDrawer(Gravity.START);
+            if (mDrawerLayout.isDrawerOpen(GravityCompat.START)) {
+                mDrawerLayout.closeDrawer(GravityCompat.START);
             } else {
-                mDrawerLayout.openDrawer(Gravity.START);
+                mDrawerLayout.openDrawer(GravityCompat.START);
             }
         });
 
@@ -154,7 +156,7 @@ public class MainActivity extends BaseActivity implements View.OnClickListener,
 
     private void setupNavigationIconBadge() {
         // Save the original navigation icon
-        mOriginalNavIcon = getDrawable(R.drawable.nav).mutate();
+        mOriginalNavIcon = AppCompatResources.getDrawable(this, R.drawable.nav).mutate();
         mOriginalNavIcon.setTint(Theme.getColor(R.attr.icon_tint_color, this));
 
         // Create a red dot drawable for the badge
@@ -269,7 +271,7 @@ public class MainActivity extends BaseActivity implements View.OnClickListener,
                     onNightMenuItemClicked(DarkModelUtils.isDarkMode());
                     break;
             }
-            delay(50, () -> mDrawerLayout.closeDrawer(Gravity.START, false));
+            delay(50, () -> mDrawerLayout.closeDrawer(GravityCompat.START, false));
             return true;
         });
 
@@ -403,7 +405,7 @@ public class MainActivity extends BaseActivity implements View.OnClickListener,
             }
 
             // Check for version updates
-            mVshareVersionChecker.checkForUpdate()
+            mVshareCheckDisposable = mVshareVersionChecker.checkForUpdate()
                     .subscribe(hasUpdate -> {
                         L.d("Vshare version check result: hasUpdate=" + hasUpdate);
                         updateVshareBadge(hasUpdate);
@@ -543,29 +545,27 @@ public class MainActivity extends BaseActivity implements View.OnClickListener,
         return mSlidingTabLayout.getCurrentTab();
     }
 
-    @SuppressLint("WrongConstant")
     @Override
-    public void onBackPressed() {
-        if (mDrawerLayout.isDrawerOpen(Gravity.START)) {
-            mDrawerLayout.closeDrawer(Gravity.START);
-            return;
+    protected boolean handleBackPressed() {
+        if (mDrawerLayout.isDrawerOpen(GravityCompat.START)) {
+            mDrawerLayout.closeDrawer(GravityCompat.START);
+            return true;
         }
 
         if (!isBackableEmpty()) {
-            super.onBackPressed();
-            return;
+            return super.handleBackPressed();
         }
 
         if (getCurrentTab() != 0) {
             mSlidingTabLayout.setCurrentTab(0);
-            return;
+            return true;
         }
 
         if (mFilterMenu != null && mFilterMenu.isShowing()) {
             mFilterMenu.hide();
-            return;
+            return true;
         }
-        super.onBackPressed();
+        return false;
     }
 
     @Override
@@ -597,6 +597,9 @@ public class MainActivity extends BaseActivity implements View.OnClickListener,
     protected void onDestroy() {
         super.onDestroy();
         isAlive = false;
+        if (mVshareCheckDisposable != null) {
+            mVshareCheckDisposable.dispose();
+        }
         Bus.unRegister(this);
     }
 

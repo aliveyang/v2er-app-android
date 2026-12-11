@@ -72,7 +72,7 @@ public class StarActivity extends BaseActivity {
         mToolbar.setOnDoubleTapListener(this);
         mToolbar.setNavigationOnClickListener(view -> {
             if (isTaskRoot()) finishToHome();
-            else onBackPressed();
+            else getOnBackPressedDispatcher().onBackPressed();
         });
         Utils.setPaddingForStatusBar(mToolbar);
     }

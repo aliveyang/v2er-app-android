@@ -244,7 +244,7 @@ public class CreateTopicActivity extends BaseActivity<CreateTopicContract.IPrese
     }
 
     @Override
-    public void onBackPressed() {
+    protected boolean handleBackPressed() {
         if (mTitleEt.getText().length() > 0 || mContentEt.getText().length() > 0) {
             new ConfirmDialog.Builder(this)
                     .title("丢弃主题")
@@ -252,8 +252,9 @@ public class CreateTopicActivity extends BaseActivity<CreateTopicContract.IPrese
                     .positiveText(R.string.ok, dialog -> finish())
                     .negativeText(R.string.cancel)
                     .build().show();
+            return true;
         } else {
-            super.onBackPressed();
+            return super.handleBackPressed();
         }
     }
 

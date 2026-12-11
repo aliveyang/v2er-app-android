@@ -8,6 +8,7 @@ import android.widget.Toast;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 import dagger.Module;
 import dagger.Provides;
@@ -174,7 +175,7 @@ public class TopicModule {
                 }
                 List<TopicInfo.Item> resultList = new ArrayList<>();
                 for (TopicInfo.Item item : datum) {
-                    if (item.getUserName().toLowerCase().contains(constraint.toString().toLowerCase())) {
+                    if (item.getUserName().toLowerCase(Locale.ROOT).contains(constraint.toString().toLowerCase(Locale.ROOT))) {
                         resultList.add(item);
                     }
                 }

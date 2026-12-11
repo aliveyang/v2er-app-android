@@ -1,5 +1,6 @@
 package me.ghui.v2er.widget;
 
+import android.annotation.SuppressLint;
 import android.content.Context;
 import android.content.res.TypedArray;
 import android.graphics.Canvas;
@@ -17,7 +18,7 @@ import androidx.fragment.app.FragmentPagerAdapter;
 import androidx.viewpager.widget.PagerAdapter;
 import androidx.viewpager.widget.ViewPager;
 import android.util.AttributeSet;
-import android.util.SparseArray;
+import android.util.SparseBooleanArray;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -32,6 +33,7 @@ import com.flyco.tablayout.widget.MsgView;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Locale;
 
 import me.ghui.v2er.util.Check;
 import me.ghui.v2er.R;
@@ -42,6 +44,7 @@ import static android.view.ViewGroup.LayoutParams.WRAP_CONTENT;
 /**
  * 滑动TabLayout,对于ViewPager的依赖性强
  */
+@SuppressLint({"CustomViewStyleable", "ResourceType"})
 public class CSlidingTabLayout extends HorizontalScrollView implements ViewPager.OnPageChangeListener {
     private static final int STYLE_NORMAL = 0;
     private static final int STYLE_TRIANGLE = 1;
@@ -113,7 +116,7 @@ public class CSlidingTabLayout extends HorizontalScrollView implements ViewPager
     private float margin;
     // show MsgTipView
     private Paint mTextPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private SparseArray<Boolean> mInitSetMap = new SparseArray<>();
+    private SparseBooleanArray mInitSetMap = new SparseBooleanArray();
     private OnTabSelectListener mListener;
 
     public CSlidingTabLayout(Context context) {
@@ -330,7 +333,7 @@ public class CSlidingTabLayout extends HorizontalScrollView implements ViewPager
                 tv_tab_title.setTextSize(TypedValue.COMPLEX_UNIT_PX, mTextsize);
                 tv_tab_title.setPadding((int) mTabPadding, 0, (int) mTabPadding, 0);
                 if (mTextAllCaps) {
-                    tv_tab_title.setText(tv_tab_title.getText().toString().toUpperCase());
+                    tv_tab_title.setText(tv_tab_title.getText().toString().toUpperCase(Locale.ROOT));
                 }
 
                 if (mTextBold == TEXT_BOLD_BOTH) {
@@ -813,7 +816,7 @@ public class CSlidingTabLayout extends HorizontalScrollView implements ViewPager
         if (tipView != null) {
             UnreadMsgUtils.show(tipView, num);
 
-            if (mInitSetMap.get(position) != null && mInitSetMap.get(position)) {
+            if (mInitSetMap.get(position)) {
                 return;
             }
 
