@@ -6,7 +6,8 @@ All notable changes to V2er Android app will be documented in this file.
 1. Security: Harden WebView content, deep links, exported components, debug logging, and image network access.
 2. Feature: Replace static shortcut definitions with dynamic shortcuts targeting the shared route entry.
 3. Improvement: Remove dead code, unused resources, obsolete dependencies, and stale repository files.
-4. Documentation: Refresh README, privacy policy, release deployment notes, and remediation status.
+4. Improvement: Remove the legacy Fastlane/Play Store deployment chain, stale Copilot instructions, unused launcher PNGs, and remaining dead code.
+5. Documentation: Refresh README, privacy policy, release notes guidance, and remediation status.
 
 ## v2.3.16 (Build 246)
 1. Feature: Native VShare page for improved sharing experience
@@ -72,4 +73,4 @@ Example format:
 3. Improvement: Description of enhancement
 ```
 
-The changelog will be automatically used in GitHub Release notes and Google Play.
+The changelog will be automatically used in GitHub Release notes.

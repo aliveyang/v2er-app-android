@@ -99,9 +99,9 @@ The app follows MVP (Model-View-Presenter) architecture with dependency injectio
 ### Core Technologies
 - **Language**: Java 8
 - **DI**: Dagger 2
-- **Networking**: Retrofit 2 + OkHttp 3 + RxJava 2
+- **Networking**: Retrofit 3 + OkHttp 5 + RxJava 2
 - **View Binding**: ButterKnife
-- **Image Loading**: Glide 4
+- **Image Loading**: Glide 5
 - **HTML Parsing**: Fruit library
 - **Event Bus**: EventBus
 
@@ -140,8 +140,8 @@ The app follows MVP (Model-View-Presenter) architecture with dependency injectio
 The project uses GitHub Actions for continuous integration:
 - **CI Workflow**: `.github/workflows/ci.yml` - Runs tests, lint, and builds
 - **Release Workflow**: `.github/workflows/release.yml` - Builds signed APKs and creates GitHub Releases for this fork only
-- **Dependency Updates**: `.github/workflows/dependency-update.yml` - Weekly checks
-- **CI Trigger**: Push and pull requests to main branch
+- **Dependency Updates**: `.github/dependabot.yml` - Quarterly Gradle and Actions checks
+- **CI Trigger**: Pull requests to main branch, or manual dispatch
 - **Release Trigger**: Push a `v*` tag, such as `v2.3.16`, or run the workflow manually with a tag input
 - **JDK Version**: 17
 - **Build Commands**: Various gradle tasks for test, lint, and build

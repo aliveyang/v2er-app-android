@@ -34,17 +34,11 @@
 -dontwarn com.bumptech.glide.load.resource.bitmap.Downsampler
 -dontwarn com.bumptech.glide.load.resource.bitmap.HardwareConfigState
 
-# for DexGuard only
-#-keepresourcexmlelements manifest/application/meta-data@value=GlideModule
--keep public class * implements com.bumptech.glide.module.GlideModule
 #----------------- Glide End ----------------------------
 
--dontwarn com.squareup.okhttp.**
 -keep class okhttp3.internal.publicsuffix.PublicSuffixDatabase
 
-#----------------- PersistentCookieJar Start ---------------------------
--dontwarn com.franmontiel.persistentcookiejar.**
--keep class com.franmontiel.persistentcookiejar.**
+#----------------- Serializable Start ---------------------------
 -keepclassmembers class * implements java.io.Serializable {
     static final long serialVersionUID;
     private static final java.io.ObjectStreamField[] serialPersistentFields;
@@ -54,7 +48,7 @@
     java.lang.Object writeReplace();
     java.lang.Object readResolve();
 }
-#----------------- PersistentCookieJar End ----------------------------
+#----------------- Serializable End ----------------------------
 
 #----------------- Jsoup Start ----------------------------
 -keeppackagenames org.jsoup.nodes
@@ -84,8 +78,6 @@
 -keep class * implements com.google.gson.JsonDeserializer
 
 ##---------------End: proguard configuration for Gson  ----------
--keep class android.support.v7.widget.SearchView { *; }
-##END
 
 ## eventbus START
 -keepattributes *Annotation*
@@ -106,17 +98,8 @@
 -keep,allowobfuscation,allowshrinking class me.ghui.fruit.reflect.TypeToken
 -keep,allowobfuscation,allowshrinking class * extends me.ghui.fruit.reflect.TypeToken
 
--keep,allowobfuscation,allowshrinking class kotlin.coroutines.Continuation
--keep,allowobfuscation,allowshrinking class arrow.retrofit.**
-
 -dontwarn retrofit2.**
 -keep class retrofit2.** { *; }
-
-# Keep generic signature of RxJava3 (R8 full mode strips signatures from non-kept items).
- -keep,allowobfuscation,allowshrinking class io.reactivex.rxjava3.core.Flowable
- -keep,allowobfuscation,allowshrinking class io.reactivex.rxjava3.core.Maybe
- -keep,allowobfuscation,allowshrinking class io.reactivex.rxjava3.core.Observable
- -keep,allowobfuscation,allowshrinking class io.reactivex.rxjava3.core.Single
 
 #----------------- Additional Rules for V2er App ------------------------
 
@@ -171,8 +154,7 @@
 -keep class me.ghui.v2er.R { *; }
 -keep class me.ghui.v2er.R$* { *; }
 
-# Keep Application class and Activities (required by Android)  
--keep class me.ghui.v2er.Application { *; }
+# Keep Application class and Activities (required by Android)
 -keep class * extends android.app.Application { *; }
 
 # Keep data models used for JSON parsing (Gson/Fruit)

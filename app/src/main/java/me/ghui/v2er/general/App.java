@@ -58,7 +58,6 @@ public class App extends Application {
     private void rxjava() {
         RxJavaPlugins.setErrorHandler(e -> {
             L.e("globalHandler: " + e.getMessage());
-//            V2er.capture("globalHandler: " + e.getMessage());
         });
     }
 

@@ -8,11 +8,6 @@ updates:
       time: "09:00"
     open-pull-requests-limit: 10
     groups:
-      # Group Kotlin-related dependencies
-      kotlin:
-        patterns:
-          - "org.jetbrains.kotlin*"
-          - "org.jetbrains.kotlinx*"
       # Group AndroidX dependencies (excluding Compose)
       androidx:
         patterns:
@@ -23,9 +18,6 @@ updates:
       testing:
         patterns:
           - "*junit*"
-          - "*espresso*"
-          - "*mockito*"
-          - "*robolectric*"
       # Group networking dependencies
       networking:
         patterns:

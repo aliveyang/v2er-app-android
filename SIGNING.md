@@ -35,10 +35,6 @@ override the fallback values, but do not change them for normal fork releases.
 
 - `release.yml` builds signed APKs with the committed fork key (secrets, if
   present, override the fallback credentials).
-- `fastlane-deploy.yml` (Google Play) additionally supports a
-  `KEYSTORE_BASE64` secret: it decodes the keystore to a temporary location
-  for the build and removes it afterwards. This is optional; without the
-  secret the committed key is used.
 
 ## Local Development
 

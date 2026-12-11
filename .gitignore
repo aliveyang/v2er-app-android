@@ -18,20 +18,5 @@ keystore.jks
 sentry.properties
 flurry.config
 
-# Fastlane
-fastlane/report.xml
-fastlane/Preview.html
-fastlane/screenshots
-fastlane/test_output
-fastlane/readme.md
-fastlane/play-store-key.json
-fastlane/*.json
-
-# Bundle
-vendor/bundle/
-.bundle/
-Gemfile.lock
-fastlane/node_modules/
-
 # Documentation
 .doc/

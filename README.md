@@ -33,7 +33,6 @@ override the fallback values. See [SIGNING.md](SIGNING.md) before publishing.
 - [PRIVACY_POLICY.md](PRIVACY_POLICY.md) - current fork data flows
 - [CHANGELOG.md](CHANGELOG.md) - release notes
 - [docs/修复计划.md](docs/修复计划.md) - security remediation status
-- [docs/PLAY_STORE_DEPLOYMENT.md](docs/PLAY_STORE_DEPLOYMENT.md) - Fastlane deployment guide
 
 ## Contributing
 

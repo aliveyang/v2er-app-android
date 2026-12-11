@@ -44,7 +44,6 @@ android {
             shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
             signingConfig signingConfigs.release
-            versionNameSuffix rootProject.ext.app.betaSuffix
         }
     }
 
@@ -116,11 +115,9 @@ dependencies {
     implementation 'org.jsoup:jsoup:1.24.1'
     // Using JitPack version of RecyclerView-FlexibleDivider (maintained fork)
     implementation 'com.github.mazenrashed:RecyclerView-FlexibleDivider:1.5.0'
-    implementation 'com.davemorrissey.labs:subsampling-scale-image-view:3.10.0'
     //noinspection GradleDynamicVersion
     implementation 'com.r0adkll:slidableactivity:2.1.0'
     implementation 'com.github.bumptech.glide:okhttp3-integration:5.0.5'
     implementation 'org.greenrobot:eventbus:3.3.1'
-    implementation 'org.slf4j:slf4j-nop:2.0.17'
     implementation 'androidx.core:core-splashscreen:1.2.0'
 }
