@@ -19,9 +19,9 @@ public class LoginParam extends BaseInfo {
     private String pswParam;
     @Pick(value = "input[name=once]", attr = "value")
     private String once;
-    @Pick(value = "input[placeholder*=验证码]", attr = "name")
+    @Pick(value = "input.sl[type=text][placeholder]:not([autofocus])", attr = "name")
     private String captchaParam;
-    @Pick(value = "div.problem", attr = Attrs.INNER_HTML)
+    @Pick(value = "div.problem:not(#problem)", attr = Attrs.INNER_HTML)
     private String problem;
 
     @Override
@@ -75,7 +75,9 @@ public class LoginParam extends BaseInfo {
         Map map = new HashMap<String, String>();
         map.put(nameParam, userName);
         map.put(pswParam, psw);
-        map.put(captchaParam, captcha);
+        if (Check.notEmpty(captchaParam)) {
+            map.put(captchaParam, captcha);
+        }
         map.put("once", once);
         map.put("next", "/mission/daily");
         return map;

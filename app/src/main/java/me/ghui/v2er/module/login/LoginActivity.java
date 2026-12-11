@@ -180,7 +180,7 @@ public class LoginActivity extends BaseActivity<LoginContract.IPresenter> implem
         L.d("加载登录参数成功");
         mLoginParam = loginParam;
         if (mLoginParam.needCaptcha()) {
-            String capchaUrl = Constants.BASE_URL + "/_captcha?once=" + loginParam.getOnce();
+            String capchaUrl = Constants.LOGIN_BASE_URL + "/_captcha?once=" + loginParam.getOnce();
             GlideApp.with(this).
                     load(capchaUrl)
                     .diskCacheStrategy(DiskCacheStrategy.NONE)

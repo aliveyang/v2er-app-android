@@ -87,13 +87,16 @@ public interface APIs {
     Observable<XnaInfo> xna(@Query("p") int page);
 
     @Html
-    @GET("/signin?next=/mission/daily")
+    @GET(Constants.LOGIN_BASE_URL + "/signin?next=/mission/daily")
     Observable<LoginParam> loginParam();
 
     @Html
     @FormUrlEncoded
-    @Headers("Referer: " + Constants.BASE_URL + "/signin")
-    @POST("/signin")
+    @Headers({
+            "Referer: " + Constants.LOGIN_BASE_URL + "/signin",
+            "Origin: " + Constants.LOGIN_BASE_URL
+    })
+    @POST(Constants.LOGIN_BASE_URL + "/signin")
     Observable<Response<ResponseBody>> login(@FieldMap Map<String, String> loginParams);
 
     @Html
@@ -230,8 +233,11 @@ public interface APIs {
 
     @Html
     @FormUrlEncoded
-    @Headers("Referer: " + Constants.BASE_URL + "/mission/daily")
-    @POST("/2fa?next=/mission/daily")
+    @Headers({
+            "Referer: " + Constants.LOGIN_BASE_URL + "/signin",
+            "Origin: " + Constants.LOGIN_BASE_URL
+    })
+    @POST(Constants.LOGIN_BASE_URL + "/2fa?next=/mission/daily")
     Observable<NewsInfo> signInTwoStep(@FieldMap Map<String, String> map);
 
     @Html

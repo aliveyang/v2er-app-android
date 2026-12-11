@@ -103,6 +103,40 @@ public class WebkitCookieManagerProxy extends CookieManager implements CookieJar
         } catch (IOException e) {
             L.e(e.toString());
         }
+        mirrorLoginCookies(url, cookies);
+    }
+
+    private void mirrorLoginCookies(HttpUrl url, List<Cookie> cookies) {
+        if (!Constants.LOGIN_HOST_NAME.equals(url.host())) {
+            return;
+        }
+        boolean mirrored = false;
+        for (Cookie cookie : cookies) {
+            if (!cookie.hostOnly()) {
+                continue;
+            }
+            String name = cookie.name();
+            if (!"A2".equals(name) && !"PB3_SESSION".equals(name)) {
+                continue;
+            }
+            Cookie.Builder builder = new Cookie.Builder()
+                    .name(name)
+                    .value(cookie.value())
+                    .hostOnlyDomain(Constants.MAIN_HOST_NAME)
+                    .path(cookie.path())
+                    .expiresAt(cookie.expiresAt());
+            if (cookie.secure()) {
+                builder.secure();
+            }
+            if (cookie.httpOnly()) {
+                builder.httpOnly();
+            }
+            webkitCookieManager.setCookie(Constants.BASE_URL + "/", builder.build().toString());
+            mirrored = true;
+        }
+        if (mirrored) {
+            webkitCookieManager.flush();
+        }
     }
 
     @Override

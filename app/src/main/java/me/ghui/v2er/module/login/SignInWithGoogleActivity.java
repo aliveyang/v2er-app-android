@@ -24,8 +24,10 @@ import me.ghui.v2er.util.UserUtils;
  */
 
 public class SignInWithGoogleActivity extends WapActivity {
-    private static final String REFER_GOOGLE = Constants.BASE_URL + "/signin?next=/mission/daily";
-    private static final String URL_GOOGLE_SIGNIN = Constants.BASE_URL + "/auth/google?once=";
+    private static final String REFER_GOOGLE =
+            Constants.LOGIN_BASE_URL + "/signin?next=/mission/daily";
+    private static final String URL_GOOGLE_SIGNIN =
+            Constants.LOGIN_BASE_URL + "/auth/google?once=";
 
     public static void open(Context context, String once) {
         String url = URL_GOOGLE_SIGNIN + once;
@@ -59,7 +61,11 @@ public class SignInWithGoogleActivity extends WapActivity {
 
     @Override
     protected boolean checkIntercept(String currentUrl) {
-        if (currentUrl.startsWith(Constants.BASE_URL + "/mission/daily")) {
+        boolean onLoginHost =
+                currentUrl.startsWith(Constants.LOGIN_BASE_URL + "/mission/daily");
+        boolean onMainHost =
+                currentUrl.startsWith(Constants.BASE_URL + "/mission/daily");
+        if (onLoginHost || onMainHost) {
             mWebView.getSettings().setUserAgentString(APIService.WAP_USER_AGENT);
             doGetUserInfo();
             return true;

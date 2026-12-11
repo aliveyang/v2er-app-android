@@ -7,7 +7,10 @@ package me.ghui.v2er.network;
 public interface Constants {
     String HTTPS_SCHEME = "https:";
     String HTTP_SCHEME = "http:";
-    String BASE_URL = HTTPS_SCHEME + "//www.v2ex.com";
+    String MAIN_HOST_NAME = "www.v2ex.com";
+    String LOGIN_HOST_NAME = "edge.v2ex.com";
+    String BASE_URL = HTTPS_SCHEME + "//" + MAIN_HOST_NAME;
+    String LOGIN_BASE_URL = HTTPS_SCHEME + "//" + LOGIN_HOST_NAME;
     String HOST_NAME = "v2ex.com";
     String PACKAGE_NAME = "me.ghui.v2ex";
 }
