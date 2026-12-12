@@ -53,14 +53,18 @@ public final class ThemeModeController {
     }
 
     static int desiredNightMode() {
-        if (DarkModelUtils.getMode() == DarkModelUtils.DARK_MODE) {
-            return AppCompatDelegate.MODE_NIGHT_YES;
-        }
-        if (DarkModelUtils.isAutoModeEnabled()
-                && DarkModelUtils.isAutoChangeBySystemEnabled()) {
+        boolean followSystem = DarkModelUtils.isAutoModeEnabled()
+                && DarkModelUtils.isAutoChangeBySystemEnabled();
+        return resolveNightMode(DarkModelUtils.getMode(), followSystem);
+    }
+
+    static int resolveNightMode(int currentMode, boolean followSystem) {
+        if (followSystem) {
             return AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM;
         }
-        return AppCompatDelegate.MODE_NIGHT_NO;
+        return currentMode == DarkModelUtils.DARK_MODE
+                ? AppCompatDelegate.MODE_NIGHT_YES
+                : AppCompatDelegate.MODE_NIGHT_NO;
     }
 
     private static void scheduleNextBoundary() {

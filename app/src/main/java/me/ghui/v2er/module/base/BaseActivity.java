@@ -3,6 +3,8 @@ package me.ghui.v2er.module.base;
 import android.annotation.SuppressLint;
 import android.content.Context;
 import android.content.Intent;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.Bundle;
 
 import androidx.annotation.CallSuper;
@@ -51,6 +53,7 @@ import me.ghui.v2er.util.UserUtils;
 import me.ghui.v2er.util.Utils;
 import me.ghui.v2er.util.Voast;
 import me.ghui.v2er.widget.BaseToolBar;
+import me.ghui.v2er.widget.LoadMoreRecyclerView;
 import me.ghui.v2er.widget.MaxWidthFrameLayout;
 
 /**
@@ -64,6 +67,7 @@ public abstract class BaseActivity<T extends BaseContract.IPresenter> extends Rx
     @Inject
     public T mPresenter;
     protected FrameLayout mRootView;
+    protected FrameLayout mStateHost;
     protected ViewGroup mContentView;
     protected View mContentRoot;
     @Nullable
@@ -75,6 +79,7 @@ public abstract class BaseActivity<T extends BaseContract.IPresenter> extends Rx
     private LoadingController mLoadingController;
     private StateViewDelegate mStateViewDelegate;
     private ErrorUiDelegate mErrorUiDelegate;
+    private final Handler mUiHandler = new Handler(Looper.getMainLooper());
 
 
     protected static String KEY(String key) {
@@ -177,7 +182,7 @@ public abstract class BaseActivity<T extends BaseContract.IPresenter> extends Rx
         return false;
     }
 
-    private void refreshBackCallback() {
+    protected void refreshBackCallback() {
         if (mBackStackController != null) {
             mBackStackController.refresh();
         }
@@ -198,6 +203,10 @@ public abstract class BaseActivity<T extends BaseContract.IPresenter> extends Rx
         if (mBackStackController != null) {
             mBackStackController.clear();
         }
+        if (mLoadingController != null) {
+            mLoadingController.clear();
+        }
+        mUiHandler.removeCallbacksAndMessages(null);
     }
 
     /**
@@ -301,6 +310,11 @@ public abstract class BaseActivity<T extends BaseContract.IPresenter> extends Rx
             }
 
             @Override
+            public boolean hasContent() {
+                return BaseActivity.this.hasContent();
+            }
+
+            @Override
             public boolean supportShareElement() {
                 return BaseActivity.this.supportShareElement();
             }
@@ -318,7 +332,7 @@ public abstract class BaseActivity<T extends BaseContract.IPresenter> extends Rx
         edge2edge();
         Bus.registerIfNeeded(this);
         setContentView(onCreateRootView());
-        mStateViewDelegate = new StateViewDelegate(mRootView);
+        mStateViewDelegate = new StateViewDelegate(attachStateViewHost());
         mLoadingController = new LoadingController(new LoadingController.Host() {
             @Override
             public ViewGroup root() {
@@ -364,7 +378,7 @@ public abstract class BaseActivity<T extends BaseContract.IPresenter> extends Rx
         EdgeToEdge.enable(this);
     }
 
-    private void applyWindowInsets() {
+    protected void applyWindowInsets() {
         InsetsController.apply(mRootView);
     }
 
@@ -414,6 +428,25 @@ public abstract class BaseActivity<T extends BaseContract.IPresenter> extends Rx
         mStateViewDelegate.hide();
     }
 
+    protected ViewGroup attachStateViewHost() {
+        return mStateHost;
+    }
+
+    protected boolean hasContent() {
+        if (mContentRoot == null) {
+            return true;
+        }
+        RecyclerView recyclerView = mContentRoot.findViewById(R.id.base_recyclerview);
+        if (recyclerView == null) {
+            return true;
+        }
+        RecyclerView.Adapter<?> adapter = recyclerView.getAdapter();
+        if (adapter instanceof LoadMoreRecyclerView.Adapter) {
+            return ((LoadMoreRecyclerView.Adapter<?>) adapter).getContentItemCount() > 0;
+        }
+        return adapter != null && adapter.getItemCount() > 0;
+    }
+
     protected ViewGroup onCreateRootView() {
         if ((mToolbar = attachToolbar()) != null) {
             LinearLayout rootView = new LinearLayout(this);
@@ -438,11 +471,17 @@ public abstract class BaseActivity<T extends BaseContract.IPresenter> extends Rx
             mContentRoot = viewBelowToolbar;
         }
 
+        mStateHost = new FrameLayout(this);
+        mStateHost.setLayoutParams(new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        mStateHost.addView(viewBelowToolbar, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
         if (mContentView != null) { //has toolbar
-            mContentView.addView(viewBelowToolbar, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+            mContentView.addView(mStateHost, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT));
         } else {
-            mContentView = viewBelowToolbar;
+            mContentView = mStateHost;
             mContentView.setLayoutParams(new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT));
         }
@@ -476,13 +515,8 @@ public abstract class BaseActivity<T extends BaseContract.IPresenter> extends Rx
     @Nullable
     protected SwipeRefreshLayout getPtrLayout() {
         if (attachOnRefreshListener() == null) return null;
-        SwipeRefreshLayout ptrLayout;
-        if (mToolbar != null) {
-            ptrLayout = (SwipeRefreshLayout) mContentView.getChildAt(1);
-        } else {
-            ptrLayout = (SwipeRefreshLayout) mContentView;
-        }
-        return ptrLayout;
+        if (mStateHost == null || mStateHost.getChildCount() == 0) return null;
+        return (SwipeRefreshLayout) mStateHost.getChildAt(0);
     }
 
     protected AppCompatActivity getActivity() {
@@ -554,7 +588,7 @@ public abstract class BaseActivity<T extends BaseContract.IPresenter> extends Rx
 
     @Override
     public void delay(long millisecond, Runnable runnable) {
-        mContentView.postDelayed(runnable, millisecond);
+        mUiHandler.postDelayed(runnable, millisecond);
     }
 
     protected void post(Runnable runnable) {
@@ -562,7 +596,7 @@ public abstract class BaseActivity<T extends BaseContract.IPresenter> extends Rx
     }
 
     protected void cancleRunnable(Runnable runnable) {
-        mContentView.removeCallbacks(runnable);
+        mUiHandler.removeCallbacks(runnable);
     }
 
     @SuppressWarnings("unchecked")

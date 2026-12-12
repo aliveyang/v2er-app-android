@@ -39,7 +39,7 @@ public class SpecialCarePresenter implements SpecialCareContract.IPresenter {
         if (UserUtils.notLoginAndProcessToLogin(true, mView.getContext())) return;
         mApis.specialCareInfo(page)
                 .compose(mView.rx(page))
-                .subscribe(new LoadMoreConsumer<CareInfo>(mView, mView::onLoadMoreFailed, page <= 1) {
+                .subscribe(new LoadMoreConsumer<CareInfo>(mView, mView::onLoadMoreFailed) {
                     @Override
                     public void onConsume(CareInfo careInfo) {
                         mPage = page;

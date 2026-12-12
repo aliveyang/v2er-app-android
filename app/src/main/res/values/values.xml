@@ -4,6 +4,7 @@
     <string name="share_element_replier_avatar">share_element_replier_avatar</string>
     <string name="share_element_node">share_element_node</string>
     <string name="scheme_https" translatable="false">https</string>
+    <string name="scheme_http" translatable="false">http</string>
 
     <string name="master_host" translatable="false">v2ex.com</string>
     <string name="master_host_www" translatable="false">www.v2ex.com</string>

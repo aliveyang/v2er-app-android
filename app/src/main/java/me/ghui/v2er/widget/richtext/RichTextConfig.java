@@ -78,11 +78,11 @@ public class RichTextConfig {
     }
 
     public void into(TextView textView) {
+        Object previous = textView.getTag(R.id.rich_text_image_getter);
+        if (previous instanceof GlideImageGetter) {
+            ((GlideImageGetter) previous).clear();
+        }
         if (!noImg && mImageGetter == null) {
-            Object previous = textView.getTag(R.id.rich_text_image_getter);
-            if (previous instanceof GlideImageGetter) {
-                ((GlideImageGetter) previous).clear();
-            }
             mImageHolder = new ImageHolder(textView, maxSize, mLoadingDrawable, mLoaderrorDrawable);
             mImageGetter = new GlideImageGetter(textView, mImageHolder);
         }

@@ -2,6 +2,7 @@ package me.ghui.v2er.module.node;
 
 import me.ghui.v2er.network.APIs;
 import me.ghui.v2er.network.GeneralConsumer;
+import me.ghui.v2er.network.LoadMoreConsumer;
 import me.ghui.v2er.network.bean.NodeInfo;
 import me.ghui.v2er.network.bean.NodeTopicInfo;
 import me.ghui.v2er.network.bean.SimpleInfo;
@@ -31,16 +32,29 @@ public class NodeTopicPresenter implements NodeTopicContract.IPresenter {
     @Override
     public void start() {
         mView.showLoading();
+        loadNodeInfo(() -> loadData(mView.initPage()));
+    }
+
+    @Override
+    public void loadHeader() {
+        mView.showLoading();
+        loadNodeInfo(null);
+    }
+
+    private void loadNodeInfo(Runnable onSuccess) {
         mApis.nodeInfo(mView.nodeName())
                 .compose(mView.rx(null))
                 .subscribe(new GeneralConsumer<NodeInfo>() {
                     @Override
                     public void onConsume(NodeInfo nodeInfo) {
-                        loadData(mView.initPage());
                         if (nodeInfo.isValid()) {
                             mView.fillHeaderView(nodeInfo);
                         } else {
                             mView.toast("加载节点信息失败");
+                        }
+                        mView.hideLoading();
+                        if (onSuccess != null) {
+                            onSuccess.run();
                         }
                     }
                 });
@@ -50,7 +64,8 @@ public class NodeTopicPresenter implements NodeTopicContract.IPresenter {
     public void loadData(int page) {
         mApis.nodesInfo(mView.nodeName(), page)
                 .compose(mView.rx(page))
-                .subscribe(new GeneralConsumer<NodeTopicInfo>() {
+                .subscribe(new LoadMoreConsumer<NodeTopicInfo>(mView,
+                        mView::onLoadMoreFailed) {
                     @Override
                     public void onConsume(NodeTopicInfo nodesInfo) {
                         mPage = page;

@@ -21,6 +21,7 @@ import me.ghui.v2er.util.Theme;
 import me.ghui.v2er.util.WebUtils;
 import me.ghui.v2er.widget.richtext.OnUrlClickListener;
 import me.ghui.v2er.widget.richtext.RichText;
+import me.ghui.v2er.widget.richtext.GlideImageGetter;
 
 /**
  * Created by ghui on 09/05/2017.
@@ -92,6 +93,11 @@ public class TopicReplyItemDelegate extends ItemViewDelegate<TopicInfo.Item> {
                     .into(contentView);
         } else {
             contentView.setVisibility(View.GONE);
+            Object previous = contentView.getTag(R.id.rich_text_image_getter);
+            if (previous instanceof GlideImageGetter) {
+                ((GlideImageGetter) previous).clear();
+            }
+            contentView.setText(null);
         }
         holder.setText(R.id.floor_tv, replyInfo.getFloor());
     }

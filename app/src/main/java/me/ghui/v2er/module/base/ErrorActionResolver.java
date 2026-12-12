@@ -35,6 +35,9 @@ public final class ErrorActionResolver {
             case ResultCode.NETWORK_ERROR:
                 return Action.NETWORK;
             default:
+                if (error.getErrorCode() >= 400) {
+                    return Action.NETWORK;
+                }
                 return Action.MESSAGE;
         }
     }

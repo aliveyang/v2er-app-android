@@ -35,7 +35,7 @@ public class XnaPresenter implements XnaContract.IPresenter {
         mApis
                 .xna(page)
                 .compose(mView.<XnaInfo>rx(page))
-                .subscribe(new LoadMoreConsumer<XnaInfo>(mView, mView::onLoadMoreFailed, page <= 1) {
+                .subscribe(new LoadMoreConsumer<XnaInfo>(mView, mView::onLoadMoreFailed) {
                     @Override
                     public void onConsume(XnaInfo info) {
                         mPage = page;

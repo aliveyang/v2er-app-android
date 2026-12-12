@@ -5,7 +5,6 @@
     <string name="pref_key_rate">pref_key_rate</string>
     <string name="pref_key_value_toggle_log">pref_key_toggle_log</string>
     <string name="pref_key_v2ex">pref_key_v2ex</string>
-    <string name="pref_key_title_btn_overlay">pref_key_btn_overlay</string>
     <string name="pref_key_title_overview">pref_key_title_overview</string>
     <string name="pref_key_scroll_title">pref_key_scroll_title</string>
     <string name="pref_key_close_list_animate">pref_key_close_list_animate</string>

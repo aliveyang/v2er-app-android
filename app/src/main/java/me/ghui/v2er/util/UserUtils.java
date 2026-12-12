@@ -8,6 +8,7 @@ import me.ghui.v2er.network.GeneralConsumer;
 import me.ghui.v2er.general.App;
 import me.ghui.v2er.general.Navigator;
 import me.ghui.v2er.general.Pref;
+import me.ghui.v2er.module.home.NewsCache;
 import me.ghui.v2er.module.login.LoginActivity;
 import me.ghui.v2er.network.APIService;
 import me.ghui.v2er.network.Constants;
@@ -51,10 +52,15 @@ public class UserUtils {
 
     private static void saveLogin(UserInfo userInfo, boolean checkWechatPay) {
         if (userInfo == null || Check.isEmpty(userInfo.getUserName())) return;
+        UserInfo previous = getUserInfo();
+        String previousName = previous == null ? null : previous.getUserName();
         String json = APIService.gson().toJson(userInfo);
         Pref.save(USER_INFO_KEY, json);
 
         String userName = userInfo.getUserName();
+        if (!TextUtils.equals(previousName, userName)) {
+            NewsCache.clearAll(App.get());
+        }
         if (TextUtils.isEmpty(userInfo.getId())) {
             App.get().getAppComponent().apis().userInfo(userName)
                     .compose(RxUtils.io_main())
@@ -81,6 +87,7 @@ public class UserUtils {
         APIService.cookieJar().clearCookie();
         //2. crear userInfo
         Pref.remove(USER_INFO_KEY);
+        NewsCache.clearAll(App.get());
     }
 
     public static boolean notLoginAndProcessToLogin(boolean finishCurrentPage, Context context) {

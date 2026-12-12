@@ -63,6 +63,10 @@
                     android:host="@string/master_host"
                     android:pathPrefix="@string/node_url_prefix"
                     android:scheme="@string/scheme_https" />
+                <data
+                    android:host="@string/master_host"
+                    android:pathPrefix="@string/node_url_prefix"
+                    android:scheme="@string/scheme_http" />
             </intent-filter>
             <intent-filter android:autoVerify="false">
                 <action android:name="android.intent.action.VIEW" />
@@ -74,6 +78,10 @@
                     android:host="@string/master_host_www"
                     android:pathPrefix="@string/node_url_prefix"
                     android:scheme="@string/scheme_https" />
+                <data
+                    android:host="@string/master_host_www"
+                    android:pathPrefix="@string/node_url_prefix"
+                    android:scheme="@string/scheme_http" />
             </intent-filter>
             <intent-filter android:autoVerify="false">
                 <action android:name="android.intent.action.VIEW" />
@@ -85,6 +93,10 @@
                     android:host="@string/master_host"
                     android:pathPrefix="@string/member_url_prefix"
                     android:scheme="@string/scheme_https" />
+                <data
+                    android:host="@string/master_host"
+                    android:pathPrefix="@string/member_url_prefix"
+                    android:scheme="@string/scheme_http" />
             </intent-filter>
             <intent-filter android:autoVerify="false">
                 <action android:name="android.intent.action.VIEW" />
@@ -96,6 +108,10 @@
                     android:host="@string/master_host_www"
                     android:pathPrefix="@string/member_url_prefix"
                     android:scheme="@string/scheme_https" />
+                <data
+                    android:host="@string/master_host_www"
+                    android:pathPrefix="@string/member_url_prefix"
+                    android:scheme="@string/scheme_http" />
             </intent-filter>
             <intent-filter android:autoVerify="false">
                 <action android:name="android.intent.action.VIEW" />
@@ -107,6 +123,10 @@
                     android:host="@string/master_host"
                     android:pathPrefix="@string/topic_url_prefix"
                     android:scheme="@string/scheme_https" />
+                <data
+                    android:host="@string/master_host"
+                    android:pathPrefix="@string/topic_url_prefix"
+                    android:scheme="@string/scheme_http" />
             </intent-filter>
             <intent-filter android:autoVerify="false">
                 <action android:name="android.intent.action.VIEW" />
@@ -118,6 +138,10 @@
                     android:host="@string/master_host_www"
                     android:pathPrefix="@string/topic_url_prefix"
                     android:scheme="@string/scheme_https" />
+                <data
+                    android:host="@string/master_host_www"
+                    android:pathPrefix="@string/topic_url_prefix"
+                    android:scheme="@string/scheme_http" />
 
             </intent-filter>
         </activity>

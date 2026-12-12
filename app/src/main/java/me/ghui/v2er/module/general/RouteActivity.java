@@ -46,9 +46,6 @@ public class RouteActivity extends Activity {
         switch (scheme) {
             case "https":
             case "http":
-                if (!UrlInterceptor.isAllowedDeepLink(data.getHost(), data.getPath())) {
-                    return;
-                }
                 // TODO: 15/10/2017 black window when entered
                 UrlInterceptor.openWapPage(data.toString(), this);
                 return;

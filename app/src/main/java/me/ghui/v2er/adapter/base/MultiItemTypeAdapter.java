@@ -8,11 +8,9 @@ import androidx.recyclerview.widget.RecyclerView;
 import androidx.recyclerview.widget.DiffUtil;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.animation.Animation;
 import android.view.animation.AnimationUtils;
 
 import java.util.List;
-import java.util.Objects;
 
 import me.ghui.v2er.util.Check;
 import me.ghui.v2er.R;
@@ -33,9 +31,7 @@ public class MultiItemTypeAdapter<T> extends RecyclerView.Adapter<ViewHolder> {
     protected OnItemCountChangedListener mOnItemCountChangedListener;
     private RecyclerView.LayoutManager mLayoutManager;
     private RecyclerView mRecyclerView;
-    private Boolean mListAnimationEnabled;
-    private Animation mScrollDownAnimation;
-    private Animation mScrollUpAnimation;
+    private DiffUtil.ItemCallback<T> mItemDiffCallback;
 
     public MultiItemTypeAdapter(Context context) {
         mContext = context;
@@ -53,7 +49,7 @@ public class MultiItemTypeAdapter<T> extends RecyclerView.Adapter<ViewHolder> {
         } else {
             List<T> newData = data == null ? new java.util.ArrayList<>() : data;
             List<T> oldData = mDatas;
-            if (oldData == null) {
+            if (oldData == null || mItemDiffCallback == null) {
                 mDatas = newData;
                 notifyDataSetChanged();
             } else {
@@ -70,12 +66,14 @@ public class MultiItemTypeAdapter<T> extends RecyclerView.Adapter<ViewHolder> {
 
                     @Override
                     public boolean areItemsTheSame(int oldItemPosition, int newItemPosition) {
-                        return Objects.equals(oldData.get(oldItemPosition), newData.get(newItemPosition));
+                        return mItemDiffCallback.areItemsTheSame(
+                                oldData.get(oldItemPosition), newData.get(newItemPosition));
                     }
 
                     @Override
                     public boolean areContentsTheSame(int oldItemPosition, int newItemPosition) {
-                        return Objects.equals(oldData.get(oldItemPosition), newData.get(newItemPosition));
+                        return mItemDiffCallback.areContentsTheSame(
+                                oldData.get(oldItemPosition), newData.get(newItemPosition));
                     }
                 });
                 mDatas = newData;
@@ -163,14 +161,7 @@ public class MultiItemTypeAdapter<T> extends RecyclerView.Adapter<ViewHolder> {
     }
 
     private boolean isListAnimationEnabled() {
-        if (mListAnimationEnabled == null) {
-            mListAnimationEnabled = !Pref.readBool(R.string.pref_key_close_list_animate);
-        }
-        return mListAnimationEnabled;
-    }
-
-    public void invalidateAnimationCache() {
-        mListAnimationEnabled = null;
+        return !Pref.readBool(R.string.pref_key_close_list_animate);
     }
 
     protected boolean shouldAnimate() {
@@ -184,6 +175,9 @@ public class MultiItemTypeAdapter<T> extends RecyclerView.Adapter<ViewHolder> {
     }
 
     private void animate(View itemView, int position) {
+        if (mRecyclerView == null || mLayoutManager == null) {
+            return;
+        }
         int state = mRecyclerView.getScrollState();
         if (state == RecyclerView.SCROLL_STATE_IDLE) {
             return;
@@ -201,17 +195,13 @@ public class MultiItemTypeAdapter<T> extends RecyclerView.Adapter<ViewHolder> {
     }
 
     protected void animateIn(View itemView, int position) {
-        if (mScrollDownAnimation == null) {
-            mScrollDownAnimation = AnimationUtils.loadAnimation(mContext, R.anim.list_item_scroll_down);
-        }
-        itemView.startAnimation(mScrollDownAnimation);
+        itemView.startAnimation(AnimationUtils.loadAnimation(mContext,
+                R.anim.list_item_scroll_down));
     }
 
     protected void animateOut(View itemView, int position) {
-        if (mScrollUpAnimation == null) {
-            mScrollUpAnimation = AnimationUtils.loadAnimation(mContext, R.anim.list_item_scroll_up);
-        }
-        itemView.startAnimation(mScrollUpAnimation);
+        itemView.startAnimation(AnimationUtils.loadAnimation(mContext,
+                R.anim.list_item_scroll_up));
     }
 
 
@@ -249,6 +239,10 @@ public class MultiItemTypeAdapter<T> extends RecyclerView.Adapter<ViewHolder> {
 
     public void setOnItemCountChangedListener(OnItemCountChangedListener onItemCountChangedListener) {
         mOnItemCountChangedListener = onItemCountChangedListener;
+    }
+
+    public void setItemDiffCallback(DiffUtil.ItemCallback<T> itemDiffCallback) {
+        mItemDiffCallback = itemDiffCallback;
     }
 
     public interface OnItemClickListener {

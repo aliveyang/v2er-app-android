@@ -16,6 +16,7 @@ import androidx.recyclerview.widget.RecyclerView;
 import androidx.lifecycle.ViewModelProvider;
 
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.ImageView;
 import android.widget.TextView;
 
@@ -74,10 +75,6 @@ public class UserHomeActivity extends BaseActivity<UserHomeContract.IPresenter> 
     public static final String USER_NAME_KEY = KEY("user_name_key");
     private static final String USER_AVATAR_KEY = KEY("user_avatar_key");
     private static final String USER_SHARE_ELEMENT_AVATAR_KEY = KEY("user_share_element_avatar_key");
-    private static final String PAGE_DATA_KEY = KEY("page_data");
-    private static final String TOPIC_PAGE_Y_POS_KEY = KEY("TOPIC_PAGE_Y_POS_KEY");
-    private static final String TOPIC_Y_POS_OFFSET_KEY = KEY("topic_y_pos_offset");
-    private static final String TOPIC_IS_APPBAR_EXPANDED = KEY("topic_is_appbar_expanded");
     HackRecyclerView mRecyclerView;
     ImageView mAvatarImg;
     ImageView mBigImgBg;
@@ -157,6 +154,11 @@ public class UserHomeActivity extends BaseActivity<UserHomeContract.IPresenter> 
     @Override
     protected BaseToolBar attachToolbar() {
         return null;
+    }
+
+    @Override
+    protected ViewGroup attachStateViewHost() {
+        return mContentRoot.findViewById(R.id.state_content_host);
     }
 
     @Override
@@ -240,21 +242,6 @@ public class UserHomeActivity extends BaseActivity<UserHomeContract.IPresenter> 
         mUserText.setText(mUserName);
         fillAvatar();
 
-        mUserPageInfo = (UserPageInfo) getIntent().getSerializableExtra(PAGE_DATA_KEY);
-        if (mUserPageInfo != null) {
-            // restore from reloadMode
-            isAppbarExpanted = getIntent().getBooleanExtra(TOPIC_IS_APPBAR_EXPANDED, false);
-            mAppBarLayout.setExpanded(isAppbarExpanted);
-            mUserName = mUserPageInfo.getUserName();
-            fillView(mUserPageInfo);
-            int pos = getIntent().getIntExtra(TOPIC_PAGE_Y_POS_KEY, 0);
-            int offset = getIntent().getIntExtra(TOPIC_Y_POS_OFFSET_KEY, 0);
-            L.d("1findFirstCompletelyVisibleItemPosition: " + pos + ", offset: " + offset);
-            if (!isAppbarExpanted) {
-                mToolbar.setTitle(mUserName);
-            }
-            post(() -> mLayoutManager.scrollToPositionWithOffset(pos, offset));
-        }
     }
 
     private void fillAvatar() {
@@ -342,6 +329,12 @@ public class UserHomeActivity extends BaseActivity<UserHomeContract.IPresenter> 
         }
         TopicListHelper.removeTopic(data, event.topicId,
                 item -> TopicIdUtils.fromLink(item.getTopicLink()), mAdapter);
+    }
+
+    @Override
+    protected void onPause() {
+        ListScrollStateHelper.saveNow(mLayoutManager, mListState);
+        super.onPause();
     }
 
     private void toggleBlockBtnStatus(boolean hadBlocked) {

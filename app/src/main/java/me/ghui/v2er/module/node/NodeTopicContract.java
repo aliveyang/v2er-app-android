@@ -14,6 +14,8 @@ public class NodeTopicContract {
     public interface IPresenter extends BaseContract.IPresenter {
         void loadData(int page);
 
+        void loadHeader();
+
         void starNode(String url);
 
         void ignoreNode();

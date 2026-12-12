@@ -12,6 +12,7 @@ import android.os.Build;
 import android.util.DisplayMetrics;
 
 import androidx.browser.customtabs.CustomTabsIntent;
+import androidx.browser.customtabs.CustomTabColorSchemeParams;
 
 import java.io.File;
 import java.io.Serializable;
@@ -26,6 +27,36 @@ import static android.content.Intent.FLAG_ACTIVITY_NEW_TASK;
 public final class IntentUtils {
 
     private IntentUtils() {
+    }
+
+    public static CustomTabsIntent buildCustomTabsIntent(Context context) {
+        int toolbarColor = Theme.getColor(R.attr.colorPrimary, context);
+        int pageColor = Theme.getColor(R.attr.page_bg_color, context);
+        CustomTabsIntent.Builder builder = new CustomTabsIntent.Builder()
+                .setToolbarColor(toolbarColor)
+                .setNavigationBarColor(pageColor)
+                .enableUrlBarHiding()
+                .setShowTitle(true)
+                .addDefaultShareMenuItem()
+                .setStartAnimations(context, R.anim.open_enter_slide, R.anim.open_exit_slide)
+                .setExitAnimations(context, R.anim.close_enter_slide, R.anim.close_exit_slide);
+
+        CustomTabColorSchemeParams lightParams =
+                new CustomTabColorSchemeParams.Builder()
+                        .setToolbarColor(toolbarColor)
+                        .setNavigationBarColor(pageColor)
+                        .build();
+        CustomTabColorSchemeParams darkParams =
+                new CustomTabColorSchemeParams.Builder()
+                        .setToolbarColor(Theme.getColor(R.attr.page_bg_color, context))
+                        .setNavigationBarColor(pageColor)
+                        .build();
+        builder.setColorSchemeParams(CustomTabsIntent.COLOR_SCHEME_LIGHT, lightParams);
+        builder.setColorSchemeParams(CustomTabsIntent.COLOR_SCHEME_DARK, darkParams);
+        builder.setColorScheme(DarkModelUtils.isDarkMode()
+                ? CustomTabsIntent.COLOR_SCHEME_DARK
+                : CustomTabsIntent.COLOR_SCHEME_LIGHT);
+        return builder.build();
     }
 
     public static <T extends Serializable> T getSerializableExtra(Intent intent,
@@ -61,14 +92,7 @@ public final class IntentUtils {
     }
 
     public static void openInBrowser(String url, Context context) {
-        CustomTabsIntent customTabsIntent = new CustomTabsIntent.Builder()
-                .setToolbarColor(Theme.getColor(R.attr.colorPrimary, context))
-                .enableUrlBarHiding()
-                .setShowTitle(true)
-                .addDefaultShareMenuItem()
-                .setStartAnimations(context, R.anim.open_enter_slide, R.anim.open_exit_slide)
-                .setExitAnimations(context, R.anim.close_enter_slide, R.anim.close_exit_slide)
-                .build();
+        CustomTabsIntent customTabsIntent = buildCustomTabsIntent(context);
         customTabsIntent.intent.setSelector(PkgUtils.getBrowserIntentExcludeV2er());
         try {
             customTabsIntent.launchUrl(context, Uri.parse(url));
@@ -78,14 +102,7 @@ public final class IntentUtils {
     }
 
     public static void openInChrome(String url, Context context) {
-        CustomTabsIntent customTabsIntent = new CustomTabsIntent.Builder()
-                .setToolbarColor(Theme.getColor(R.attr.colorPrimary, context))
-                .enableUrlBarHiding()
-                .setShowTitle(true)
-                .addDefaultShareMenuItem()
-                .setStartAnimations(context, R.anim.open_enter_slide, R.anim.open_exit_slide)
-                .setExitAnimations(context, R.anim.close_enter_slide, R.anim.close_exit_slide)
-                .build();
+        CustomTabsIntent customTabsIntent = buildCustomTabsIntent(context);
         customTabsIntent.intent.setPackage("com.android.chrome");
         try {
             customTabsIntent.launchUrl(context, Uri.parse(url));

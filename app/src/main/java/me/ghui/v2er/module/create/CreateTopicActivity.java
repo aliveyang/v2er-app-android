@@ -129,6 +129,7 @@ public class CreateTopicActivity extends BaseActivity<CreateTopicContract.IPrese
             public void afterTextChanged(Editable s) {
                 mTitleEt.removeCallbacks(mSaveDraftRunnable);
                 mTitleEt.postDelayed(mSaveDraftRunnable, 800);
+                refreshBackCallback();
             }
         };
         mTitleEt.addTextChangedListener(draftWatcher);
@@ -222,6 +223,10 @@ public class CreateTopicActivity extends BaseActivity<CreateTopicContract.IPrese
         switch (menuItem.getItemId()) {
             case R.id.action_create_topic:
                 if (mSubmitting) return true;
+                if (mTopicPageInfo == null) {
+                    toast("页面参数加载中，请稍后...");
+                    return false;
+                }
                 String title = mTitleEt.getText().toString();
                 if (Check.isEmpty(title)) {
                     mTitleTextInputLayout.setError("请输入标题");
@@ -310,12 +315,19 @@ public class CreateTopicActivity extends BaseActivity<CreateTopicContract.IPrese
 
     @Override
     protected boolean hasCustomBackHandling() {
-        return true;
+        return mTitleEt != null && mContentEt != null
+                && (mTitleEt.getText().length() > 0 || mContentEt.getText().length() > 0);
     }
 
     @Override
     public void handleError(GeneralError generalError) {
 //        super.handleError(generalError);
+        mSubmitting = false;
+        if (generalError == null) {
+            hideLoading();
+            toast("发帖失败，请稍后重试");
+            return;
+        }
         String response = generalError.getResponse();
         if (Check.notEmpty(response)) {
             Observable.just(response)
@@ -334,7 +346,13 @@ public class CreateTopicActivity extends BaseActivity<CreateTopicContract.IPrese
                         }
                         return resultInfo;
                     })
-                    .subscribe(new GeneralConsumer<BaseInfo>(this) {
+                    .subscribe(new GeneralConsumer<BaseInfo>() {
+                        @Override
+                        public void onError(Throwable e) {
+                            hideLoading();
+                            super.onError(e);
+                        }
+
                         @Override
                         public void onConsume(BaseInfo baseInfo) {
                             if (baseInfo instanceof TopicInfo) {
@@ -345,14 +363,12 @@ public class CreateTopicActivity extends BaseActivity<CreateTopicContract.IPrese
                             } else if (baseInfo instanceof NewUserBannedCreateInfo) {
                                 onBannedCreateTopic((NewUserBannedCreateInfo) baseInfo);
                             } else {
-                                mSubmitting = false;
                                 hideLoading();
                                 toast("发帖失败，请稍后重试");
                             }
                         }
                     });
         } else {
-            mSubmitting = false;
             hideLoading();
             toast(generalError.getMessage());
         }

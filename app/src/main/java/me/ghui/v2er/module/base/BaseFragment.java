@@ -3,6 +3,8 @@ package me.ghui.v2er.module.base;
 
 import android.app.Activity;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import androidx.annotation.CallSuper;
 import androidx.annotation.LayoutRes;
 import androidx.annotation.Nullable;
@@ -29,6 +31,7 @@ import me.ghui.v2er.util.L;
 import me.ghui.v2er.util.RxUtils;
 import me.ghui.v2er.util.UserUtils;
 import me.ghui.v2er.util.Voast;
+import me.ghui.v2er.widget.LoadMoreRecyclerView;
 
 /**
  * Created by ghui on 05/03/2017.
@@ -47,6 +50,7 @@ public abstract class BaseFragment<T extends BaseContract.IPresenter> extends Rx
     private LoadingController mLoadingController;
     private StateViewDelegate mStateViewDelegate;
     private ErrorUiDelegate mErrorUiDelegate;
+    private final Handler mUiHandler = new Handler(Looper.getMainLooper());
 
     /**
      * if you want to support ptr, then attach a PtrHandler to it
@@ -87,7 +91,7 @@ public abstract class BaseFragment<T extends BaseContract.IPresenter> extends Rx
     @CallSuper
     public View onCreateView(LayoutInflater inflater, @Nullable ViewGroup container, @Nullable Bundle savedInstanceState) {
         onCreateRootView(inflater, container);
-        mStateViewDelegate = new StateViewDelegate(mRootView);
+        mStateViewDelegate = new StateViewDelegate(attachStateViewHost());
         mLoadingController = new LoadingController(new LoadingController.Host() {
             @Override
             public ViewGroup root() {
@@ -140,6 +144,11 @@ public abstract class BaseFragment<T extends BaseContract.IPresenter> extends Rx
                 if (mPresenter != null) {
                     mPresenter.start();
                 }
+            }
+
+            @Override
+            public boolean hasContent() {
+                return BaseFragment.this.hasContent();
             }
 
             @Override
@@ -208,8 +217,10 @@ public abstract class BaseFragment<T extends BaseContract.IPresenter> extends Rx
     @Override
     public void onDestroyView() {
         if (mLoadingController != null) {
-            mLoadingController.hide();
+            mLoadingController.clear();
         }
+        mUiHandler.removeCallbacksAndMessages(null);
+        mHasAutoLoaded = false;
         super.onDestroyView();
         mRootView = null;
         mContentRoot = null;
@@ -264,6 +275,9 @@ public abstract class BaseFragment<T extends BaseContract.IPresenter> extends Rx
 
     @Nullable
     protected SwipeRefreshLayout getPtrLayout() {
+        if (mRootView == null) {
+            return null;
+        }
         if (attachOnRefreshListener() != null) {
             return (SwipeRefreshLayout) mRootView.findViewById(R.id.frag_ptr_layout);
         } else return null;
@@ -289,15 +303,42 @@ public abstract class BaseFragment<T extends BaseContract.IPresenter> extends Rx
     }
 
     protected void showEmptyState(String message) {
-        mStateViewDelegate.showEmpty("暂无内容", message);
+        if (mStateViewDelegate != null) {
+            mStateViewDelegate.showEmpty("暂无内容", message);
+        }
     }
 
     protected void showErrorState(String message, Runnable retryAction) {
-        mStateViewDelegate.showError(message, retryAction);
+        if (mStateViewDelegate != null) {
+            mStateViewDelegate.showError(message, retryAction);
+        }
     }
 
     protected void hideStateView() {
-        mStateViewDelegate.hide();
+        if (mStateViewDelegate != null) {
+            mStateViewDelegate.hide();
+        }
+    }
+
+    protected ViewGroup attachStateViewHost() {
+        return mRootView;
+    }
+
+    protected boolean hasContent() {
+        if (mContentRoot == null) {
+            return false;
+        }
+        androidx.recyclerview.widget.RecyclerView recyclerView =
+                mContentRoot.findViewById(R.id.base_recyclerview);
+        if (recyclerView == null) {
+            return false;
+        }
+        androidx.recyclerview.widget.RecyclerView.Adapter<?> adapter =
+                recyclerView.getAdapter();
+        if (adapter instanceof LoadMoreRecyclerView.Adapter) {
+            return ((LoadMoreRecyclerView.Adapter<?>) adapter).getContentItemCount() > 0;
+        }
+        return adapter != null && adapter.getItemCount() > 0;
     }
 
     public void loadWhenReady() {
@@ -338,7 +379,7 @@ public abstract class BaseFragment<T extends BaseContract.IPresenter> extends Rx
 
     @Override
     public void delay(long millisecond, Runnable runnable) {
-        mRootView.postDelayed(runnable, millisecond);
+        mUiHandler.postDelayed(runnable, millisecond);
     }
 
     protected void post(Runnable runnable) {
@@ -363,12 +404,16 @@ public abstract class BaseFragment<T extends BaseContract.IPresenter> extends Rx
 
     @Override
     public void showLoading() {
-        mLoadingController.show();
+        if (mLoadingController != null) {
+            mLoadingController.show();
+        }
     }
 
     @Override
     public void hideLoading() {
-        mLoadingController.hide();
+        if (mLoadingController != null) {
+            mLoadingController.hide();
+        }
     }
 
     @Override
@@ -393,7 +438,9 @@ public abstract class BaseFragment<T extends BaseContract.IPresenter> extends Rx
 
     @Override
     public void handleError(GeneralError generalError) {
-        mErrorUiDelegate.handle(generalError);
+        if (mErrorUiDelegate != null) {
+            mErrorUiDelegate.handle(generalError);
+        }
     }
 
     protected void handleNotLoginError(int errCode, String errorMsg) {

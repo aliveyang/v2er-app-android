@@ -13,7 +13,6 @@ android {
         targetSdkVersion 36
         versionCode rootProject.ext.app.versionCode
         versionName rootProject.ext.app.versionName
-        multiDexEnabled true
         vectorDrawables.useSupportLibrary = true
     }
     signingConfigs {

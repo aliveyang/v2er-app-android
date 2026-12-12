@@ -31,7 +31,7 @@ public class TopicStarPresenter implements TopicStarContract.IPresenter {
         mApis
                 .topicStarInfo(page)
                 .compose(mView.rx(page))
-                .subscribe(new LoadMoreConsumer<TopicStarInfo>(mView, mView::onLoadMoreFailed, page <= 1) {
+                .subscribe(new LoadMoreConsumer<TopicStarInfo>(mView, mView::onLoadMoreFailed) {
                     @Override
                     public void onConsume(TopicStarInfo topicStarInfo) {
                         mPage = page;

@@ -9,6 +9,7 @@ import android.text.TextWatcher;
 import androidx.cardview.widget.CardView;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.ViewAnimationUtils;
 import android.view.inputmethod.EditorInfo;
 import android.widget.EditText;
@@ -93,6 +94,11 @@ public class SearchFragment extends BaseFragment<SearchContract.IPresenter> impl
             SearchHistoryStore.clear(getContext());
             updateSearchHistory();
         });
+    }
+
+    @Override
+    protected ViewGroup attachStateViewHost() {
+        return mContentRoot.findViewById(R.id.search_state_host);
     }
 
     @Override
@@ -193,6 +199,7 @@ public class SearchFragment extends BaseFragment<SearchContract.IPresenter> impl
             mSearchIcon.setColorFilter(null);
             mSearchEt.setHint("Powered by Google");
             mResultRecyV.setVisibility(View.GONE);
+            hideStateView();
         } else {
             mSearchIcon.setImageResource(R.drawable.ic_sov2ex);
             mSearchIcon.setColorFilter(Theme.getColor(R.attr.icon_tint_color, getContext()));

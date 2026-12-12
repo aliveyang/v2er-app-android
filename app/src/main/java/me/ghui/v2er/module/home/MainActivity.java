@@ -13,7 +13,10 @@ import android.widget.TextView;
 
 import androidx.appcompat.widget.SwitchCompat;
 import androidx.appcompat.content.res.AppCompatResources;
+import androidx.core.graphics.Insets;
 import androidx.core.view.GravityCompat;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
 import androidx.drawerlayout.widget.DrawerLayout;
 import androidx.fragment.app.Fragment;
 import androidx.fragment.app.FragmentManager;
@@ -109,6 +112,9 @@ public class MainActivity extends BaseActivity implements View.OnClickListener,
     private android.graphics.drawable.Drawable mOriginalNavIcon;
     private android.graphics.drawable.LayerDrawable mNavIconWithBadge;
     private Disposable mVshareCheckDisposable;
+    private Runnable mDeferredStartupRunnable;
+    private boolean mVshareInitialized;
+    private int mNavHeaderBaseTop;
 
     @Override
     protected int attachLayoutRes() {
@@ -135,6 +141,11 @@ public class MainActivity extends BaseActivity implements View.OnClickListener,
     @Override
     protected boolean useMaxContentWidth() {
         return false;
+    }
+
+    @Override
+    protected void applyWindowInsets() {
+        // MainActivity applies insets after its drawer and header are bound.
     }
 
     @Override
@@ -195,6 +206,26 @@ public class MainActivity extends BaseActivity implements View.OnClickListener,
         mNavIconWithBadge.setLayerInsetTop(1, -ScaleUtils.dp(4));  // Overlap with icon edge
     }
 
+    private void setupMainInsets() {
+        ViewCompat.setOnApplyWindowInsetsListener(mRootView, (view, windowInsets) -> {
+            Insets bars = windowInsets.getInsets(
+                    WindowInsetsCompat.Type.systemBars()
+                            | WindowInsetsCompat.Type.displayCutout());
+            view.setPadding(bars.left, 0, bars.right, bars.bottom);
+            if (mAppBarLayout != null) {
+                mAppBarLayout.setPadding(0, bars.top, 0, 0);
+            }
+            if (mNavHeaderView != null) {
+                mNavHeaderView.setPadding(mNavHeaderView.getPaddingLeft(),
+                        mNavHeaderBaseTop + bars.top,
+                        mNavHeaderView.getPaddingRight(),
+                        mNavHeaderView.getPaddingBottom());
+            }
+            return windowInsets;
+        });
+        ViewCompat.requestApplyInsets(mRootView);
+    }
+
     @Override
     public boolean onToolbarDoubleTaped() {
         View rootView = getCurrentFragment().getView();
@@ -221,12 +252,14 @@ public class MainActivity extends BaseActivity implements View.OnClickListener,
 
         mNavigationView.setItemIconTintList(null);
         mNavHeaderView = mNavigationView.getHeaderView(0);
+        mNavHeaderBaseTop = mNavHeaderView.getPaddingTop();
         mAvatarImg = mNavHeaderView.findViewById(R.id.avatar_img);
         mUserNameTv = mNavHeaderView.findViewById(R.id.user_name_tv);
         mCheckInBtn = mNavHeaderView.findViewById(R.id.check_in_progress_btn);
         mAvatarImg.setOnClickListener(this);
         mUserNameTv.setOnClickListener(this);
         mCheckInBtn.setOnClickListener(this);
+        setupMainInsets();
 
         // Apply font size to navigation header
         mUserNameTv.setTextSize(TypedValue.COMPLEX_UNIT_PX, FontSizeUtil.getTitleSize());
@@ -299,6 +332,15 @@ public class MainActivity extends BaseActivity implements View.OnClickListener,
             @Override
             public void onDrawerOpened(View drawerView) {
                 updateDrawLayout();
+                if (!mVshareInitialized) {
+                    initVshareVersionChecker();
+                }
+                refreshBackCallback();
+            }
+
+            @Override
+            public void onDrawerClosed(View drawerView) {
+                refreshBackCallback();
             }
         });
 
@@ -341,8 +383,12 @@ public class MainActivity extends BaseActivity implements View.OnClickListener,
         mSlidingTabLayout.setOnTabSelectListener(this);
         configNewsTabTitle();
         configXnaTabTitle();
-        initCheckIn();
-        initVshareVersionChecker();
+        mDeferredStartupRunnable = () -> {
+            if (!isFinishing() && !isDestroyed()) {
+                initCheckIn();
+            }
+        };
+        mViewPager.postDelayed(mDeferredStartupRunnable, 1500);
 
         int requestedTab = mViewModel.hasTab()
                 ? mViewModel.getTab() : getIntent().getIntExtra(TAB_INDEX, 0);
@@ -416,6 +462,10 @@ public class MainActivity extends BaseActivity implements View.OnClickListener,
     }
 
     private void initVshareVersionChecker() {
+        if (mVshareInitialized) {
+            return;
+        }
+        mVshareInitialized = true;
         // Initialize the version checker
         mVshareVersionChecker = new VshareVersionChecker(getContext());
 
@@ -556,6 +606,10 @@ public class MainActivity extends BaseActivity implements View.OnClickListener,
                     toast("请先登录!");
                     return;
                 }
+                if (mCheckInPresenter == null) {
+                    toast("签到信息加载中，请稍后...");
+                    return;
+                }
                 if (mCheckInBtn.isNormal()) {
                     mCheckInPresenter.checkIn(true);
                 } else if (mCheckInBtn.isFinished()) {
@@ -596,7 +650,10 @@ public class MainActivity extends BaseActivity implements View.OnClickListener,
 
     @Override
     protected boolean hasCustomBackHandling() {
-        return true;
+        return (mDrawerLayout != null
+                && mDrawerLayout.isDrawerOpen(GravityCompat.START))
+                || (mSlidingTabLayout != null && getCurrentTab() != 0)
+                || (mFilterMenu != null && mFilterMenu.isShowing());
     }
 
     @Override
@@ -628,6 +685,9 @@ public class MainActivity extends BaseActivity implements View.OnClickListener,
     protected void onDestroy() {
         super.onDestroy();
         isAlive = false;
+        if (mDeferredStartupRunnable != null && mViewPager != null) {
+            mViewPager.removeCallbacks(mDeferredStartupRunnable);
+        }
         if (mVshareCheckDisposable != null) {
             mVshareCheckDisposable.dispose();
         }
@@ -672,6 +732,7 @@ public class MainActivity extends BaseActivity implements View.OnClickListener,
         if (position != 2 && mXnaSubTabMenu != null && mXnaSubTabMenu.isShowing()) {
             mXnaSubTabMenu.hide();
         }
+        refreshBackCallback();
     }
 
     @Override
@@ -684,6 +745,7 @@ public class MainActivity extends BaseActivity implements View.OnClickListener,
             if (mFilterMenu == null) {
                 mFilterMenu = new HomeFilterMenu(mTabMenuContainer, mTab1View, mTab1ArrowView);
                 mFilterMenu.setOnItemClickListner(this);
+                mFilterMenu.setOnVisibilityChangedListener(this::refreshBackCallback);
             }
             mFilterMenu.toggle();
         } else if (position == 2) {

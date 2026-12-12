@@ -138,6 +138,12 @@ public class DailyHotActivity extends BaseActivity<DailyHotContract.IPresenter> 
     }
 
     @Override
+    protected void onPause() {
+        ListScrollStateHelper.saveNow(mLayoutManager, mListState);
+        super.onPause();
+    }
+
+    @Override
     public void onItemClick(View view, ViewHolder holder, int position) {
         DailyHotInfo.Item item = mDailyHotAdapter.getDatas().get(position);
         TopicBasicInfo basicInfo = new TopicBasicInfo.Builder(item.getTitle(), item.getMember().getAvatar())

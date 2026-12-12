@@ -25,6 +25,7 @@ public final class BackStackController {
         @Override
         public void handleOnBackPressed() {
             if (mHost.handleBackPressed()) {
+                refresh();
                 return;
             }
             setEnabled(false);
@@ -64,6 +65,7 @@ public final class BackStackController {
             return false;
         }
         mBackables.pop().onBackPressed();
+        refresh();
         return true;
     }
 

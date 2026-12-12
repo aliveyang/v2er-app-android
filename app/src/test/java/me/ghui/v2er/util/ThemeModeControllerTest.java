@@ -1,5 +1,7 @@
 package me.ghui.v2er.util;
 
+import androidx.appcompat.app.AppCompatDelegate;
+
 import org.junit.Test;
 
 import java.util.Calendar;
@@ -41,5 +43,15 @@ public class ThemeModeControllerTest {
         long delay = ThemeModeController.millisUntilNextBoundary(
                 now.getTimeInMillis(), 7 * 60, 19 * 60);
         assertEquals(60 * 60 * 1000L, delay);
+    }
+
+    @Test
+    public void followSystemWinsOverDarkCurrentMode() {
+        assertEquals(AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM,
+                ThemeModeController.resolveNightMode(DarkModelUtils.DARK_MODE, true));
+        assertEquals(AppCompatDelegate.MODE_NIGHT_YES,
+                ThemeModeController.resolveNightMode(DarkModelUtils.DARK_MODE, false));
+        assertEquals(AppCompatDelegate.MODE_NIGHT_NO,
+                ThemeModeController.resolveNightMode(DarkModelUtils.DEFAULT_MODE, false));
     }
 }

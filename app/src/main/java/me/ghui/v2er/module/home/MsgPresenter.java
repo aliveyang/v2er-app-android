@@ -35,7 +35,7 @@ public class MsgPresenter implements MsgContract.IPresenter {
         mApis
                 .notifications(page)
                 .compose(mView.rx(page))
-                .subscribe(new LoadMoreConsumer<NotificationInfo>(mView, mView::onLoadMoreFailed, page <= 1) {
+                .subscribe(new LoadMoreConsumer<NotificationInfo>(mView, mView::onLoadMoreFailed) {
                     @Override
                     public void onConsume(NotificationInfo info) {
                         mPage = page;

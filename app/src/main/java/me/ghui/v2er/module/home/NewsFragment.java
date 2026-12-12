@@ -212,6 +212,7 @@ public class NewsFragment extends BaseHomeFragment<NewsContract.IPresenter> impl
     @Override
     public void changeTabType(TabInfo tabInfo) {
         mCurrentTab = tabInfo;
+        mRecyclerView.resetWillLoadPage();
         mPresenter.start();
     }
 

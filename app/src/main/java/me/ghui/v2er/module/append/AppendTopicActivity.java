@@ -32,7 +32,6 @@ import me.ghui.v2er.widget.dialog.ConfirmDialog;
 
 public class AppendTopicActivity extends BaseActivity<AppendTopicContract.IPresenter> implements AppendTopicContract.IView {
     public static final String KEY_TOPIC_ID = KEY("topic_id_key");
-    private static final String KEY_PAGE_INFO = KEY("page_info");
     private static final String KEY_CONTENT = KEY("append_content");
     private String mTopicId;
     private AppendTopicPageInfo mPageInfo;
@@ -90,6 +89,10 @@ public class AppendTopicActivity extends BaseActivity<AppendTopicContract.IPrese
         toolBar.inflateMenu(R.menu.append_topic_menu);
         toolBar.setOnMenuItemClickListener(item -> {
             if (mSubmitting) return true;
+            if (mPageInfo == null) {
+                toast("页面参数加载中，请稍后...");
+                return false;
+            }
             String content = mContentET.getText().toString();
             if (Check.isEmpty(content)) {
                 Voast.show("请输入附言内容");
@@ -119,14 +122,13 @@ public class AppendTopicActivity extends BaseActivity<AppendTopicContract.IPrese
 
     @Override
     protected boolean hasCustomBackHandling() {
-        return true;
+        return mContentET != null && !TextUtils.isEmpty(mContentET.getText().toString());
     }
 
     @Override
     protected void init() {
         Intent intent = getIntent();
         mContentET.setText(intent.getStringExtra(KEY_CONTENT));
-        mPageInfo = (AppendTopicPageInfo) intent.getSerializableExtra(KEY_PAGE_INFO);
         mTopicId = intent.getStringExtra(KEY_TOPIC_ID);
         if (mContentET.getText().length() == 0) {
             DraftStore.Draft draft = DraftStore.get(this, draftKey());
@@ -148,6 +150,7 @@ public class AppendTopicActivity extends BaseActivity<AppendTopicContract.IPrese
             public void afterTextChanged(Editable s) {
                 mContentET.removeCallbacks(mSaveDraftRunnable);
                 mContentET.postDelayed(mSaveDraftRunnable, 800);
+                refreshBackCallback();
             }
         });
 
@@ -232,6 +235,12 @@ public class AppendTopicActivity extends BaseActivity<AppendTopicContract.IPrese
 
     @Override
     public void fillView(AppendTopicPageInfo pageInfo) {
+        if (pageInfo == null) {
+            mPageInfo = null;
+            hideLoading();
+            toast("页面参数加载失败");
+            return;
+        }
         mPageInfo = pageInfo;
         StringBuilder hint = new StringBuilder("在此输入附言内容...\n\n");
         if (mPageInfo.getTips() == null) {
@@ -276,8 +285,11 @@ public class AppendTopicActivity extends BaseActivity<AppendTopicContract.IPrese
                             AppendTopicPageInfo.Problem problem = pageInfo.getProblem();
                             if (problem != null) {
                                 StringBuilder msg = new StringBuilder();
-                                for (int i = 0; i < problem.getTips().size(); i++) {
-                                    msg.append(i + 1).append(". ").append(problem.getTips().get(i)).append("\n");
+                                if (problem.getTips() != null) {
+                                    for (int i = 0; i < problem.getTips().size(); i++) {
+                                        msg.append(i + 1).append(". ")
+                                                .append(problem.getTips().get(i)).append("\n");
+                                    }
                                 }
                                 new ConfirmDialog.Builder(getActivity())
                                         .title(problem.getTitle())

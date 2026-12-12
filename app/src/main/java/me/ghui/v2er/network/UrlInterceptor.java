@@ -80,14 +80,8 @@ public class UrlInterceptor {
                 WapActivity.open(url, context, true);
             } else {
                 // 使用 Chrome Custom Tab 打开外站链接
-                CustomTabsIntent customTabsIntent = new CustomTabsIntent.Builder()
-                        .setToolbarColor(context.getResources().getColor(R.color.colorPrimary))
-                        .enableUrlBarHiding()
-                        .setShowTitle(true)
-                        .addDefaultShareMenuItem()
-                        .setStartAnimations(context, R.anim.open_enter_slide, R.anim.open_exit_slide)
-                        .setExitAnimations(context, R.anim.close_enter_slide, R.anim.close_exit_slide)
-                        .build();
+                CustomTabsIntent customTabsIntent =
+                        IntentUtils.buildCustomTabsIntent(context);
                 try {
                     customTabsIntent.launchUrl(context, Uri.parse(url));
                 } catch (ActivityNotFoundException e) {

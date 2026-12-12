@@ -15,7 +15,6 @@ import me.ghui.v2er.adapter.base.ViewHolder;
 import me.ghui.v2er.injector.component.DaggerSpecialCareComponent;
 import me.ghui.v2er.injector.module.SpecialCareModule;
 import me.ghui.v2er.module.base.BaseActivity;
-import me.ghui.v2er.module.base.ListStateViewModel;
 import me.ghui.v2er.module.base.ListScrollStateHelper;
 import me.ghui.v2er.module.base.TopicListHelper;
 import me.ghui.v2er.module.topic.TopicActivity;
@@ -41,13 +40,9 @@ public class SpecialCareActivity extends BaseActivity<SpecialCareContract.IPrese
         LoadMoreRecyclerView.OnLoadMoreListener, MultiItemTypeAdapter.OnItemClickListener {
     LoadMoreRecyclerView mLoadMoreRecyclerView;
     private CommonLoadMoreRecyclerviewBinding mBinding;
-    private ListStateViewModel mListState;
+    private SpecialCareViewModel mListState;
     @Inject
     LoadMoreRecyclerView.Adapter<CareInfo.Item> mAdapter;
-    private final String KEY_CARE_INFO = KEY("care_info");
-    private static final String TOPIC_CURRENT_PAGE = KEY("TOPIC_CURRENT_PAGE");
-    private static final String TOPIC_PAGE_Y_POS_KEY = KEY("TOPIC_PAGE_Y_POS_KEY");
-    private static final String TOPIC_Y_POS_OFFSET_KEY = KEY("topic_y_pos_offset");
     private LinearLayoutManager mLinearLayoutManager;
     private CareInfo mCareInfo;
 
@@ -83,34 +78,38 @@ public class SpecialCareActivity extends BaseActivity<SpecialCareContract.IPrese
         mLoadMoreRecyclerView.setAdapter(mAdapter);
         mLoadMoreRecyclerView.setOnLoadMoreListener(this);
         mAdapter.setOnItemClickListener(this);
-        mListState = new ViewModelProvider(this).get(ListStateViewModel.class);
+        mListState = new ViewModelProvider(this).get(SpecialCareViewModel.class);
         mListState.prepareRestore();
         mLoadMoreRecyclerView.addOnScrollListener(
                 ListScrollStateHelper.saver(mLinearLayoutManager, mListState));
-        mCareInfo = (CareInfo) getIntent().getSerializableExtra(KEY_CARE_INFO);
-        if (mCareInfo != null) {
-            int page = getIntent().getIntExtra(TOPIC_CURRENT_PAGE, 1);
-            // 当前加载到了mPage页
-            mLoadMoreRecyclerView.setWillLoadPage(page);
-            // fillView中setHasMore会根据当前列表显示条目数和总条目数计算下一次将加载的mPage
-            fillView(mCareInfo, false);
-            int pos = getIntent().getIntExtra(TOPIC_PAGE_Y_POS_KEY, 0);
-            int offset = getIntent().getIntExtra(TOPIC_Y_POS_OFFSET_KEY, 0);
-            L.d("1findFirstCompletelyVisibleItemPosition: " + pos + ", offset: " + offset);
-            post(()-> mLinearLayoutManager.scrollToPositionWithOffset(pos, offset));
-        }
     }
 
     @Override
     protected void autoLoad() {
-        if (mCareInfo == null) {
-            int restoredPage = mListState == null ? -1 : mListState.getPage();
-            if (restoredPage > 0) {
-                mPresenter.loadMore(restoredPage);
-            } else {
-                super.autoLoad();
-            }
+        if (mListState != null && mListState.hasCachedState()) {
+            renderCachedState();
+            return;
         }
+        if (mCareInfo == null) {
+            if (mListState.getPage() > 0) {
+                mListState.clearScrollState();
+            }
+            super.autoLoad();
+        }
+    }
+
+    private void renderCachedState() {
+        mCareInfo = mListState.getCachedInfo();
+        mAdapter.setData(mListState.getCachedItems(), false);
+        mLoadMoreRecyclerView.setWillLoadPage(mListState.getCachedPage());
+        mLoadMoreRecyclerView.setHasMore(mListState.getCachedHasMore());
+        mListState.setPage(mListState.getCachedPage());
+        if (mAdapter.getContentItemCount() == 0) {
+            showEmptyState("还没有特别关注的主题");
+        } else {
+            hideStateView();
+        }
+        restoreScrollPosition();
     }
 
     @Override
@@ -119,6 +118,12 @@ public class SpecialCareActivity extends BaseActivity<SpecialCareContract.IPrese
             mLoadMoreRecyclerView.resetWillLoadPage();
             mPresenter.start();
         };
+    }
+
+    @Override
+    protected void onPause() {
+        ListScrollStateHelper.saveNow(mLinearLayoutManager, mListState);
+        super.onPause();
     }
 
     @Override
@@ -136,11 +141,15 @@ public class SpecialCareActivity extends BaseActivity<SpecialCareContract.IPrese
         mCareInfo = careInfo;
         if (careInfo == null) {
             mAdapter.setData(null);
+            mListState.clearCachedState();
             showEmptyState("还没有特别关注的主题");
             return;
         }
         mAdapter.setData(careInfo.getItems(), isLoadMore);
-        mListState.setPage(mPresenter.getPage());
+        int page = mPresenter.getPage() > 0 ? mPresenter.getPage() : mListState.getPage();
+        if (page > 0) {
+            mListState.setPage(page);
+        }
         if (!isLoadMore) {
             if (careInfo.getItems() == null || careInfo.getItems().isEmpty()) {
                 showEmptyState("还没有特别关注的主题");
@@ -148,7 +157,9 @@ public class SpecialCareActivity extends BaseActivity<SpecialCareContract.IPrese
                 hideStateView();
             }
         }
-        mLoadMoreRecyclerView.setHasMore(mAdapter.getContentItemCount() < careInfo.getTotal());
+        boolean hasMore = mAdapter.getContentItemCount() < careInfo.getTotal();
+        mLoadMoreRecyclerView.setHasMore(hasMore);
+        mListState.saveState(mAdapter.getDatas(), careInfo, page, hasMore);
         if (!isLoadMore) {
             restoreScrollPosition();
         }
@@ -170,6 +181,8 @@ public class SpecialCareActivity extends BaseActivity<SpecialCareContract.IPrese
         TopicListHelper.removeTopic(data, event.topicId,
                 item -> TopicIdUtils.fromLink(item.getLink()), mAdapter);
         mCareInfo.setItems(data);
+        mListState.saveState(data, mCareInfo, mListState.getPage(),
+                mLoadMoreRecyclerView.hasMore());
     }
 
 

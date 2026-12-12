@@ -40,6 +40,7 @@ import java.util.Locale;
 
 import io.reactivex.Observable;
 import io.reactivex.android.schedulers.AndroidSchedulers;
+import io.reactivex.disposables.CompositeDisposable;
 import io.reactivex.schedulers.Schedulers;
 import okhttp3.HttpUrl;
 import me.ghui.v2er.util.Assets;
@@ -70,7 +71,14 @@ public class HtmlView extends WebView {
 
     private List<String> mImgs = new ArrayList<>();
     private final List<FutureTarget<File>> mImageTargets = new ArrayList<>();
+    private final CompositeDisposable mDisposables = new CompositeDisposable();
     private OnHtmlRenderListener onHtmlRenderListener;
+    private volatile boolean mDestroyed;
+    private final Runnable mClearMinHeightRunnable = () -> {
+        if (getParent() instanceof ViewGroup) {
+            ((ViewGroup) getParent()).setMinimumHeight(0);
+        }
+    };
 
     public HtmlView(Context context) {
         super(context);
@@ -87,6 +95,11 @@ public class HtmlView extends WebView {
     }
 
     public void destroyView() {
+        if (mDestroyed) return;
+        mDestroyed = true;
+        mDisposables.dispose();
+        mImgs.clear();
+        removeCallbacks(mClearMinHeightRunnable);
         for (FutureTarget<File> target : mImageTargets) {
             ImageLoaders.clear(App.get(), target);
         }
@@ -309,19 +322,22 @@ public class HtmlView extends WebView {
         @Override
         public void onPageFinished(WebView view, String url) {
             super.onPageFinished(view, url);
+            if (mDestroyed) {
+                return;
+            }
             // download the imgs in mImgs list
             downloadImgs();
             if (onHtmlRenderListener != null) {
-                HtmlView.this.postDelayed(() -> {
-                    ViewGroup parent = (ViewGroup) getParent();
-                    parent.setMinimumHeight(0);
-                }, 100);
+                HtmlView.this.postDelayed(mClearMinHeightRunnable, 100);
                 onHtmlRenderListener.onRenderCompleted();
             }
             addIMGClickListener();
         }
 
         private void downloadImgs() {
+            if (mDestroyed) {
+                return;
+            }
             for (String url : mImgs) {
                 L.d("start download image: " + url);
                 FutureTarget<File> target = ImageLoaders.with(App.get())
@@ -331,28 +347,35 @@ public class HtmlView extends WebView {
                             @Override
                             public boolean onLoadFailed(@Nullable GlideException e, Object model, Target<File> target, boolean isFirstResource) {
                                 // TODO: 2018/12/23 click load again
-                                String localPath = "file:///android_asset/html/image_holder_failed.png";
-                                HtmlView.this.evaluateJavascript("reloadImg(" + jsArg(url) + "," + jsArg(localPath) + ");", null);
-                                Voast.debug("load image failed");
+                                HtmlView.this.post(() -> {
+                                    if (mDestroyed) return;
+                                    String localPath = "file:///android_asset/html/image_holder_failed.png";
+                                    HtmlView.this.evaluateJavascript("reloadImg(" + jsArg(url) + "," + jsArg(localPath) + ");", null);
+                                    Voast.debug("load image failed");
+                                });
                                 return false;
                             }
 
                             @SuppressLint("CheckResult")
                             @Override
                             public boolean onResourceReady(File file, Object model, Target<File> target, DataSource dataSource, boolean isFirstResource) {
+                                if (mDestroyed) return false;
                                 L.d("image download finished: " + url);
                                 Observable.fromCallable(() -> HtmlImageCache.copy(getContext(), file, url))
                                         .subscribeOn(Schedulers.io())
                                         .observeOn(AndroidSchedulers.mainThread())
                                         .subscribe(localFile -> {
+                                            if (mDestroyed) return;
                                             String localPath = "file://" + localFile.getAbsolutePath();
                                             L.d("reload image: " + localPath);
                                             HtmlView.this.evaluateJavascript("reloadImg(" + jsArg(url) + "," + jsArg(localPath) + ");", null);
                                         }, error -> {
+                                            if (mDestroyed) return;
                                             L.w("copy image failed: " + error.getMessage());
                                             String localPath = "file:///android_asset/html/image_holder_failed.png";
                                             HtmlView.this.evaluateJavascript("reloadImg(" + jsArg(url) + "," + jsArg(localPath) + ");", null);
-                                        });
+                                        }, () -> {
+                                        }, disposable -> mDisposables.add(disposable));
                                 return false;
                             }
                         }).submit();
@@ -361,7 +384,10 @@ public class HtmlView extends WebView {
         }
 
         private void addIMGClickListener() {
-            HtmlView.this.post(() -> HtmlView.this.evaluateJavascript("addClickToImg()", null));
+            HtmlView.this.post(() -> {
+                if (mDestroyed) return;
+                HtmlView.this.evaluateJavascript("addClickToImg()", null);
+            });
         }
 
     }

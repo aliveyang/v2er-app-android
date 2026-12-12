@@ -60,10 +60,6 @@ public class GlideImageGetter implements Html.ImageGetter, Drawable.Callback {
         return target.getWrapperDrawable();
     }
 
-    private void clearTarget(Target target) {
-        mTargets.remove(target);
-    }
-
     public void clear() {
         for (Target target : new ArrayList<>(mTargets)) {
             if (target instanceof WrapperTarget) {
@@ -115,7 +111,6 @@ public class GlideImageGetter implements Html.ImageGetter, Drawable.Callback {
 
         @Override
         public void onResourceReady(Drawable resource, Transition<? super Drawable> transition) {
-            clearTarget(this);
             int h = resource.getIntrinsicHeight();
             int w = resource.getIntrinsicWidth();
             float scaleW = Math.min(ScaleUtils.dp(w), mMaxWidth);
@@ -126,7 +121,6 @@ public class GlideImageGetter implements Html.ImageGetter, Drawable.Callback {
 
         @Override
         public void onLoadFailed(@Nullable Drawable errorDrawable) {
-            clearTarget(this);
             updateWrapperedDrawable(errorDrawable);
         }
 

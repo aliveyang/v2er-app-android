@@ -39,4 +39,10 @@ public abstract class ScrollStateViewModel extends ViewModel {
         }
         return new int[]{position, offset == null ? 0 : offset};
     }
+
+    public void clearScrollState() {
+        mState.set(KEY_POSITION, -1);
+        mState.set(KEY_OFFSET, 0);
+        mScrollRestored = true;
+    }
 }

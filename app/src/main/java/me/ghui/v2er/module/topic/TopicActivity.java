@@ -9,7 +9,6 @@ import android.os.Bundle;
 import android.widget.ImageButton;
 import androidx.annotation.Nullable;
 import me.ghui.v2er.module.imgur.ImageUploadHelper;
-import androidx.browser.customtabs.CustomTabsClient;
 import com.google.android.material.bottomsheet.BottomSheetDialog;
 import androidx.coordinatorlayout.widget.CoordinatorLayout;
 import com.google.android.material.floatingactionbutton.FloatingActionButton;
@@ -86,9 +85,6 @@ public class TopicActivity extends BaseActivity<TopicContract.IPresenter> implem
     public static final String TOPIC_ID_KEY = KEY("topic_id_key");
     private static final String TOPIC_BASIC_INFO = KEY("TOPIC_BASIC_INFO");
     private static final String TOPIC_AUTO_SCROLL_REPLY = KEY("TOPIC_AUTO_SCROLL_REPLY");
-    public static final String TOPIC_INTO_KEY = KEY("TOPIC_INTO_KEY");
-    private static final String TOPIC_CURRENT_PAGE = KEY("TOPIC_CURRENT_PAGE");
-    private static final String TOPIC_PAGE_Y_POS_KEY = KEY("TOPIC_PAGE_Y_POS_KEY");
 
     public boolean isNeedAutoScroll = true;
     LoadMoreRecyclerView mLoadMoreRecyclerView;
@@ -114,6 +110,7 @@ public class TopicActivity extends BaseActivity<TopicContract.IPresenter> implem
     private TopicBasicInfo mTopicBasicInfo;
     private String mAutoScrollReply;
     private TopicInfo mTopicInfo;
+    private boolean mTopicLoaded;
     private MenuItem mLoveMenuItem;
     private MenuItem mThxMenuItem;
     private MenuItem mReportMenuItem;
@@ -188,15 +185,29 @@ public class TopicActivity extends BaseActivity<TopicContract.IPresenter> implem
 
     @Override
     protected void autoLoad() {
+        if (mViewModel != null && mViewModel.hasCachedState()) {
+            renderCachedState();
+            return;
+        }
         if (mTopicInfo == null) {
-            int restoredPage = mViewModel == null ? -1 : mViewModel.getPage();
-            if (restoredPage > 0) {
-                mPresenter.loadData(mTopicId, restoredPage);
-            } else {
-                super.autoLoad();
+            if (mViewModel != null && mViewModel.getPage() > 0) {
+                mViewModel.clearScrollState();
             }
+            super.autoLoad();
             showLoading();
         }
+    }
+
+    private void renderCachedState() {
+        mTopicInfo = mViewModel.getCachedInfo();
+        mTopicLoaded = mTopicInfo != null;
+        isNeedAutoScroll = false;
+        mAdapter.setData(mViewModel.getCachedItems(), false);
+        mLoadMoreRecyclerView.setWillLoadPage(mViewModel.getCachedPage());
+        applyTopicState(mTopicInfo, mViewModel.getCachedPage(),
+                mViewModel.getCachedHasMore());
+        hideLoading();
+        restoreScrollPosition();
     }
 
     @Override
@@ -229,16 +240,9 @@ public class TopicActivity extends BaseActivity<TopicContract.IPresenter> implem
     }
 
     @Override
-    protected void onStart() {
-        super.onStart();
-        CustomTabsClient.connectAndInitialize(this, "com.android.chrome");
-    }
-
-    @Override
     protected void parseExtras(Intent intent) {
         mTopicId = intent.getStringExtra(TOPIC_ID_KEY);
         mTopicBasicInfo = (TopicBasicInfo) intent.getSerializableExtra(TOPIC_BASIC_INFO);
-        mTopicInfo = (TopicInfo) intent.getSerializableExtra(TOPIC_INTO_KEY);
         mAutoScrollReply = intent.getStringExtra(TOPIC_AUTO_SCROLL_REPLY);
         isNeedAutoScroll = Check.notEmpty(mAutoScrollReply);
     }
@@ -399,9 +403,8 @@ public class TopicActivity extends BaseActivity<TopicContract.IPresenter> implem
     @Override
     protected void onCreate(@Nullable Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        if (savedInstanceState != null || mTopicInfo != null) {
+        if (savedInstanceState != null) {
             mNeedWaitForTransitionEnd = false;
-
         }
     }
 
@@ -457,15 +460,7 @@ public class TopicActivity extends BaseActivity<TopicContract.IPresenter> implem
             }
         });
 
-        if (mTopicInfo != null) {
-            // 代表是从夜间模式切换过来的
-            mNeedWaitForTransitionEnd = false;
-            int page = getIntent().getIntExtra(TOPIC_CURRENT_PAGE, 1);
-            fillView(mTopicInfo, page);
-            int pos = getIntent().getIntExtra(TOPIC_PAGE_Y_POS_KEY, 0);
-            L.d("firstVisiablePos2: " + pos);
-            post(() -> mLinearLayoutManager.scrollToPosition(pos));
-        } else if (mTopicBasicInfo != null) {
+        if (mTopicBasicInfo != null) {
             List<TopicInfo.Item> data = new ArrayList<>();
             data.add(TopicInfo.HeaderInfo.build(mTopicBasicInfo));
             mAdapter.setData(data);
@@ -479,6 +474,9 @@ public class TopicActivity extends BaseActivity<TopicContract.IPresenter> implem
             String selectUsername = mReplierAdapter.getItem(position).getUserName();
             String inputStr = mReplyEt.getText().toString();
             int cursorPos = mReplyEt.getSelectionStart();
+            if (cursorPos < 0) {
+                cursorPos = inputStr.length();
+            }
             String[] cuttedStrs = StringUtils.cutString(inputStr, cursorPos);
             if (cuttedStrs == null) return;
             if (Check.isEmpty(cuttedStrs[1])) {
@@ -489,12 +487,14 @@ public class TopicActivity extends BaseActivity<TopicContract.IPresenter> implem
                     inputTextBuilder.insert(lastIndexOfAt, ' ');
                 }
                 lastIndexOfAt = inputTextBuilder.lastIndexOf("@");
+                if (lastIndexOfAt < 0) return;
                 inputTextBuilder.replace(lastIndexOfAt + 1, inputTextBuilder.length(), selectUsername + " ");
                 mReplyEt.setText(inputTextBuilder);
                 mReplyEt.setSelection(inputTextBuilder.length());
             } else {
                 //后面有文字，insert
                 int lastIndexOfAt = cuttedStrs[0].lastIndexOf("@");
+                if (lastIndexOfAt < 0) return;
                 StringBuilder result = new StringBuilder(cuttedStrs[0].substring(0, lastIndexOfAt));
                 String appendStr = " @" + selectUsername;
                 result.append(appendStr + " " + cuttedStrs[1]);
@@ -519,11 +519,23 @@ public class TopicActivity extends BaseActivity<TopicContract.IPresenter> implem
                 CharSequence changedText = s.subSequence(start, start + count);
                 L.d("text: onTextChanged: " + changedText);
                 if ("@".equals(changedText.toString())) {
+                    if (repliersInfo == null || mAdapter.getContentItemCount() <= 0) {
+                        return;
+                    }
                     int startIndex = mLinearLayoutManager.findFirstVisibleItemPosition();
                     int endIndex = mLinearLayoutManager.findLastVisibleItemPosition() + 2;
                     endIndex = Math.min(endIndex, mAdapter.getContentItemCount() - 1);
+                    if (startIndex < 0) {
+                        startIndex = 0;
+                    }
+                    if (endIndex < startIndex) {
+                        return;
+                    }
                     List<String> hintNames = new ArrayList<>(endIndex - startIndex + 1);
                     List<TopicInfo.Item> items = mAdapter.getDatas();
+                    if (items == null || endIndex >= items.size()) {
+                        return;
+                    }
                     for (int i = endIndex; i >= startIndex; i--) {
                         hintNames.add(items.get(i).getUserName());
                     }
@@ -541,6 +553,9 @@ public class TopicActivity extends BaseActivity<TopicContract.IPresenter> implem
                 if (mReplierRecyView.getVisibility() != VISIBLE) return;
                 String inputStr = mReplyEt.getText().toString();
                 int cursorPos = mReplyEt.getSelectionStart();
+                if (cursorPos < 0) {
+                    cursorPos = inputStr.length();
+                }
                 int lastIndexOfat = 0;
                 for (int i = cursorPos - 1; i >= 0; i--) {
                     if (inputStr.charAt(i) == '@') {
@@ -588,6 +603,7 @@ public class TopicActivity extends BaseActivity<TopicContract.IPresenter> implem
 
     @Override
     protected void onPause() {
+        ListScrollStateHelper.saveNow(mLinearLayoutManager, mViewModel);
         if (!mReplyDraftCleared) {
             DraftStore.save(this, replyDraftKey(), null, mReplyEt.getText().toString());
         }
@@ -639,7 +655,6 @@ public class TopicActivity extends BaseActivity<TopicContract.IPresenter> implem
      */
     private void loadFromStart() {
         // TODO: 2019/4/17 逆序第一次加载完需要重置willLoadPage = totalPage -1
-        mTopicInfo = null;
         int willLoadPage = mIsScanInOrder ? 1 : 999;
         mLoadMoreRecyclerView.setWillLoadPage(willLoadPage);
         mNeedWaitForTransitionEnd = false;
@@ -655,6 +670,13 @@ public class TopicActivity extends BaseActivity<TopicContract.IPresenter> implem
     @Override
     public void onLoadMore(int willLoadPage) {
         mPresenter.loadData(mTopicId, willLoadPage);
+    }
+
+    @Override
+    public void onLoadMoreFailed() {
+        if (mLoadMoreRecyclerView != null) {
+            mLoadMoreRecyclerView.setLoadMoreFailed();
+        }
     }
 
     @Override
@@ -676,11 +698,14 @@ public class TopicActivity extends BaseActivity<TopicContract.IPresenter> implem
     @Override
     public void fillView(TopicInfo topicInfo, int page) {
         mTopicInfo = topicInfo;
+        mTopicLoaded = topicInfo != null;
         if (mNeedWaitForTransitionEnd) return;
         if (topicInfo == null) {
             mAdapter.setData(null);
+            mViewModel.clearCachedState();
             return;
         }
+        hideStateView();
         // 对于逆序加载，页面第一次打开时不知道一共有多少页，自然也就不知道首先应该加载哪一页
         // 所以对于这种情况，默认要加载的页面为999，这样v2ex也会返回最后一页的内容，当内容返回
         // 后就可以拿到准确的总页面数，此时记得如果是逆序浏览要修正正确的willLoadPage
@@ -692,8 +717,6 @@ public class TopicActivity extends BaseActivity<TopicContract.IPresenter> implem
         }
         mViewModel.setPage(page);
         boolean hasMore = mIsScanInOrder ? page < mTopicInfo.getTotalPage() : page > 1;
-        // 内部会计算下一次的willLoadPage
-        mLoadMoreRecyclerView.setHasMore(hasMore);
         // TODO: 2019/4/17 reverse
         boolean isLoadMore = mIsScanInOrder ? page > 1 : page != topicInfo.getTotalPage();
         if (!mIsScanInOrder) {
@@ -702,24 +725,33 @@ public class TopicActivity extends BaseActivity<TopicContract.IPresenter> implem
         }
         // TODO: 2019-06-23 save info from adapter
         mAdapter.setData(topicInfo.getItems(isLoadMore, mIsScanInOrder, mReplySortType), isLoadMore);
-        if (!topicInfo.getContentInfo().isValid()) {
+        applyTopicState(topicInfo, page, hasMore);
+        mViewModel.saveState(mAdapter.getDatas(), topicInfo, page, hasMore);
+        if (topicInfo.getContentInfo() != null && !topicInfo.getContentInfo().isValid()) {
             onRenderCompleted();
         }
-        TopicInfo.HeaderInfo headerInfo = mTopicInfo.getHeaderInfo();
+        autoScroll();
+        restoreScrollPosition();
+    }
+
+    private void applyTopicState(TopicInfo topicInfo, int page, boolean hasMore) {
+        mTopicInfo = topicInfo;
+        mViewModel.setPage(page);
+        // 内部会计算下一次的willLoadPage
+        mLoadMoreRecyclerView.setHasMore(hasMore);
+        TopicInfo.HeaderInfo headerInfo = topicInfo.getHeaderInfo();
         updateStarStatus(headerInfo.hadStared(), false);
         updateThxCreatorStatus(headerInfo.hadThanked(), false);
-        updateReportMenuItem(mTopicInfo.hasReportPermission(), mTopicInfo.hasReported());
-        boolean isSelf = mTopicInfo.getHeaderInfo().isSelf();
-        mAppendItem.setVisible(isSelf && mTopicInfo.getHeaderInfo().canAppend());
-        mFadeItem.setVisible(isSelf && mTopicInfo.canfade());
-        mStickyItem.setVisible(isSelf && mTopicInfo.canSticky());
+        updateReportMenuItem(topicInfo.hasReportPermission(), topicInfo.hasReported());
+        boolean isSelf = headerInfo.isSelf();
+        mAppendItem.setVisible(isSelf && headerInfo.canAppend());
+        mFadeItem.setVisible(isSelf && topicInfo.canfade());
+        mStickyItem.setVisible(isSelf && topicInfo.canSticky());
         if (!mIsHideReplyBtn && mIsLogin) {
 //            mReplyFabBtn.setVisibility(VISIBLE);
             mReplyFabBtn.show();
         }
         fillAtList();
-        autoScroll();
-        restoreScrollPosition();
     }
 
     private void restoreScrollPosition() {
@@ -739,7 +771,8 @@ public class TopicActivity extends BaseActivity<TopicContract.IPresenter> implem
             TopicInfo.Reply item = items.get(i);
             if (mAutoScrollReply.equals(item.getReplyContent())) {
                 position = i;
-                if (mTopicInfo.getContentInfo().isValid()) {
+                if (mTopicInfo.getContentInfo() != null
+                        && mTopicInfo.getContentInfo().isValid()) {
                     position += 2;
                 } else {
                     position += 1;
@@ -769,8 +802,13 @@ public class TopicActivity extends BaseActivity<TopicContract.IPresenter> implem
 
     private void fillAtList() {
         List<TopicInfo.Item> datum = mAdapter.getDatas();
+        if (datum == null || datum.isEmpty()) {
+            mReplierAdapter.setData(null);
+            repliersInfo = null;
+            return;
+        }
         if (repliersInfo == null) {
-            repliersInfo = new ArrayList<>(datum.size() - 1);
+            repliersInfo = new ArrayList<>(Math.max(0, datum.size() - 1));
         } else {
             repliersInfo.clear();
         }
@@ -817,7 +855,12 @@ public class TopicActivity extends BaseActivity<TopicContract.IPresenter> implem
 
     @Override
     protected boolean hasCustomBackHandling() {
-        return true;
+        return mReplyWrapper != null && mReplyWrapper.getVisibility() == View.VISIBLE;
+    }
+
+    @Override
+    protected boolean hasContent() {
+        return mTopicLoaded && super.hasContent();
     }
 
     void onNewReplyFlbClicked(FloatingActionButton button) {
@@ -855,6 +898,7 @@ public class TopicActivity extends BaseActivity<TopicContract.IPresenter> implem
                 @Override
                 public void onAnimationStart(Animator animation) {
                     mReplyWrapper.setVisibility(View.VISIBLE);
+                    refreshBackCallback();
                 }
             });
             animator.start();
@@ -867,6 +911,7 @@ public class TopicActivity extends BaseActivity<TopicContract.IPresenter> implem
                 public void onAnimationEnd(Animator animation) {
                     mReplyWrapper.setVisibility(View.INVISIBLE);
                     if (!mIsHideReplyBtn && mIsLogin) mReplyFabBtn.show();
+                    refreshBackCallback();
                 }
 
                 @Override
@@ -948,9 +993,18 @@ public class TopicActivity extends BaseActivity<TopicContract.IPresenter> implem
     @Override
     public void afterIgnoreReply(int position) {
         toast("已忽略");
-        mAdapter.getDatas().remove(position);
+        List<TopicInfo.Item> datas = mAdapter.getDatas();
+        if (datas == null || position < 0 || position >= datas.size()) {
+            return;
+        }
+        datas.remove(position);
         mAdapter.notifyItemRemoved(position);
         mAdapter.notifyItemRangeChanged(position, mAdapter.getItemCount() - position);
+        if (mTopicInfo != null) {
+            int page = mViewModel.getPage();
+            boolean hasMore = mIsScanInOrder ? page < mTopicInfo.getTotalPage() : page > 1;
+            mViewModel.saveState(mAdapter.getDatas(), mTopicInfo, page, hasMore);
+        }
     }
 
     @Override

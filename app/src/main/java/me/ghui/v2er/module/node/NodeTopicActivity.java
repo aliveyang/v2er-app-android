@@ -13,6 +13,7 @@ import androidx.recyclerview.widget.RecyclerView;
 import androidx.lifecycle.ViewModelProvider;
 import android.view.MenuItem;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.ImageView;
 import android.widget.TextView;
 
@@ -73,12 +74,6 @@ public class NodeTopicActivity extends BaseActivity<NodeTopicContract.IPresenter
     private static final String TAG_NODE_ID_KEY = KEY("node_id_key");
     private static final String TAG_INIT_PAGE_KEY = KEY("node_init_page_key");
     private static final String TAG_BASIC_NODE_INFO = KEY("node_basic_node_info");
-    private static final String PAGE_DATA_NODE_KEY = KEY("page_node_data");
-    private static final String PAGE_DATA_NODE_TOPIC_KEY = KEY("page_node_topic_data");
-    private static final String TOPIC_PAGE_Y_POS_KEY = KEY("topic_page_y_pos_key");
-    private static final String TOPIC_Y_POS_OFFSET_KEY = KEY("topic_y_pos_offset");
-    private static final String TOPIC_IS_APPBAR_EXPANDED = KEY("topic_is_appbar_expanded");
-    private static final String TOPIC_CURRENT_PAGE = KEY("topic_current_page");
     HackRecyclerView mRecyclerView;
     ImageView mNodeImg;
     ImageView mBigImgBg;
@@ -91,7 +86,7 @@ public class NodeTopicActivity extends BaseActivity<NodeTopicContract.IPresenter
     TextView mNodeStarNumTv;
     FollowProgressBtn mStarBtn;
     private ActTagPageBinding mBinding;
-    private ListStateViewModel mListState;
+    private NodeTopicViewModel mListState;
     @Inject
     LoadMoreRecyclerView.Adapter<NodeTopicInfo.Item> mAdapter;
     private String mTagName;
@@ -181,6 +176,11 @@ public class NodeTopicActivity extends BaseActivity<NodeTopicContract.IPresenter
     }
 
     @Override
+    protected ViewGroup attachStateViewHost() {
+        return mContentRoot.findViewById(R.id.state_content_host);
+    }
+
+    @Override
     protected void parseExtras(Intent intent) {
         mTagName = intent.getStringExtra(TAG_NODE_ID_KEY);
         mInitPage = intent.getIntExtra(TAG_INIT_PAGE_KEY, 1);
@@ -236,7 +236,7 @@ public class NodeTopicActivity extends BaseActivity<NodeTopicContract.IPresenter
         mRecyclerView.setLayoutManager(mLayoutManager);
         mRecyclerView.setAdapter(mAdapter);
         mAdapter.setOnItemClickListener(this);
-        mListState = new ViewModelProvider(this).get(ListStateViewModel.class);
+        mListState = new ViewModelProvider(this).get(NodeTopicViewModel.class);
         mListState.prepareRestore();
         mRecyclerView.addOnScrollListener(ListScrollStateHelper.saver(mLayoutManager, mListState));
         mAppBarLayout.addOnOffsetChangedListener(new AppBarStateChangeListener() {
@@ -275,34 +275,35 @@ public class NodeTopicActivity extends BaseActivity<NodeTopicContract.IPresenter
             fillHeaderView(mNodeInfo);
         }
 
-        mNodeTopicInfo = (NodeTopicInfo) getIntent().getSerializableExtra(PAGE_DATA_NODE_TOPIC_KEY);
-        if (mNodeTopicInfo != null) {
-            isAppbarExpanted = getIntent().getBooleanExtra(TOPIC_IS_APPBAR_EXPANDED, false);
-            mAppBarLayout.setExpanded(isAppbarExpanted);
-            mNodeInfo = (NodeInfo) getIntent().getSerializableExtra(PAGE_DATA_NODE_KEY);
-            if (mNodeInfo != null) {
-                fillHeaderView(mNodeInfo);
-            }
-            int page = getIntent().getIntExtra(TOPIC_CURRENT_PAGE, 1);
-            mRecyclerView.setWillLoadPage(page);
-            fillListView(mNodeTopicInfo, false);
-            int pos = getIntent().getIntExtra(TOPIC_PAGE_Y_POS_KEY, 0);
-            int offset = getIntent().getIntExtra(TOPIC_Y_POS_OFFSET_KEY, 0);
-            L.d("1findFirstCompletelyVisibleItemPosition: " + pos + ", offset: " + offset);
-            post(()-> mLayoutManager.scrollToPositionWithOffset(pos, offset));
-        }
-
     }
 
     @Override
     protected void autoLoad() {
+        if (mListState != null && mListState.hasCachedState()) {
+            renderCachedState();
+            return;
+        }
         if (mNodeTopicInfo == null) {
-            int restoredPage = mListState == null ? -1 : mListState.getPage();
-            if (restoredPage > 0) {
-                mPresenter.loadData(restoredPage);
-            } else {
-                super.autoLoad();
+            if (mListState.getPage() > 0) {
+                mListState.clearScrollState();
             }
+            super.autoLoad();
+        }
+    }
+
+    private void renderCachedState() {
+        NodeInfo cachedNodeInfo = mListState.getCachedNodeInfo();
+        if (cachedNodeInfo != null) {
+            mNodeInfo = cachedNodeInfo;
+            fillHeaderView(mNodeInfo);
+        }
+        mAdapter.setData(mListState.getCachedItems(), false);
+        mRecyclerView.setWillLoadPage(mListState.getCachedPage());
+        applyNodeListState(mListState.getCachedInfo(), mListState.getCachedPage(),
+                mListState.getCachedHasMore());
+        restoreScrollPosition();
+        if (mNodeInfo == null) {
+            mPresenter.loadHeader();
         }
     }
 
@@ -360,6 +361,9 @@ public class NodeTopicActivity extends BaseActivity<NodeTopicContract.IPresenter
                     .transform(new BlurTransformation())
                     .into(mBigImgBg);
         }
+        if (mListState != null) {
+            mListState.updateNodeInfo(nodeInfo);
+        }
     }
 
     @Override
@@ -367,21 +371,32 @@ public class NodeTopicActivity extends BaseActivity<NodeTopicContract.IPresenter
         mNodeTopicInfo = nodeTopicInfo;
         if (mNodeTopicInfo == null) {
             mAdapter.setData(null);
+            mListState.clearCachedState();
             showEmptyState("该节点还没有主题");
             return;
         }
         mAdapter.setData(mNodeTopicInfo.getItems(), isLoadMore);
-        mListState.setPage(mPresenter.getPage());
+        int page = mPresenter.getPage() > 0 ? mPresenter.getPage() : mListState.getPage();
+        boolean hasMore = mNodeTopicInfo.getTotal() > mAdapter.getContentItemCount();
+        applyNodeListState(mNodeTopicInfo, page, hasMore);
+        mListState.saveState(mAdapter.getDatas(), mNodeTopicInfo, mNodeInfo, page, hasMore);
         if (!isLoadMore) {
-            if (mNodeTopicInfo.getItems() == null || mNodeTopicInfo.getItems().isEmpty()) {
-                showEmptyState("该节点还没有主题");
-            } else {
-                hideStateView();
-            }
+            restoreScrollPosition();
         }
-        mRecyclerView.setHasMore(mNodeTopicInfo.getTotal() > mAdapter.getContentItemCount());
-        toggleStar(mNodeTopicInfo.hasStared());
-        restoreScrollPosition();
+    }
+
+    private void applyNodeListState(NodeTopicInfo nodeTopicInfo, int page, boolean hasMore) {
+        mNodeTopicInfo = nodeTopicInfo;
+        if (page > 0) {
+            mListState.setPage(page);
+        }
+        mRecyclerView.setHasMore(hasMore);
+        if (mAdapter.getContentItemCount() == 0) {
+            showEmptyState("该节点还没有主题");
+        } else {
+            hideStateView();
+        }
+        toggleStar(nodeTopicInfo.hasStared());
     }
 
     private void restoreScrollPosition() {
@@ -400,6 +415,8 @@ public class NodeTopicActivity extends BaseActivity<NodeTopicContract.IPresenter
         TopicListHelper.removeTopic(data, event.topicId,
                 item -> TopicIdUtils.fromLink(item.getTopicLink()), mAdapter);
         mNodeTopicInfo.setItems(data);
+        mListState.saveState(data, mNodeTopicInfo, mNodeInfo, mListState.getPage(),
+                mRecyclerView.hasMore());
     }
 
 
@@ -477,6 +494,19 @@ public class NodeTopicActivity extends BaseActivity<NodeTopicContract.IPresenter
     @Override
     public void onLoadMore(int willLoadPage) {
         mPresenter.loadData(willLoadPage);
+    }
+
+    @Override
+    public void onLoadMoreFailed() {
+        if (mRecyclerView != null) {
+            mRecyclerView.setLoadMoreFailed();
+        }
+    }
+
+    @Override
+    protected void onPause() {
+        ListScrollStateHelper.saveNow(mLayoutManager, mListState);
+        super.onPause();
     }
 
     @Override

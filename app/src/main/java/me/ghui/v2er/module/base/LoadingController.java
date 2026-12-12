@@ -37,6 +37,14 @@ public final class LoadingController {
     }
 
     public void show() {
+        ViewGroup root = mHost.root();
+        if (root == null) {
+            return;
+        }
+        if (mDelayLoadingRunnable != null) {
+            root.removeCallbacks(mDelayLoadingRunnable);
+            mDelayLoadingRunnable = null;
+        }
         if (mLoadingView != null && mLoadingView.getVisibility() == View.VISIBLE) {
             return;
         }
@@ -55,24 +63,41 @@ public final class LoadingController {
                     mLoadingView.setVisibility(View.VISIBLE);
                 }
             };
-            mHost.root().postDelayed(mDelayLoadingRunnable, mFirstLoadingDelay);
+            root.postDelayed(mDelayLoadingRunnable, mFirstLoadingDelay);
         } else {
             mLoadingView.setVisibility(View.VISIBLE);
         }
     }
 
     public void hide() {
+        ViewGroup root = mHost.root();
         SwipeRefreshLayout ptr = mHost.ptrLayout();
         if (ptr != null) {
             ptr.setRefreshing(false);
         }
         if (mLoadingView != null) {
             if (mFirstLoadingDelay != 0 && mDelayLoadingRunnable != null) {
-                mHost.root().removeCallbacks(mDelayLoadingRunnable);
+                if (root != null) {
+                    root.removeCallbacks(mDelayLoadingRunnable);
+                }
                 mFirstLoadingDelay = 0;
                 mDelayLoadingRunnable = null;
             }
             mLoadingView.setVisibility(View.INVISIBLE);
         }
+    }
+
+    public void clear() {
+        ViewGroup root = mHost.root();
+        if (mDelayLoadingRunnable != null) {
+            if (root != null) {
+                root.removeCallbacks(mDelayLoadingRunnable);
+            }
+            mDelayLoadingRunnable = null;
+        }
+        if (mLoadingView != null) {
+            mLoadingView.setVisibility(View.INVISIBLE);
+        }
+        mLoadingView = null;
     }
 }

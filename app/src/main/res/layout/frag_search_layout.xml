@@ -11,12 +11,18 @@
     android:clickable="true"
     tools:ignore="Overdraw">
 
-    <me.ghui.v2er.widget.LoadMoreRecyclerView
-        style="@style/BaseRecyclerView"
-        android:background="?attr/page_bg_color"
-        android:clipToPadding="false"
-        android:paddingTop="60dp"
-        android:visibility="invisible" />
+    <FrameLayout
+        android:id="@+id/search_state_host"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:paddingTop="60dp">
+
+        <me.ghui.v2er.widget.LoadMoreRecyclerView
+            style="@style/BaseRecyclerView"
+            android:background="?attr/page_bg_color"
+            android:clipToPadding="false"
+            android:visibility="invisible" />
+    </FrameLayout>
 
     <androidx.cardview.widget.CardView
         android:id="@+id/search_cardview"

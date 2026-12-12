@@ -2,6 +2,10 @@ package me.ghui.v2er.injector.module;
 
 import android.widget.ImageView;
 
+import androidx.recyclerview.widget.DiffUtil;
+
+import java.util.Objects;
+
 import dagger.Module;
 import dagger.Provides;
 import me.ghui.v2er.network.APIs;
@@ -35,7 +39,9 @@ public class NewsModule {
 
     @Provides
     public LoadMoreRecyclerView.Adapter<NewsInfo.Item> provideNewsAdapter() {
-        return new CommonLoadMoreAdapter<NewsInfo.Item>(mView.getContext(), R.layout.common_list_item) {
+        CommonLoadMoreAdapter<NewsInfo.Item> adapter =
+                new CommonLoadMoreAdapter<NewsInfo.Item>(mView.getContext(),
+                        R.layout.common_list_item) {
 
             @Override
             protected boolean shouldAnimate() {
@@ -80,6 +86,26 @@ public class NewsModule {
             }
 
         };
+        adapter.setItemDiffCallback(new DiffUtil.ItemCallback<NewsInfo.Item>() {
+            @Override
+            public boolean areItemsTheSame(NewsInfo.Item oldItem, NewsInfo.Item newItem) {
+                return Objects.equals(oldItem.getId(), newItem.getId());
+            }
+
+            @Override
+            public boolean areContentsTheSame(NewsInfo.Item oldItem, NewsInfo.Item newItem) {
+                return Objects.equals(oldItem.getId(), newItem.getId())
+                        && Objects.equals(oldItem.getTitle(), newItem.getTitle())
+                        && Objects.equals(oldItem.getLinkPath(), newItem.getLinkPath())
+                        && Objects.equals(oldItem.getAvatar(), newItem.getAvatar())
+                        && Objects.equals(oldItem.getUserName(), newItem.getUserName())
+                        && Objects.equals(oldItem.getTime(), newItem.getTime())
+                        && Objects.equals(oldItem.getTagName(), newItem.getTagName())
+                        && Objects.equals(oldItem.getTagLink(), newItem.getTagLink())
+                        && oldItem.getReplies() == newItem.getReplies();
+            }
+        });
+        return adapter;
     }
 
     @PerFragment

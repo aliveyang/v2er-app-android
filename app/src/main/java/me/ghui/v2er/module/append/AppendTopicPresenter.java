@@ -55,6 +55,10 @@ public class AppendTopicPresenter implements AppendTopicContract.IPresenter {
 
     @Override
     public void sendAppend(String content) {
+        if (pageInfo == null) {
+            Voast.show("页面参数加载中，请稍后...");
+            return;
+        }
         mApis
                 .appendTopic(topicID, pageInfo.toPostMap(content))
                 .compose(mView.rx())

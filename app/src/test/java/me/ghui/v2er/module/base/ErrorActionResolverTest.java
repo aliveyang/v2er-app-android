@@ -21,8 +21,14 @@ public class ErrorActionResolverTest {
                 ErrorActionResolver.resolve(new GeneralError(ResultCode.LOGIN_TWO_STEP, "")));
         assertEquals(ErrorActionResolver.Action.NETWORK,
                 ErrorActionResolver.resolve(new GeneralError(ResultCode.NETWORK_ERROR, "")));
-        assertEquals(ErrorActionResolver.Action.MESSAGE,
+        assertEquals(ErrorActionResolver.Action.NETWORK,
                 ErrorActionResolver.resolve(new GeneralError(500, "")));
+        assertEquals(ErrorActionResolver.Action.NETWORK,
+                ErrorActionResolver.resolve(new GeneralError(403, "")));
+        assertEquals(ErrorActionResolver.Action.NETWORK,
+                ErrorActionResolver.resolve(new GeneralError(404, "")));
+        assertEquals(ErrorActionResolver.Action.NETWORK,
+                ErrorActionResolver.resolve(new GeneralError(429, "")));
     }
 
     @Test

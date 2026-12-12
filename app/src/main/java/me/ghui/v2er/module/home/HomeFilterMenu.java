@@ -30,6 +30,7 @@ public class HomeFilterMenu implements MultiItemTypeAdapter.OnItemClickListener 
     private ViewGroup mTabsWrapper;
     private BaseRecyclerView mTabsRecyclerView;
     private OnMenuItemClickListener mOnMenuItemClickListener;
+    private Runnable mOnVisibilityChanged;
     private TextView mTabView;
     private ImageView mTabArrowView;
 
@@ -42,6 +43,10 @@ public class HomeFilterMenu implements MultiItemTypeAdapter.OnItemClickListener 
 
     public void setOnItemClickListner(OnMenuItemClickListener onItemClickListner) {
         mOnMenuItemClickListener = onItemClickListner;
+    }
+
+    public void setOnVisibilityChangedListener(Runnable listener) {
+        mOnVisibilityChanged = listener;
     }
 
     boolean isShowing() {
@@ -66,6 +71,7 @@ public class HomeFilterMenu implements MultiItemTypeAdapter.OnItemClickListener 
         mTabsRecyclerView.startAnimation(AnimationUtils.loadAnimation(mContext,
                 R.anim.news_tabs_menu_slide_down));
         mTabsRecyclerView.setVisibility(View.VISIBLE);
+        notifyVisibilityChanged();
     }
 
     private void initView() {
@@ -97,6 +103,13 @@ public class HomeFilterMenu implements MultiItemTypeAdapter.OnItemClickListener 
         mTabsWrapper.startAnimation(fadeout);
         mTabsRecyclerView.setVisibility(View.GONE);
         mTabsWrapper.setVisibility(View.GONE);
+        notifyVisibilityChanged();
+    }
+
+    private void notifyVisibilityChanged() {
+        if (mOnVisibilityChanged != null) {
+            mOnVisibilityChanged.run();
+        }
     }
 
     @Override

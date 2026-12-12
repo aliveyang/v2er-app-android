@@ -6,6 +6,7 @@ import io.reactivex.Observable;
 import io.reactivex.schedulers.Schedulers;
 import me.ghui.v2er.network.APIs;
 import me.ghui.v2er.network.GeneralConsumer;
+import me.ghui.v2er.network.LoadMoreConsumer;
 import me.ghui.v2er.network.bean.DailyInfo;
 import me.ghui.v2er.network.bean.IgnoreResultInfo;
 import me.ghui.v2er.network.bean.NewsInfo;
@@ -43,6 +44,7 @@ public class TopicPresenter implements TopicContract.IPresenter {
 
     @Override
     public void start() {
+        mView.showLoading();
         boolean isScanInOrder = mView.getScanOrder();
         loadData(mView.getTopicId(), isScanInOrder ? 1 : 999);
     }
@@ -51,7 +53,8 @@ public class TopicPresenter implements TopicContract.IPresenter {
     public void loadData(String topicId, int page) {
         mApis.topicDetails(topicId, page)
                 .compose(mView.rx(null))
-                .subscribe(new GeneralConsumer<TopicInfo>(mView) {
+                .subscribe(new LoadMoreConsumer<TopicInfo>(mView,
+                        mView::onLoadMoreFailed) {
                     @Override
                     public void onConsume(TopicInfo topicInfo) {
                         mPage = page;
@@ -62,6 +65,7 @@ public class TopicPresenter implements TopicContract.IPresenter {
     }
 
     private void prewarmRichText(TopicInfo topicInfo, int page) {
+        mView.fillView(topicInfo, page);
         Observable.fromCallable(() -> {
             if (topicInfo.getReplies() != null) {
                 for (TopicInfo.Reply reply : topicInfo.getReplies()) {
@@ -71,9 +75,10 @@ public class TopicPresenter implements TopicContract.IPresenter {
             return true;
         })
                 .subscribeOn(Schedulers.computation())
-                .observeOn(io.reactivex.android.schedulers.AndroidSchedulers.mainThread())
-                .subscribe(ignored -> mView.fillView(topicInfo, page),
-                        ignored -> mView.fillView(topicInfo, page));
+                .compose(mView.bindToLife())
+                .subscribe(ignored -> {
+                }, ignored -> {
+                });
     }
 
     @Override

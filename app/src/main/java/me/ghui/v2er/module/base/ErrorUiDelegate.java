@@ -32,6 +32,8 @@ public final class ErrorUiDelegate {
 
         void retry();
 
+        boolean hasContent();
+
         boolean supportShareElement();
 
         void startPostponedTransition();
@@ -61,7 +63,13 @@ public final class ErrorUiDelegate {
                 break;
             case NETWORK:
                 mHost.hideLoading();
-                mHost.showErrorState(error == null ? "" : error.toast(), mHost::retry);
+                if (mHost.hasContent()) {
+                    if (error != null) {
+                        mHost.toast(error.toast());
+                    }
+                } else {
+                    mHost.showErrorState(error == null ? "" : error.toast(), mHost::retry);
+                }
                 break;
             case MESSAGE:
             default:

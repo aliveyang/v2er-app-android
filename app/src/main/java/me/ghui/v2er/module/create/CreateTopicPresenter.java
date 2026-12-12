@@ -11,6 +11,7 @@ import me.ghui.v2er.network.bean.CreateTopicPageInfo;
 import me.ghui.v2er.network.bean.NodesInfo;
 import me.ghui.v2er.network.bean.TopicInfo;
 import me.ghui.v2er.util.UserUtils;
+import me.ghui.v2er.util.Voast;
 
 /**
  * Created by ghui on 05/06/2017.
@@ -69,7 +70,13 @@ public class CreateTopicPresenter implements CreateTopicContract.IPresenter {
     }
 
     private void cleanNodes() {
+        if (mTopicPageInfo == null || mNodesInfo == null) {
+            return;
+        }
         LinkedHashSet<String> hots = mTopicPageInfo.getHotNodeIds();
+        if (hots == null) {
+            return;
+        }
         for (NodesInfo.Node node : mNodesInfo) {
             if (hots.contains(node.id)) {
                 node.isHot = true;
@@ -80,15 +87,25 @@ public class CreateTopicPresenter implements CreateTopicContract.IPresenter {
         // rerange hot nodes
         int i = 0;
         for (String hotId : hots) {
+            if (i >= mNodesInfo.size()) {
+                break;
+            }
             int index1 = findIndex(hotId);
-            if (index1 != i) Collections.swap(mNodesInfo, index1, i);
-            i++;
+            if (index1 >= 0) {
+                if (index1 != i) {
+                    Collections.swap(mNodesInfo, index1, i);
+                }
+                i++;
+            }
         }
     }
 
     private int findIndex(String id) {
+        if (id == null) {
+            return -1;
+        }
         for (int i = 0; i < mNodesInfo.size(); i++) {
-            if (mNodesInfo.get(i).id.equals(id)) return i;
+            if (id.equals(mNodesInfo.get(i).id)) return i;
         }
         return -1;
     }
@@ -96,6 +113,10 @@ public class CreateTopicPresenter implements CreateTopicContract.IPresenter {
 
     @Override
     public void sendPost(String title, String content, String nodeId) {
+        if (mTopicPageInfo == null) {
+            Voast.show("页面参数加载中，请稍后...");
+            return;
+        }
         // replace \n to \n\n
         if (Check.notEmpty(content)) {
             content = content.replaceAll("\n", "\n\n");

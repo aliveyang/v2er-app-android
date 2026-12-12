@@ -192,13 +192,14 @@ public class WapActivity extends BaseActivity {
 
     @Override
     protected boolean hasCustomBackHandling() {
-        return true;
+        return mWebView != null && mWebView.canGoBack() && mWebView.isShown();
     }
 
     private void goBack() {
         mWebView.goBack();
         WebBackForwardList backForwardList = mWebView.copyBackForwardList();
         setTitle(backForwardList.getCurrentItem().getTitle());
+        refreshBackCallback();
     }
 
     protected void onWapPageStarted(WebView webview, String url) {
@@ -211,6 +212,7 @@ public class WapActivity extends BaseActivity {
 
     protected void onWapPageFinished(WebView webview, String url) {
         hideLoading();
+        refreshBackCallback();
         if (!mScrollRestored) {
             mScrollRestored = true;
             int scrollY = mViewModel.getScrollY();

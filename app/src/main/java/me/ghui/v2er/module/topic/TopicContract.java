@@ -16,6 +16,9 @@ import me.ghui.v2er.network.bean.TopicInfo;
 public class TopicContract {
     public interface IView extends IBaseView {
 
+        default void onLoadMoreFailed() {
+        }
+
         boolean getScanOrder();
 
         String getTopicId();

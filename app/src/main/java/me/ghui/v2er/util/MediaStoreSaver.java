@@ -12,6 +12,7 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.util.Locale;
 
 /**
  * Saves images to the system gallery. API 29+ uses scoped MediaStore storage,
@@ -26,11 +27,12 @@ public final class MediaStoreSaver {
             return FileUtils.saveImg(source, type);
         }
         ContentResolver resolver = context.getContentResolver();
-        String extension = Check.isEmpty(type) ? "jpg" : type;
+        String extension = (Check.isEmpty(type) ? "jpg" : type).toLowerCase(Locale.US);
         String displayName = "v2er_" + System.currentTimeMillis() + "." + extension;
+        String mimeExtension = "jpg".equals(extension) ? "jpeg" : extension;
         ContentValues values = new ContentValues();
         values.put(MediaStore.Images.Media.DISPLAY_NAME, displayName);
-        values.put(MediaStore.Images.Media.MIME_TYPE, "image/" + extension);
+        values.put(MediaStore.Images.Media.MIME_TYPE, "image/" + mimeExtension);
         values.put(MediaStore.Images.Media.RELATIVE_PATH,
                 Environment.DIRECTORY_PICTURES + "/V2er");
         values.put(MediaStore.Images.Media.IS_PENDING, 1);

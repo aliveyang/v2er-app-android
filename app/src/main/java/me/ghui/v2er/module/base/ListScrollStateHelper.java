@@ -17,12 +17,26 @@ public final class ListScrollStateHelper {
                                                       ScrollStateViewModel viewModel) {
         return new RecyclerView.OnScrollListener() {
             @Override
-            public void onScrolled(RecyclerView recyclerView, int dx, int dy) {
-                int position = layoutManager.findFirstVisibleItemPosition();
-                View firstChild = layoutManager.findViewByPosition(position);
-                viewModel.saveScroll(position, firstChild == null ? 0 : firstChild.getTop());
+            public void onScrollStateChanged(RecyclerView recyclerView, int newState) {
+                if (newState != RecyclerView.SCROLL_STATE_IDLE) {
+                    return;
+                }
+                saveNow(layoutManager, viewModel);
             }
         };
+    }
+
+    public static void saveNow(LinearLayoutManager layoutManager,
+                               ScrollStateViewModel viewModel) {
+        if (layoutManager == null || viewModel == null) {
+            return;
+        }
+        int position = layoutManager.findFirstVisibleItemPosition();
+        if (position < 0) {
+            return;
+        }
+        View firstChild = layoutManager.findViewByPosition(position);
+        viewModel.saveScroll(position, firstChild == null ? 0 : firstChild.getTop());
     }
 
     public static void restore(View host, LinearLayoutManager layoutManager,

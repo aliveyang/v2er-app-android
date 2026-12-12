@@ -182,12 +182,24 @@ public class LoadMoreRecyclerView extends BaseRecyclerView {
             super.onAttachedToWindow();
             if (getParent() instanceof LoadMoreRecyclerView) {
                 LoadMoreRecyclerView parent = (LoadMoreRecyclerView) getParent();
+                parent.mLoadMoreFooter = this;
                 if (parent.isLoading()) {
                     onLoading();
                 } else {
                     onIdle(parent.getStatus());
                 }
             }
+        }
+
+        @Override
+        protected void onDetachedFromWindow() {
+            if (getParent() instanceof LoadMoreRecyclerView) {
+                LoadMoreRecyclerView parent = (LoadMoreRecyclerView) getParent();
+                if (parent.mLoadMoreFooter == this) {
+                    parent.mLoadMoreFooter = null;
+                }
+            }
+            super.onDetachedFromWindow();
         }
 
         @Override
