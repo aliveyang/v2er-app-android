@@ -2,6 +2,15 @@
 
 All notable changes to V2er Android app will be documented in this file.
 
+## v2.3.22 (Build 252)
+1. Fix: Follow the system light/dark mode again when automatic theme switching is enabled.
+2. Fix: Keep toolbars, search fields, and node headers usable when empty or error states are shown.
+3. Fix: Restore topic, special-care, and node lists with scroll positions after configuration changes without refetching.
+4. Improvement: Move home cache reads off the main thread, isolate tab requests, clear cache on account changes, and restore pagination retries.
+5. Fix: Harden rich-text/GIF teardown, HTML image failure handling, and list diff animations.
+6. Fix: Refresh predictive-back state for drawers, filters, reply editors, drafts, and WebView history.
+7. Improvement: Improve dark-mode Custom Tabs, http deep links, inset handling, and saved-image MIME types.
+
 ## v2.3.21 (Build 251)
 1. Improvement: Decouple base screen responsibilities and unify error, loading, empty-state, back-stack, and edge-to-edge inset handling.
 2. Improvement: Modernize state restoration with ViewModel/SavedStateHandle and dependency-injected HTTP clients and image loading.
