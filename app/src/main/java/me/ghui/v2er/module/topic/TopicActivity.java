@@ -16,6 +16,7 @@ import com.google.android.material.floatingactionbutton.FloatingActionButton;
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
+import androidx.lifecycle.ViewModelProvider;
 import android.text.Editable;
 import android.text.Html;
 import android.text.TextWatcher;
@@ -34,12 +35,13 @@ import java.util.Map;
 
 import javax.inject.Inject;
 
-import butterknife.BindView;
-import butterknife.OnClick;
 import me.ghui.v2er.util.Check;
+import me.ghui.v2er.bus.Bus;
+import me.ghui.v2er.bus.event.TopicStatusChangedEvent;
+import me.ghui.v2er.util.DraftStore;
 import me.ghui.v2er.util.Theme;
 import me.ghui.v2er.R;
-import me.ghui.v2er.general.ActivityReloader;
+import me.ghui.v2er.databinding.ActTopicInfoPageBinding;
 import me.ghui.v2er.general.Navigator;
 import me.ghui.v2er.general.Pref;
 import me.ghui.v2er.general.ShareElementTransitionCallBack;
@@ -49,16 +51,22 @@ import me.ghui.v2er.injector.component.DaggerTopicComponent;
 import me.ghui.v2er.injector.module.TopicModule;
 import me.ghui.v2er.module.append.AppendTopicActivity;
 import me.ghui.v2er.module.base.BaseActivity;
+import me.ghui.v2er.module.base.ListScrollStateHelper;
 import me.ghui.v2er.module.user.UserHomeActivity;
 import me.ghui.v2er.network.bean.TopicBasicInfo;
 import me.ghui.v2er.network.bean.TopicInfo;
+import me.ghui.v2er.network.GeneralError;
 import me.ghui.v2er.util.L;
 import me.ghui.v2er.util.ScaleUtils;
 import me.ghui.v2er.util.UriUtils;
 import me.ghui.v2er.util.UserUtils;
 import me.ghui.v2er.util.Utils;
+import me.ghui.v2er.util.AppUtils;
+import me.ghui.v2er.util.ClipboardUtils;
+import me.ghui.v2er.util.IntentUtils;
+import me.ghui.v2er.util.StringUtils;
+import me.ghui.v2er.util.WebUtils;
 import me.ghui.v2er.util.Voast;
-import me.ghui.v2er.widget.AndroidBug5497Workaround;
 import me.ghui.v2er.widget.BaseRecyclerView;
 import me.ghui.v2er.widget.BaseToolBar;
 import me.ghui.v2er.widget.KeyboardDetectorRelativeLayout;
@@ -83,24 +91,20 @@ public class TopicActivity extends BaseActivity<TopicContract.IPresenter> implem
     private static final String TOPIC_PAGE_Y_POS_KEY = KEY("TOPIC_PAGE_Y_POS_KEY");
 
     public boolean isNeedAutoScroll = true;
-    @BindView(R.id.base_recyclerview)
     LoadMoreRecyclerView mLoadMoreRecyclerView;
-    @BindView(R.id.topic_reply_wrapper)
     KeyboardDetectorRelativeLayout mReplyWrapper;
-    @BindView(R.id.topic_inner_reply_wrapper)
     ViewGroup mReplyInnerWrapper;
-    @BindView(R.id.inner_reply_wrapper_content)
     ViewGroup mReplyLayout;
-    @BindView(R.id.topic_reply_et)
     EditText mReplyEt;
-    @BindView(R.id.reply_fab_btn)
     FloatingActionButton mReplyFabBtn;
-    @BindView(R.id.repliers_recyclerview)
     BaseRecyclerView mReplierRecyView;
-    @BindView(R.id.reply_upload_image_btn)
     ImageButton mReplyUploadImageBtn;
+    private ActTopicInfoPageBinding mBinding;
+    private TopicViewModel mViewModel;
     @Inject
     LoadMoreRecyclerView.Adapter<TopicInfo.Item> mAdapter;
+    @Inject
+    TopicContentItemDelegate mContentItemDelegate;
     private ImageUploadHelper mImageUploadHelper;
     @Inject
     TopicModule.TopicAtAdapter mReplierAdapter;
@@ -136,6 +140,13 @@ public class TopicActivity extends BaseActivity<TopicContract.IPresenter> implem
     private boolean mIsLogin = UserUtils.isLogin();
     private boolean mIsScanInOrder = !Pref.readBool(R.string.pref_key_is_scan_in_reverse, false);
     private TopicInfo.ReplySortType mReplySortType = TopicInfo.ReplySortType.BY_TIME;
+    private boolean mReplySubmitting;
+    private boolean mReplyDraftCleared;
+    private final Runnable mSaveReplyDraftRunnable = () -> {
+        if (!mReplyDraftCleared && mReplyEt != null) {
+            DraftStore.save(this, replyDraftKey(), null, mReplyEt.getText().toString());
+        }
+    };
 
     /**
      * @param topicId
@@ -178,7 +189,12 @@ public class TopicActivity extends BaseActivity<TopicContract.IPresenter> implem
     @Override
     protected void autoLoad() {
         if (mTopicInfo == null) {
-            super.autoLoad();
+            int restoredPage = mViewModel == null ? -1 : mViewModel.getPage();
+            if (restoredPage > 0) {
+                mPresenter.loadData(mTopicId, restoredPage);
+            } else {
+                super.autoLoad();
+            }
             showLoading();
         }
     }
@@ -186,6 +202,22 @@ public class TopicActivity extends BaseActivity<TopicContract.IPresenter> implem
     @Override
     protected int attachLayoutRes() {
         return R.layout.act_topic_info_page;
+    }
+
+    @Override
+    protected void bindViews() {
+        mBinding = ActTopicInfoPageBinding.bind(mContentRoot);
+        mLoadMoreRecyclerView = mContentRoot.findViewById(R.id.base_recyclerview);
+        mReplyWrapper = mBinding.topicReplyWrapper;
+        mReplyInnerWrapper = mBinding.topicInnerReplyWrapper;
+        mReplyLayout = mBinding.innerReplyWrapperContent;
+        mReplyEt = mBinding.topicReplyEt;
+        mReplyFabBtn = mBinding.replyFabBtn;
+        mReplierRecyView = mBinding.repliersRecyclerview;
+        mReplyUploadImageBtn = mBinding.replyUploadImageBtn;
+        mReplyUploadImageBtn.setOnClickListener(v -> onReplyUploadImageClicked());
+        mReplyFabBtn.setOnClickListener(v -> onNewReplyFlbClicked(mReplyFabBtn));
+        mBinding.replySendBtn.setOnClickListener(v -> onPostBtnClicked());
     }
 
     @Override
@@ -214,7 +246,6 @@ public class TopicActivity extends BaseActivity<TopicContract.IPresenter> implem
     @Override
     protected void configToolBar(BaseToolBar toolBar) {
         super.configToolBar(toolBar);
-        Utils.setPaddingForStatusBar(toolBar);
         mToolbar.inflateMenu(R.menu.topic_info_toolbar_menu);
         Menu menu = mToolbar.getMenu();
         mLoveMenuItem = menu.findItem(R.id.action_star);
@@ -231,8 +262,8 @@ public class TopicActivity extends BaseActivity<TopicContract.IPresenter> implem
         mToolbar.setOnMenuItemClickListener(item -> {
             if (mTopicInfo == null) {
                 if (item.getItemId() == R.id.action_open_in_browser) {
-                    String topicLink = Utils.generateTopicLinkById(mTopicId);
-                    Utils.openInBrowser(topicLink, this);
+                    String topicLink = WebUtils.topicLinkById(mTopicId);
+                    IntentUtils.openInBrowser(topicLink, this);
                 } else {
                     toast("请等到加载完成");
                 }
@@ -312,7 +343,7 @@ public class TopicActivity extends BaseActivity<TopicContract.IPresenter> implem
                 case R.id.action_open_in_browser:
 //                    Utils.copyToClipboard(this, mTopicInfo.getTopicLink());
 //                    toast("链接已拷贝成功");
-                    Utils.openInBrowser(mTopicInfo.getTopicLink(), this);
+                    IntentUtils.openInBrowser(mTopicInfo.getTopicLink(), this);
                     break;
                 case R.id.action_reply:
                     animateEditInnerWrapper(true);
@@ -375,21 +406,16 @@ public class TopicActivity extends BaseActivity<TopicContract.IPresenter> implem
     }
 
     @Override
-    protected void reloadMode(int mode) {
-        int pos = mLinearLayoutManager.findFirstCompletelyVisibleItemPosition();
-        L.d("firstVisiablePos: " + pos);
-        ActivityReloader.target(this)
-                .putExtra(TOPIC_ID_KEY, getIntent().getStringExtra(TOPIC_ID_KEY))
-                .putExtra(TOPIC_INTO_KEY, mTopicInfo)
-                .putExtra(TOPIC_CURRENT_PAGE, mPresenter.getPage())
-                .putExtra(TOPIC_PAGE_Y_POS_KEY, pos)
-                .reload();
-    }
-
-    @Override
     protected void init() {
-        AndroidBug5497Workaround.assistActivity(this);
-        Utils.setPaddingForNavbar(mReplyLayout);
+        mViewModel = new ViewModelProvider(this).get(TopicViewModel.class);
+        mViewModel.prepareRestore();
+        if (mReplyEt.getText().length() == 0) {
+            DraftStore.Draft draft = DraftStore.get(this, replyDraftKey());
+            if (draft != null && Check.notEmpty(draft.content)) {
+                mReplyEt.setText(draft.content);
+                mReplyEt.setSelection(mReplyEt.getText().length());
+            }
+        }
         setEnterSharedElementCallback(mCallback);
         setFirstLoadingDelay(300);
         shareElementAnimation();
@@ -398,7 +424,7 @@ public class TopicActivity extends BaseActivity<TopicContract.IPresenter> implem
             mReplyFabBtn.hide();
         } else mReplyFabBtn.show();
         CoordinatorLayout.LayoutParams layoutParams = (CoordinatorLayout.LayoutParams) mReplyFabBtn.getLayoutParams();
-        layoutParams.bottomMargin = ScaleUtils.dp(20) + Utils.getNavigationBarHeight();
+        layoutParams.bottomMargin = ScaleUtils.dp(20);
         mReplyWrapper.addKeyboardStateChangedListener(this);
         mLinearLayoutManager = new LinearLayoutManager(getContext());
         mLoadMoreRecyclerView.setLoadOrder(mIsScanInOrder);
@@ -406,6 +432,8 @@ public class TopicActivity extends BaseActivity<TopicContract.IPresenter> implem
         mLoadMoreRecyclerView.setLayoutManager(mLinearLayoutManager);
         mLoadMoreRecyclerView.setAdapter(mAdapter);
         mLoadMoreRecyclerView.setOnLoadMoreListener(this);
+        mLoadMoreRecyclerView.addOnScrollListener(
+                ListScrollStateHelper.saver(mLinearLayoutManager, mViewModel));
         mLoadMoreRecyclerView.addOnScrollListener(new RecyclerView.OnScrollListener() {
             @Override
             public void onScrolled(RecyclerView recyclerView, int dx, int dy) {
@@ -451,7 +479,7 @@ public class TopicActivity extends BaseActivity<TopicContract.IPresenter> implem
             String selectUsername = mReplierAdapter.getItem(position).getUserName();
             String inputStr = mReplyEt.getText().toString();
             int cursorPos = mReplyEt.getSelectionStart();
-            String[] cuttedStrs = Utils.cutString(inputStr, cursorPos);
+            String[] cuttedStrs = StringUtils.cutString(inputStr, cursorPos);
             if (cuttedStrs == null) return;
             if (Check.isEmpty(cuttedStrs[1])) {
                 //后面无文字，append
@@ -482,6 +510,8 @@ public class TopicActivity extends BaseActivity<TopicContract.IPresenter> implem
 
             @Override
             public void afterTextChanged(Editable s) {
+                mReplyEt.removeCallbacks(mSaveReplyDraftRunnable);
+                mReplyEt.postDelayed(mSaveReplyDraftRunnable, 800);
             }
 
             @Override
@@ -544,7 +574,6 @@ public class TopicActivity extends BaseActivity<TopicContract.IPresenter> implem
         });
     }
 
-    @OnClick(R.id.reply_upload_image_btn)
     void onReplyUploadImageClicked() {
         mImageUploadHelper.pickImage();
     }
@@ -558,16 +587,33 @@ public class TopicActivity extends BaseActivity<TopicContract.IPresenter> implem
     }
 
     @Override
+    protected void onPause() {
+        if (!mReplyDraftCleared) {
+            DraftStore.save(this, replyDraftKey(), null, mReplyEt.getText().toString());
+        }
+        super.onPause();
+    }
+
+    private String replyDraftKey() {
+        return "reply_" + (mTopicId == null ? "unknown" : mTopicId);
+    }
+
+    @Override
     protected void onDestroy() {
+        mReplyEt.removeCallbacks(mSaveReplyDraftRunnable);
         super.onDestroy();
         if (mImageUploadHelper != null) {
             mImageUploadHelper.onDestroy();
+        }
+        if (mContentItemDelegate != null) {
+            mContentItemDelegate.destroy();
         }
     }
 
     private void insertImageLinkToReply(String imageLink) {
         int cursorPos = mReplyEt.getSelectionStart();
         String currentText = mReplyEt.getText().toString();
+        cursorPos = Math.max(0, Math.min(cursorPos, currentText.length()));
         String prefix = (cursorPos == 0 || currentText.length() == 0 || currentText.charAt(cursorPos - 1) == '\n') ? "" : "\n";
         String suffix = "\n";
         String newText = currentText.substring(0, cursorPos) + prefix + imageLink + suffix + currentText.substring(cursorPos);
@@ -644,6 +690,7 @@ public class TopicActivity extends BaseActivity<TopicContract.IPresenter> implem
             // 纠正当前加载的willLoadPage为正确值
             mLoadMoreRecyclerView.setWillLoadPage(page);
         }
+        mViewModel.setPage(page);
         boolean hasMore = mIsScanInOrder ? page < mTopicInfo.getTotalPage() : page > 1;
         // 内部会计算下一次的willLoadPage
         mLoadMoreRecyclerView.setHasMore(hasMore);
@@ -672,6 +719,14 @@ public class TopicActivity extends BaseActivity<TopicContract.IPresenter> implem
         }
         fillAtList();
         autoScroll();
+        restoreScrollPosition();
+    }
+
+    private void restoreScrollPosition() {
+        if (isNeedAutoScroll || mViewModel == null) {
+            return;
+        }
+        ListScrollStateHelper.restore(mLoadMoreRecyclerView, mLinearLayoutManager, mViewModel);
     }
 
     private void autoScroll() {
@@ -760,7 +815,11 @@ public class TopicActivity extends BaseActivity<TopicContract.IPresenter> implem
         return super.handleBackPressed();
     }
 
-    @OnClick(R.id.reply_fab_btn)
+    @Override
+    protected boolean hasCustomBackHandling() {
+        return true;
+    }
+
     void onNewReplyFlbClicked(FloatingActionButton button) {
         if (button != null) {
             button.hide();
@@ -853,6 +912,7 @@ public class TopicActivity extends BaseActivity<TopicContract.IPresenter> implem
         }
         mTopicInfo.getHeaderInfo().setFavoriteLink(topicInfo.getHeaderInfo().getFavoriteLink());
         updateStarStatus(mTopicInfo.getHeaderInfo().hadStared(), true);
+        Bus.post(new TopicStatusChangedEvent(mTopicId, true, false));
         toast("收藏成功");
     }
 
@@ -860,6 +920,7 @@ public class TopicActivity extends BaseActivity<TopicContract.IPresenter> implem
     public void afterUnStarTopic(TopicInfo topicInfo) {
         mTopicInfo.getHeaderInfo().setFavoriteLink(topicInfo.getHeaderInfo().getFavoriteLink());
         updateStarStatus(mTopicInfo.getHeaderInfo().hadStared(), true);
+        Bus.post(new TopicStatusChangedEvent(mTopicId, false, false));
         toast("取消收藏成功");
     }
 
@@ -876,6 +937,7 @@ public class TopicActivity extends BaseActivity<TopicContract.IPresenter> implem
     @Override
     public void afterIgnoreTopic(boolean success) {
         if (success) {
+            Bus.post(new TopicStatusChangedEvent(mTopicId, false, true));
             toast("主题已忽略");
             finish();
         } else {
@@ -903,15 +965,25 @@ public class TopicActivity extends BaseActivity<TopicContract.IPresenter> implem
 
     @Override
     public void afterReplyTopic(TopicInfo topicInfo) {
+        mReplySubmitting = false;
         if (topicInfo.isValid()) {
+            mReplyDraftCleared = true;
+            mReplyEt.removeCallbacks(mSaveReplyDraftRunnable);
+            DraftStore.clear(this, replyDraftKey());
             toast("回复成功");
-            Utils.toggleKeyboard(false, mReplyEt);
+            AppUtils.toggleKeyboard(false, mReplyEt);
             animateEditInnerWrapper(false);
             fillView(topicInfo, topicInfo.getTotalPage());
             mReplyEt.setText(null);
         } else {
             toast("回复失败");
         }
+    }
+
+    @Override
+    public void handleError(GeneralError generalError) {
+        mReplySubmitting = false;
+        super.handleError(generalError);
     }
 
     @Override
@@ -925,8 +997,8 @@ public class TopicActivity extends BaseActivity<TopicContract.IPresenter> implem
     }
 
 
-    @OnClick(R.id.reply_send_btn)
     void onPostBtnClicked() {
+        if (mReplySubmitting) return;
         CharSequence text = mReplyEt.getText();
         if (Check.isEmpty(text)) {
             toast("回复不能为空");
@@ -936,6 +1008,7 @@ public class TopicActivity extends BaseActivity<TopicContract.IPresenter> implem
             toast("页面加载失败");
             return;
         }
+        mReplySubmitting = true;
         mPresenter.replyTopic(mTopicId, mTopicInfo.toReplyMap(text.toString()));
     }
 
@@ -962,7 +1035,6 @@ public class TopicActivity extends BaseActivity<TopicContract.IPresenter> implem
     @Override
     public void onKeyboardHidden() {
         L.d("onKeyboardHidden");
-        Utils.setPaddingForNavbar(mReplyLayout);
     }
 
     @Override
@@ -1024,11 +1096,11 @@ public class TopicActivity extends BaseActivity<TopicContract.IPresenter> implem
                     animateEditInnerWrapper(true);
                     mReplyEt.setText(getString(R.string.reply_mention_format, item.getUserName()));
                     mReplyEt.setSelection(mReplyEt.getText().length());
-                    Utils.toggleKeyboard(true, mReplyEt);
+                    AppUtils.toggleKeyboard(true, mReplyEt);
                     break;
                 case R.id.reply_dialog_btn2:
                     //copy reply to clipboard
-                    Utils.copyToClipboard(TopicActivity.this, Html.fromHtml(item.getReplyContent()).toString());
+                    ClipboardUtils.copy(TopicActivity.this, Html.fromHtml(item.getReplyContent()).toString());
                     toast("拷贝成功");
                     break;
                 case R.id.reply_dialog_btn3:

@@ -13,12 +13,12 @@ import me.ghui.v2er.util.Check;
 import me.ghui.v2er.R;
 import me.ghui.v2er.adapter.base.ItemViewDelegate;
 import me.ghui.v2er.adapter.base.ViewHolder;
-import me.ghui.v2er.general.GlideApp;
+import me.ghui.v2er.image.ImageLoaders;
 import me.ghui.v2er.general.Pref;
 import me.ghui.v2er.network.bean.TopicInfo;
 import me.ghui.v2er.util.FontSizeUtil;
 import me.ghui.v2er.util.Theme;
-import me.ghui.v2er.util.Utils;
+import me.ghui.v2er.util.WebUtils;
 import me.ghui.v2er.widget.richtext.OnUrlClickListener;
 import me.ghui.v2er.widget.richtext.RichText;
 
@@ -51,7 +51,7 @@ public class TopicReplyItemDelegate extends ItemViewDelegate<TopicInfo.Item> {
     @Override
     public void convert(ViewHolder holder, TopicInfo.Item item, int position) {
         TopicInfo.Reply replyInfo = (TopicInfo.Reply) item;
-        GlideApp.with(mContext)
+        ImageLoaders.with(mContext)
                 .load(replyInfo.getAvatar())
                 .placeholder(R.drawable.avatar_placeholder_drawable)
                 .into((ImageView) holder.getView(R.id.reply_avatar_img));
@@ -116,7 +116,7 @@ public class TopicReplyItemDelegate extends ItemViewDelegate<TopicInfo.Item> {
                 }
                 return true;
             } else {
-                Utils.openWap(url, mContext);
+                WebUtils.openWap(url, mContext);
             }
             return false;
         }

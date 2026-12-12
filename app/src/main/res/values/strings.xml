@@ -130,5 +130,6 @@
     <string name="reply_mention_format">@%1$s </string>
     <string name="topic_view_count">点击%1$d</string>
     <string name="topic_comment_count">评论%1$s</string>
+    <string name="search_history_clear">清空搜索历史</string>
 
 </resources>

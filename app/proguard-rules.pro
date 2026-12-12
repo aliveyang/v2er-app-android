@@ -98,38 +98,6 @@
 -keep,allowobfuscation,allowshrinking class me.ghui.fruit.reflect.TypeToken
 -keep,allowobfuscation,allowshrinking class * extends me.ghui.fruit.reflect.TypeToken
 
--dontwarn retrofit2.**
--keep class retrofit2.** { *; }
-
-#----------------- Additional Rules for V2er App ------------------------
-
-# Keep RxJava2 (current version used in app)
--keep class io.reactivex.** { *; }
--keep interface io.reactivex.** { *; }
--dontwarn io.reactivex.**
-
-# Dagger 2 rules
--dontwarn com.google.errorprone.annotations.**
--keep class dagger.** { *; }
--keep class javax.inject.** { *; }
--keep class * extends dagger.Module
--keep class * extends dagger.Component
--keep @dagger.Component class *
--keep @dagger.Module class * { *; }
--keep @dagger.Provides class * { *; }
--keep @javax.inject.Inject class * { *; }
-
-# ButterKnife rules  
--keep class butterknife.** { *; }
--dontwarn butterknife.internal.**
--keep class **$$ViewBinder { *; }
--keepclasseswithmembernames class * {
-    @butterknife.* <fields>;
-}
--keepclasseswithmembernames class * {
-    @butterknife.* <methods>;
-}
-
 # Custom Fruit HTML parsing library
 -keep class me.ghui.fruit.** { *; }
 -dontwarn me.ghui.fruit.**
@@ -141,24 +109,8 @@
     @me.ghui.fruit.annotations.* <fields>;
 }
 
-# RxLifecycle
--keep class com.trello.rxlifecycle2.** { *; }
--dontwarn com.trello.rxlifecycle2.**
-
-# Logger library
--keep class com.orhanobut.logger.** { *; }
--dontwarn com.orhanobut.logger.**
-
 # Keep only essential application classes (allow most classes to be obfuscated)
 -keep class me.ghui.v2er.BuildConfig { *; }
--keep class me.ghui.v2er.R { *; }
--keep class me.ghui.v2er.R$* { *; }
-
-# Keep Application class and Activities (required by Android)
--keep class * extends android.app.Application { *; }
-
-# Keep data models used for JSON parsing (Gson/Fruit)
--keep class me.ghui.v2er.network.bean.** { *; }
 # Keep ImagesInfo and related classes for Fruit HTML parsing
 -keep class me.ghui.v2er.module.imgviewer.ImagesInfo { *; }
 -keep class me.ghui.v2er.module.imgviewer.ImagesInfo$* { *; }
@@ -169,24 +121,11 @@
     native <methods>;
 }
 
-# Keep all Activities, Services, BroadcastReceivers
--keep public class * extends android.app.Activity
--keep public class * extends android.app.Service
--keep public class * extends android.content.BroadcastReceiver
--keep public class * extends android.content.ContentProvider
-
-# Keep view constructors (for layout inflation)
+# Keep view constructors (for XML layout inflation)
 -keepclasseswithmembers class * {
     public <init>(android.content.Context, android.util.AttributeSet);
 }
 -keepclasseswithmembers class * {
-    public <init>(android.content.Context, android.util.AttributeSet, int);
-}
-
-# Keep custom views and their constructors
--keep public class * extends android.view.View {
-    public <init>(android.content.Context);
-    public <init>(android.content.Context, android.util.AttributeSet);
     public <init>(android.content.Context, android.util.AttributeSet, int);
 }
 

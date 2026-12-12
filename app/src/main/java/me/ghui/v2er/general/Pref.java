@@ -70,4 +70,8 @@ public class Pref {
         Prefs.with(app()).writeBoolean(key, value);
     }
 
+    public static void remove(String key) {
+        Prefs.with(app()).remove(key);
+    }
+
 }

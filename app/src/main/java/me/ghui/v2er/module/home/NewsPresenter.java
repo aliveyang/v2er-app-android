@@ -1,15 +1,16 @@
 package me.ghui.v2er.module.home;
 
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.function.Function;
 
 import me.ghui.v2er.util.Check;
 import me.ghui.v2er.network.APIService;
+import me.ghui.v2er.network.APIs;
+import me.ghui.v2er.network.LoadMoreConsumer;
 import me.ghui.v2er.network.GeneralConsumer;
 import me.ghui.v2er.network.bean.NewsInfo;
-import me.ghui.v2er.util.L;
 
 /**
  * Created by ghui on 03/04/2017.
@@ -18,6 +19,7 @@ import me.ghui.v2er.util.L;
 public class NewsPresenter implements NewsContract.IPresenter {
 
     private NewsContract.IView mView;
+    private final APIs mApis;
     //title index map for current items
     private Set<String> idSet;
     private int mPage = 1;
@@ -27,20 +29,31 @@ public class NewsPresenter implements NewsContract.IPresenter {
         return mPage;
     }
 
-    public NewsPresenter(NewsContract.IView view) {
+    public NewsPresenter(NewsContract.IView view, APIs apis) {
         mView = view;
+        mApis = apis;
     }
 
 
     @Override
     public void start() {
-        APIService.get()
-                .homeNews(mView.getCurrentTab().value)
+        String tab = mView.getCurrentTab().value;
+        NewsCache.Cached cached = NewsCache.get(mView.getContext(), tab);
+        if (cached != null) {
+            NewsInfo cachedInfo = APIService.fruit().fromHtml(cached.html, NewsInfo.class);
+            if (cachedInfo != null && cachedInfo.isValid()) {
+                cachedInfo.setResponse(cached.html);
+                mView.fillView(cachedInfo, false);
+            }
+        }
+        mApis
+                .homeNews(tab)
                 .compose(mView.<NewsInfo>rx())
                 .subscribe(new GeneralConsumer<NewsInfo>(mView) {
                     @Override
                     public void onConsume(NewsInfo newsInfo) {
                         idSet = null;
+                        NewsCache.put(mView.getContext(), tab, newsInfo.getResponse());
                         mView.fillView(newsInfo, false);
                     }
                 });
@@ -49,14 +62,14 @@ public class NewsPresenter implements NewsContract.IPresenter {
 
     @Override
     public void loadMore(int page) {
-        APIService.get()
+        mApis
                 .recentNews(page - 1)
                 .compose(mView.<NewsInfo>rx(page))
                 .map(newsInfo -> {
                     checkDuplicateItem(newsInfo);
                     return newsInfo;
                 })
-                .subscribe(new GeneralConsumer<NewsInfo>(mView) {
+                .subscribe(new LoadMoreConsumer<NewsInfo>(mView, mView::onLoadMoreFailed, page <= 1) {
                     @Override
                     public void onConsume(NewsInfo newsInfo) {
                         mPage = page;
@@ -78,16 +91,21 @@ public class NewsPresenter implements NewsContract.IPresenter {
 
         //check
         List<NewsInfo.Item> newItems = newsInfo.getItems();
-        for (int i = 0; i < newItems.size(); i++) {
-            NewsInfo.Item item = newItems.get(i);
-            if (idSet.contains(item.getId())) {
-                L.e("duplicate item: " + item.getId());
-                newItems.remove(item);
-            } else {
-                idSet.add(item.getId());
+        dedupeByKey(newItems, idSet, NewsInfo.Item::getId);
+    }
+
+    static <T> void dedupeByKey(List<T> items, Set<String> knownIds,
+                                Function<T, String> keyProvider) {
+        if (items == null || knownIds == null || keyProvider == null) {
+            return;
+        }
+        for (int i = 0; i < items.size(); i++) {
+            String key = keyProvider.apply(items.get(i));
+            if (key != null && !knownIds.add(key)) {
+                items.remove(i);
+                i--;
             }
         }
-
     }
 
 

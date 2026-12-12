@@ -14,7 +14,6 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 
-import butterknife.ButterKnife;
 import me.ghui.v2er.R;
 
 /**
@@ -98,7 +97,6 @@ public class BaseDialog extends DialogFragment implements View.OnClickListener {
         View view = null;
         if (attachLayoutResId() != 0) {
             view = inflater.inflate(attachLayoutResId(), container);
-            ButterKnife.bind(this, view);
         }
         return view;
     }

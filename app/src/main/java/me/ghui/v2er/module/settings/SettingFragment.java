@@ -1,20 +1,18 @@
 package me.ghui.v2er.module.settings;
 
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.os.Bundle;
-import android.preference.CheckBoxPreference;
-import android.preference.ListPreference;
-import android.preference.Preference;
-import android.preference.PreferenceFragment;
 
 import androidx.annotation.StringRes;
+import androidx.preference.ListPreference;
+import androidx.preference.Preference;
+import androidx.preference.PreferenceFragmentCompat;
+import androidx.recyclerview.widget.RecyclerView;
 
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.ListView;
 import android.widget.TextView;
-import android.widget.Adapter;
-import android.widget.ListAdapter;
 
 import me.ghui.v2er.util.Theme;
 import me.ghui.v2er.R;
@@ -23,7 +21,7 @@ import me.ghui.v2er.general.Pref;
 import me.ghui.v2er.module.imgur.MyUploadsActivity;
 import me.ghui.v2er.network.imgur.ImgurConstants;
 import me.ghui.v2er.util.Check;
-import android.app.AlertDialog;
+import androidx.appcompat.app.AlertDialog;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import me.ghui.v2er.bus.event.TextSizeChangeEvent;
@@ -36,6 +34,9 @@ import me.ghui.v2er.util.GlideCatchUtil;
 import me.ghui.v2er.util.UserUtils;
 import android.util.TypedValue;
 import me.ghui.v2er.util.Utils;
+import me.ghui.v2er.util.AppUtils;
+import me.ghui.v2er.util.IntentUtils;
+import me.ghui.v2er.util.WebUtils;
 import me.ghui.v2er.util.Voast;
 import me.ghui.v2er.widget.dialog.ConfirmDialog;
 import org.greenrobot.eventbus.Subscribe;
@@ -45,13 +46,15 @@ import org.greenrobot.eventbus.ThreadMode;
  * Created by ghui on 10/06/2017.
  */
 
-public class SettingFragment extends PreferenceFragment implements Preference.OnPreferenceClickListener {
+public class SettingFragment extends PreferenceFragmentCompat implements Preference.OnPreferenceClickListener {
     private static final float SCALING_THRESHOLD = 0.01f;
-    private ListView mListView;
-    private android.widget.AbsListView.OnScrollListener mScrollListener;
+    private RecyclerView mListView;
+    private RecyclerView.OnScrollListener mScrollListener;
     private Preference cachePref;
     private Preference loginPreference;
     private Preference imgurClientIdPref;
+    private ListPreference mFontItem;
+    private SharedPreferences.OnSharedPreferenceChangeListener mFontSizeListener;
 
     public static SettingFragment newInstance() {
         Bundle args = new Bundle();
@@ -61,9 +64,8 @@ public class SettingFragment extends PreferenceFragment implements Preference.On
     }
 
     @Override
-    public void onCreate(Bundle savedInstanceState) {
-        super.onCreate(savedInstanceState);
-        this.addPreferencesFromResource(R.xml.preferences);
+    public void onCreatePreferences(Bundle savedInstanceState, String rootKey) {
+        setPreferencesFromResource(R.xml.preferences, rootKey);
 //        Bus.register(this);
         cachePref = findPreference(getString(R.string.pref_key_clear_cache));
         cachePref.setOnPreferenceClickListener(this);
@@ -87,20 +89,16 @@ public class SettingFragment extends PreferenceFragment implements Preference.On
         imgurClientIdPref.setOnPreferenceClickListener(this);
         updateImgurClientIdSummary();
         findPreference(getString(R.string.pref_key_my_uploads)).setOnPreferenceClickListener(this);
-        ListPreference fontItem = (ListPreference) findPreference(getString(R.string.pref_key_fontsize));
-        fontItem.setSummary(fontItem.getValue());
-        fontItem.setOnPreferenceChangeListener((preference, newValue) -> {
-            fontItem.setSummary(newValue + "");
-            // Clear all scaling tags before applying new scaling
-            clearFontScalingTags();
-            // Post event will trigger onTextSizeChange to reapply scaling
-            Bus.post(new TextSizeChangeEvent(FontSizeUtil.getContentSize()));
+        mFontItem = (ListPreference) findPreference(getString(R.string.pref_key_fontsize));
+        mFontItem.setSummary(mFontItem.getValue());
+        mFontItem.setOnPreferenceChangeListener((preference, newValue) -> {
+            mFontItem.setSummary(newValue + "");
             return true;
         });
 
         // App version
         Preference versionPref = findPreference(getString(R.string.pref_key_app_version));
-        versionPref.setSummary(Utils.getVersionName());
+        versionPref.setSummary(AppUtils.getVersionName());
     }
 
     @Override
@@ -110,28 +108,49 @@ public class SettingFragment extends PreferenceFragment implements Preference.On
     }
 
     @Override
+    public void onResume() {
+        super.onResume();
+        if (mFontSizeListener == null) {
+            mFontSizeListener = (sharedPreferences, key) -> {
+                if (key.equals(getString(R.string.pref_key_fontsize))) {
+                    FontSizeUtil.invalidate();
+                    clearFontScalingTags();
+                    Bus.post(new TextSizeChangeEvent(FontSizeUtil.getContentSize()));
+                }
+            };
+        }
+        getPreferenceManager().getSharedPreferences()
+                .registerOnSharedPreferenceChangeListener(mFontSizeListener);
+    }
+
+    @Override
+    public void onPause() {
+        if (mFontSizeListener != null) {
+            getPreferenceManager().getSharedPreferences()
+                    .unregisterOnSharedPreferenceChangeListener(mFontSizeListener);
+        }
+        super.onPause();
+    }
+
+    @Override
     public void onStop() {
         super.onStop();
         Bus.unRegister(this);
     }
 
     @Override
-    public void onActivityCreated(Bundle savedInstanceState) {
-        super.onActivityCreated(savedInstanceState);
+    public void onViewCreated(View view, Bundle savedInstanceState) {
+        super.onViewCreated(view, savedInstanceState);
         View rootView = getView();
         rootView.setBackgroundColor(Theme.getColor(R.attr.page_bg_color, getActivity()));
-        mListView = rootView.findViewById(android.R.id.list);
+        mListView = getListView();
         if (mListView != null) {
-            mListView.setDivider(null);
-//            mListView.setDivider(getActivity().getDrawable(R.drawable.common_divider));
-            Utils.setPaddingForNavbar(mListView);
-
             // Apply font scaling to preference items
             applyFontScalingToPreferences(mListView);
         }
     }
 
-    private void applyFontScalingToPreferences(ListView listView) {
+    private void applyFontScalingToPreferences(RecyclerView listView) {
         // Apply font scaling after a short delay to ensure views are created
         listView.postDelayed(() -> {
             float scalingRatio = FontSizeUtil.getScalingRatio();
@@ -148,26 +167,19 @@ public class SettingFragment extends PreferenceFragment implements Preference.On
 
             // Add scroll listener to apply scaling to new items (only if not already set)
             if (mScrollListener == null) {
-                mScrollListener = new android.widget.AbsListView.OnScrollListener() {
-                @Override
-                public void onScrollStateChanged(android.widget.AbsListView view, int scrollState) {
-                    // Not needed
-                }
-
-                @Override
-                public void onScroll(android.widget.AbsListView view, int firstVisibleItem,
-                                       int visibleItemCount, int totalItemCount) {
-                    // Apply scaling to newly visible items
-                    for (int i = 0; i < visibleItemCount; i++) {
-                        View child = view.getChildAt(i);
-                        if (child != null && child.getTag(R.id.font_scaled_tag) == null) {
-                            applyFontScalingToView(child);
-                            child.setTag(R.id.font_scaled_tag, true);
+                mScrollListener = new RecyclerView.OnScrollListener() {
+                    @Override
+                    public void onScrolled(RecyclerView recyclerView, int dx, int dy) {
+                        for (int i = 0; i < recyclerView.getChildCount(); i++) {
+                            View child = recyclerView.getChildAt(i);
+                            if (child != null && child.getTag(R.id.font_scaled_tag) == null) {
+                                applyFontScalingToView(child);
+                                child.setTag(R.id.font_scaled_tag, true);
+                            }
                         }
                     }
-                }
                 };
-                listView.setOnScrollListener(mScrollListener);
+                listView.addOnScrollListener(mScrollListener);
             }
         }, 100);
     }
@@ -256,7 +268,7 @@ public class SettingFragment extends PreferenceFragment implements Preference.On
             }
             return true;
         } else if (key.equals(getString(R.string.pref_key_check_update))) {
-            Utils.openStorePage();
+            IntentUtils.openStorePage();
             return true;
         } else if (key.equals(getString(R.string.pref_key_value_toggle_log))) {
             if (!UserUtils.isLogin()) {
@@ -276,34 +288,33 @@ public class SettingFragment extends PreferenceFragment implements Preference.On
                     .build().show();
             return true;
         } else if (key.equals(getString(R.string.pref_send_email))) {
-            Utils.sendOfficalV2erEmail(getActivity());
+            IntentUtils.sendOfficalV2erEmail(getActivity());
             return true;
         }  else if (key.equals(getString(R.string.pref_key_v2ex))) {
-            Utils.openWap(getString(R.string.official_v2ex_about_website), getActivity());
+            WebUtils.openWap(getString(R.string.official_v2ex_about_website), getActivity());
         } else if (key.equals(getString(R.string.pref_key_user_group))) {
-            Utils.openWap("https://t.me/+Qb5d1yMWKdZ9P7Zj", getActivity());
+            WebUtils.openWap("https://t.me/+Qb5d1yMWKdZ9P7Zj", getActivity());
         } else if (key.equals(getString(R.string.pref_key_auto_dark_mode_settings))) {
-//            Bus.post(new DayNightModeEvent(isItemChecked(preference)));
             Navigator.from(getContext()).to(Page.AUTO_SWITCH_DARK_MODE).start();
         } else if (key.equals(getString(R.string.pref_key_email))) {
-            Utils.sendOfficalV2erEmail(getActivity());
+            IntentUtils.sendOfficalV2erEmail(getActivity());
         } else if (key.equals(getString(R.string.pref_key_rate))) {
             new ConfirmDialog.Builder(getActivity())
                     .title("V2er好用吗？")
                     .msg("V2er需要你的支持，你可以选择去商店给V2er一个5星好评。")
-                    .positiveText("去支持！", dialog -> Utils.openStorePage())
+                    .positiveText("去支持！", dialog -> IntentUtils.openStorePage())
                     .negativeText("暂不")
                     .build().show();
         } else if (key.equals(getString(R.string.pref_key_contact))) {
             Navigator.from(getContext()).to(Page.CONTACT).start();
         } else if (key.equals(getString(R.string.pref_key_v2er_app))) {
-            Utils.openInBrowser("https://v2er.app/help", getActivity());
+            IntentUtils.openInBrowser("https://v2er.app/help", getActivity());
         } else if (key.equals(getString(R.string.pref_key_contact_me_twitter))) {
-            Utils.jumpToTwitterProfilePage(getActivity());
+            IntentUtils.jumpToTwitterProfilePage(getActivity());
         } else if (key.equals(getString(R.string.pref_key_contact_me_tg))) {
-            Utils.openWap("https://t.me/+Qb5d1yMWKdZ9P7Zj", getActivity());
+            WebUtils.openWap("https://t.me/+Qb5d1yMWKdZ9P7Zj", getActivity());
         }  else if (key.equals(getString(R.string.pref_key_open_source))) {
-            Utils.openWap("https://github.com/v2er-app", getActivity());
+            WebUtils.openWap("https://github.com/v2er-app", getActivity());
         } else if (key.equals(getString(R.string.pref_key_imgur_client_id))) {
             showImgurClientIdDialog();
             return true;
@@ -352,11 +363,6 @@ public class SettingFragment extends PreferenceFragment implements Preference.On
                 })
                 .setNegativeButton(R.string.cancel, null)
                 .show();
-    }
-
-    private boolean isItemChecked(Preference preference) {
-        CheckBoxPreference switchPreference = (CheckBoxPreference) preference;
-        return switchPreference.isChecked();
     }
 
     private boolean strEquals(String str, @StringRes int... strId) {

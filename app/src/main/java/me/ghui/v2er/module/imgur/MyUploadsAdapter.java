@@ -9,6 +9,7 @@ import me.ghui.v2er.R;
 import me.ghui.v2er.adapter.base.CommonAdapter;
 import me.ghui.v2er.adapter.base.ViewHolder;
 import me.ghui.v2er.general.GlideApp;
+import me.ghui.v2er.image.ImageLoaders;
 import me.ghui.v2er.network.imgur.ImgurUploadHistory;
 
 /**
@@ -40,7 +41,7 @@ public class MyUploadsAdapter extends CommonAdapter<ImgurUploadHistory.UploadedI
         });
 
         // Load thumbnail image using GlideApp
-        GlideApp.with(mContext)
+        ImageLoaders.with(mContext)
                 .load(image.getThumbnailLink())
                 .placeholder(R.drawable.avatar_placeholder_drawable)
                 .centerCrop()

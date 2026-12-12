@@ -13,6 +13,7 @@ import me.ghui.v2er.general.Navigator;
 import me.ghui.v2er.module.general.WapActivity;
 import me.ghui.v2er.module.home.MainActivity;
 import me.ghui.v2er.network.APIService;
+import me.ghui.v2er.general.App;
 import me.ghui.v2er.network.Constants;
 import me.ghui.v2er.network.GeneralConsumer;
 import me.ghui.v2er.network.bean.DailyInfo;
@@ -55,7 +56,7 @@ public class SignInWithGoogleActivity extends WapActivity {
     @Override
     protected void firstLoad(Map<String, String> headers) {
         headers = new HashMap<>();
-        headers.put("Refer", REFER_GOOGLE);
+        headers.put("Referer", REFER_GOOGLE);
         super.firstLoad(headers);
     }
 
@@ -74,7 +75,7 @@ public class SignInWithGoogleActivity extends WapActivity {
     }
 
     private void doGetUserInfo() {
-        APIService.get().dailyInfo()
+        App.get().getAppComponent().apis().dailyInfo()
                 .compose(rx())
                 .subscribe(new GeneralConsumer<DailyInfo>(this) {
                     @Override

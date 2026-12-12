@@ -15,8 +15,8 @@ import java.util.Locale;
 
 import javax.inject.Inject;
 
-import butterknife.BindView;
 import me.ghui.v2er.R;
+import me.ghui.v2er.databinding.NodesNavLayoutBinding;
 import me.ghui.v2er.adapter.base.CommonAdapter;
 import me.ghui.v2er.injector.component.DaggerNodesNavComponent;
 import me.ghui.v2er.injector.module.NodesNavModule;
@@ -33,10 +33,9 @@ public class NodesNavFragment extends BaseHomeFragment<NodesNavConstract.IPresen
 
     @Inject
     CommonAdapter<NodesNavInfo.Item> mAdapter;
-    @BindView(R.id.node_nav_search_et)
     EditText mSearchEt;
-    @BindView(R.id.base_recyclerview)
     BaseRecyclerView mRecyclerView;
+    private NodesNavLayoutBinding mBinding;
     private NodesNavInfoWrapper mNodesNavInfoWrapper;
     private LinearLayoutManager mLayoutManager;
 
@@ -66,6 +65,13 @@ public class NodesNavFragment extends BaseHomeFragment<NodesNavConstract.IPresen
     @Override
     protected int attachLayoutRes() {
         return R.layout.nodes_nav_layout;
+    }
+
+    @Override
+    protected void bindViews() {
+        mBinding = NodesNavLayoutBinding.bind(mContentRoot);
+        mSearchEt = mBinding.nodeNavSearchEt;
+        mRecyclerView = mBinding.baseRecyclerview;
     }
 
     @Override

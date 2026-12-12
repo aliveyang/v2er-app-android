@@ -10,7 +10,7 @@ import androidx.annotation.ColorInt;
 import androidx.annotation.LayoutRes;
 import androidx.annotation.Nullable;
 import androidx.annotation.StringRes;
-import androidx.activity.OnBackPressedCallback;
+import androidx.activity.EdgeToEdge;
 
 import com.google.android.material.appbar.AppBarLayout;
 
@@ -29,42 +29,29 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 
 import com.r0adkll.slidr.model.SlidrInterface;
-import com.trello.rxlifecycle2.LifecycleTransformer;
+import com.trello.rxlifecycle3.LifecycleTransformer;
 
-import org.greenrobot.eventbus.Subscribe;
-import org.greenrobot.eventbus.ThreadMode;
-
-import java.util.Stack;
 
 import javax.inject.Inject;
 
-import butterknife.ButterKnife;
 import io.reactivex.ObservableTransformer;
-import me.ghui.v2er.util.Check;
 import me.ghui.v2er.util.Theme;
 import me.ghui.v2er.R;
 import me.ghui.v2er.bus.Bus;
-import me.ghui.v2er.bus.event.DayNightModeEvent;
 import me.ghui.v2er.general.App;
 import me.ghui.v2er.general.Navigator;
 import me.ghui.v2er.general.SlideBackManager;
 import me.ghui.v2er.injector.component.AppComponent;
 import me.ghui.v2er.module.home.MainActivity;
 import me.ghui.v2er.module.login.LoginActivity;
-import me.ghui.v2er.module.login.TwoStepLoginActivity;
-import me.ghui.v2er.module.settings.UserManualActivity;
-import me.ghui.v2er.network.APIService;
 import me.ghui.v2er.network.GeneralError;
-import me.ghui.v2er.network.ResultCode;
-import me.ghui.v2er.network.bean.TwoStepLoginInfo;
-import me.ghui.v2er.util.DarkModelUtils;
-import me.ghui.v2er.util.L;
 import me.ghui.v2er.util.RxUtils;
+import me.ghui.v2er.util.ThemeModeController;
 import me.ghui.v2er.util.UserUtils;
 import me.ghui.v2er.util.Utils;
 import me.ghui.v2er.util.Voast;
 import me.ghui.v2er.widget.BaseToolBar;
-import me.ghui.v2er.widget.dialog.ConfirmDialog;
+import me.ghui.v2er.widget.MaxWidthFrameLayout;
 
 /**
  * Created by ghui on 05/03/2017.
@@ -78,26 +65,16 @@ public abstract class BaseActivity<T extends BaseContract.IPresenter> extends Rx
     public T mPresenter;
     protected FrameLayout mRootView;
     protected ViewGroup mContentView;
+    protected View mContentRoot;
     @Nullable
     protected BaseToolBar mToolbar;
     protected AppBarLayout mToolbarWrapper;
-    protected View mLoadingView;
-    private Stack<IBackable> mBackables;
-    private long mFirstLoadingDelay = FIRST_LOADING_DELAY;
-    private Runnable mDelayLoadingRunnable;
     @Nullable
     protected SlidrInterface mSlidrInterface;
-    protected DayNightModeEvent mDayNightModeEvent;
-    private final OnBackPressedCallback mBackCallback = new OnBackPressedCallback(true) {
-        @Override
-        public void handleOnBackPressed() {
-            if (handleBackPressed()) {
-                return;
-            }
-            setEnabled(false);
-            getOnBackPressedDispatcher().onBackPressed();
-        }
-    };
+    private BackStackController mBackStackController;
+    private LoadingController mLoadingController;
+    private StateViewDelegate mStateViewDelegate;
+    private ErrorUiDelegate mErrorUiDelegate;
 
 
     protected static String KEY(String key) {
@@ -105,7 +82,9 @@ public abstract class BaseActivity<T extends BaseContract.IPresenter> extends Rx
     }
 
     public void setFirstLoadingDelay(long delay) {
-        mFirstLoadingDelay = delay;
+        if (mLoadingController != null) {
+            mLoadingController.setFirstLoadingDelay(delay);
+        }
     }
 
     /**
@@ -181,40 +160,43 @@ public abstract class BaseActivity<T extends BaseContract.IPresenter> extends Rx
 
     @Override
     public void handleBackable(IBackable backable) {
-        if (mBackables == null) {
-            mBackables = new Stack<>();
-        }
-        if (!mBackables.contains(backable)) {
-            mBackables.push(backable);
+        if (mBackStackController != null) {
+            mBackStackController.handleBackable(backable);
         }
     }
 
     @Override
     public IBackable popBackable(IBackable backable) {
-        if (mBackables != null && mBackables.contains(backable)) {
-            mBackables.remove(backable);
+        if (mBackStackController != null) {
+            mBackStackController.popBackable(backable);
         }
         return backable;
     }
 
-    protected boolean handleBackPressed() {
-        if (Check.notEmpty(mBackables)) {
-            mBackables.pop().onBackPressed();
-            return true;
-        }
+    protected boolean hasCustomBackHandling() {
         return false;
     }
 
+    private void refreshBackCallback() {
+        if (mBackStackController != null) {
+            mBackStackController.refresh();
+        }
+    }
+
+    protected boolean handleBackPressed() {
+        return mBackStackController != null && mBackStackController.pop();
+    }
+
     protected boolean isBackableEmpty() {
-        return Check.isEmpty(mBackables);
+        return mBackStackController == null || mBackStackController.isEmpty();
     }
 
     @Override
     protected void onDestroy() {
         super.onDestroy();
-        Bus.unRegister(this);
-        if (mBackables != null) {
-            mBackables.clear();
+        Bus.unregisterIfNeeded(this);
+        if (mBackStackController != null) {
+            mBackStackController.clear();
         }
     }
 
@@ -262,35 +244,111 @@ public abstract class BaseActivity<T extends BaseContract.IPresenter> extends Rx
 
     }
 
-
     /**
-     * init theme here
+     * Bind child views through generated ViewBinding classes.
      */
-    protected void initTheme() {
-        int dayNightMode = DarkModelUtils.getMode();
-        switch (dayNightMode) {
-            case DarkModelUtils.DARK_MODE:
-                setTheme(R.style.NightTheme);
-                break;
-            case DarkModelUtils.DEFAULT_MODE:
-            default:
-                setTheme(R.style.DayTheme);
-                break;
-        }
+    protected void bindViews() {
+
     }
+
 
     @Override
     protected void onCreate(@Nullable Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        getOnBackPressedDispatcher().addCallback(this, mBackCallback);
-        initTheme();
+        mBackStackController = new BackStackController(new BackStackController.Host() {
+            @Override
+            public boolean hasCustomBackHandling() {
+                return BaseActivity.this.hasCustomBackHandling();
+            }
+
+            @Override
+            public boolean handleBackPressed() {
+                return BaseActivity.this.handleBackPressed();
+            }
+        });
+        mBackStackController.attach(this, getOnBackPressedDispatcher());
+        mErrorUiDelegate = new ErrorUiDelegate(new ErrorUiDelegate.Host() {
+            @Override
+            public Context getContext() {
+                return BaseActivity.this;
+            }
+
+            @Override
+            public android.app.Activity getActivity() {
+                return BaseActivity.this;
+            }
+
+            @Override
+            public void toast(String message) {
+                BaseActivity.this.toast(message);
+            }
+
+            @Override
+            public void hideLoading() {
+                BaseActivity.this.hideLoading();
+            }
+
+            @Override
+            public void showErrorState(String message, Runnable retryAction) {
+                BaseActivity.this.showErrorState(message, retryAction);
+            }
+
+            @Override
+            public void retry() {
+                if (mPresenter != null) {
+                    mPresenter.start();
+                }
+            }
+
+            @Override
+            public boolean supportShareElement() {
+                return BaseActivity.this.supportShareElement();
+            }
+
+            @Override
+            public void startPostponedTransition() {
+                BaseActivity.this.startPostponedEnterTransition();
+            }
+
+            @Override
+            public void onLoginExpired(String message) {
+                handleNotLoginError(0, message);
+            }
+        });
         edge2edge();
-        Bus.register(this);
+        Bus.registerIfNeeded(this);
         setContentView(onCreateRootView());
+        mStateViewDelegate = new StateViewDelegate(mRootView);
+        mLoadingController = new LoadingController(new LoadingController.Host() {
+            @Override
+            public ViewGroup root() {
+                return mRootView;
+            }
+
+            @Override
+            public SwipeRefreshLayout ptrLayout() {
+                return getPtrLayout();
+            }
+
+            @Override
+            public View createLoadingView() {
+                return onCreateLoadingView();
+            }
+
+            @Override
+            public void onLoadingViewCreated(View view) {
+            }
+        });
+        mLoadingController.setFirstLoadingDelay(FIRST_LOADING_DELAY);
+        applyWindowInsets();
         if (supportSlideBack()) {
-            mSlidrInterface = configSlideBack();
+            mRootView.post(() -> {
+                if (!SlideBackManager.isGestureNavigation(this)) {
+                    mSlidrInterface = configSlideBack();
+                }
+            });
         }
-        ButterKnife.bind(this);
+        bindViews();
         startInject();
         parseExtras(getIntent());
         if (supportShareElement()) {
@@ -299,11 +357,15 @@ public abstract class BaseActivity<T extends BaseContract.IPresenter> extends Rx
         configToolBar(mToolbar);
         init();
         autoLoad();
+        refreshBackCallback();
     }
 
     private void edge2edge() {
-        View view = getWindow().getDecorView();
-        view.setSystemUiVisibility(view.getSystemUiVisibility() | View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+        EdgeToEdge.enable(this);
+    }
+
+    private void applyWindowInsets() {
+        InsetsController.apply(mRootView);
     }
 
     @Override
@@ -315,26 +377,11 @@ public abstract class BaseActivity<T extends BaseContract.IPresenter> extends Rx
         return super.onKeyLongPress(keyCode, event);
     }
 
-    /**
-     * 刷新当前页面的日夜模式
-     */
-    protected abstract void reloadMode(@DarkModelUtils.DayNightMode int mode);
-
-    @Subscribe(threadMode = ThreadMode.MAIN)
-    public void onMessageEvent(DayNightModeEvent event) {
-        L.d("need change mode to: " + event.getModeName());
-        mDayNightModeEvent = event.copy();
-    }
-
     @Override
     @CallSuper
     protected void onResume() {
         super.onResume();
-        if (mDayNightModeEvent != null) {
-            int changeToMode = mDayNightModeEvent.getMode();
-            mDayNightModeEvent = null;
-            reloadMode(changeToMode);
-        }
+        ThemeModeController.refresh();
     }
 
     protected SlidrInterface configSlideBack() {
@@ -355,6 +402,18 @@ public abstract class BaseActivity<T extends BaseContract.IPresenter> extends Rx
         }
     }
 
+    protected void showEmptyState(String message) {
+        mStateViewDelegate.showEmpty("暂无内容", message);
+    }
+
+    protected void showErrorState(String message, Runnable retryAction) {
+        mStateViewDelegate.showError(message, retryAction);
+    }
+
+    protected void hideStateView() {
+        mStateViewDelegate.hide();
+    }
+
     protected ViewGroup onCreateRootView() {
         if ((mToolbar = attachToolbar()) != null) {
             LinearLayout rootView = new LinearLayout(this);
@@ -372,9 +431,11 @@ public abstract class BaseActivity<T extends BaseContract.IPresenter> extends Rx
             View content = getLayoutInflater().inflate(attachLayoutRes(), ptrLayout, false);
             ptrLayout.addView(content);
             ptrLayout.setOnRefreshListener(attachOnRefreshListener());
+            mContentRoot = content;
             viewBelowToolbar = ptrLayout;
         } else {
             viewBelowToolbar = (ViewGroup) getLayoutInflater().inflate(attachLayoutRes(), null);
+            mContentRoot = viewBelowToolbar;
         }
 
         if (mContentView != null) { //has toolbar
@@ -388,9 +449,23 @@ public abstract class BaseActivity<T extends BaseContract.IPresenter> extends Rx
         mRootView = new FrameLayout(this);
         mRootView.setId(R.id.act_root_view_framelayout);
         mRootView.setLayoutParams(new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        mRootView.addView(mContentView, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        if (useMaxContentWidth()) {
+            MaxWidthFrameLayout contentContainer = new MaxWidthFrameLayout(this);
+            contentContainer.addView(mContentView, new ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            FrameLayout.LayoutParams containerParams = new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+            containerParams.gravity = Gravity.CENTER_HORIZONTAL;
+            mRootView.addView(contentContainer, containerParams);
+        } else {
+            mRootView.addView(mContentView, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        }
         mRootView.setBackgroundColor(pageColor());
         return mRootView;
+    }
+
+    protected boolean useMaxContentWidth() {
+        return true;
     }
 
     @ColorInt
@@ -424,51 +499,24 @@ public abstract class BaseActivity<T extends BaseContract.IPresenter> extends Rx
     }
 
     protected View onCreateLoadingView() {
-        if (mLoadingView == null) {
-            mLoadingView = LayoutInflater.from(this).inflate(R.layout.base_loading_view, mRootView, false);
-            mRootView.addView(mLoadingView, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
-            mLoadingView.bringToFront();
-        }
-        return mLoadingView;
+        View loadingView = LayoutInflater.from(this)
+                .inflate(R.layout.base_loading_view, mRootView, false);
+        mRootView.addView(loadingView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER));
+        loadingView.bringToFront();
+        return loadingView;
     }
 
     @Override
     public void showLoading() {
-        if (mLoadingView != null && mLoadingView.getVisibility() == View.VISIBLE) return;
-        if (getPtrLayout() != null && getPtrLayout().isRefreshing()) return;
-        onCreateLoadingView();
-        if (mFirstLoadingDelay > 0) {
-            mDelayLoadingRunnable = () -> {
-                if (mFirstLoadingDelay != 0) {
-                    mFirstLoadingDelay = 0;
-                    mLoadingView.setVisibility(View.VISIBLE);
-                    L.d("delay show loading");
-                }
-            };
-            delay(mFirstLoadingDelay, mDelayLoadingRunnable);
-        } else {
-            L.d("show loading");
-            mLoadingView.setVisibility(View.VISIBLE);
-        }
+        mLoadingController.show();
     }
 
     @Override
     public void hideLoading() {
-        if (getPtrLayout() != null) {
-            getPtrLayout().setRefreshing(false);
-        }
-        if (mLoadingView != null) {
-            if (mFirstLoadingDelay != 0) {
-                //first loading doesn't show, yet
-                if (mDelayLoadingRunnable != null) {
-                    cancleRunnable(mDelayLoadingRunnable);
-                    mFirstLoadingDelay = 0;
-                    mDelayLoadingRunnable = null;
-                }
-            }
-            mLoadingView.setVisibility(View.INVISIBLE);
-        }
-        L.d(" hide loading");
+        mLoadingController.hide();
     }
 
     protected void toast(@StringRes int msgId) {
@@ -524,34 +572,7 @@ public abstract class BaseActivity<T extends BaseContract.IPresenter> extends Rx
 
     @Override
     public void handleError(GeneralError generalError) {
-        if (supportShareElement()) {
-            startPostponedEnterTransition();
-        }
-        if (generalError.getErrorCode() == ResultCode.LOGIN_EXPIRED || generalError.getErrorCode() == ResultCode.LOGIN_NEEDED) {
-            handleNotLoginError(generalError.getErrorCode(), generalError.getMessage());
-        } else if (generalError.getErrorCode() == ResultCode.REDIRECT_TO_HOME) {
-            // TODO 回到首页不一定是错误
-            new ConfirmDialog.Builder(this)
-                    .title("遇到错误")
-                    .msg("可能的原因：\n" +
-                            "1. 新注册用户无回复及发帖权限\n" +
-                            "2. 查看的帖子已被删除\n" +
-                            "3. 查看的帖子需要登录或你无查看权限\n" +
-                            "4. 其它可能的账户权限问题")
-                    .positiveText("回到首页", dialog -> {
-                        Navigator.from(BaseActivity.this).setFlag(Intent.FLAG_ACTIVITY_CLEAR_TOP).to(MainActivity.class).start();
-                        finish();
-                    }).negativeText("查看详情", dialog -> {
-                Navigator.from(BaseActivity.this).to(UserManualActivity.class).start();
-                finish();
-            }).build().show();
-        } else if (generalError.getErrorCode() == ResultCode.LOGIN_TWO_STEP) {
-            String once = APIService.fruit().fromHtml(generalError.getResponse(), TwoStepLoginInfo.class).getOnce();
-            TwoStepLoginActivity.open(once, getActivity());
-        } else {
-            hideLoading();
-            toast(generalError.toast());
-        }
+        mErrorUiDelegate.handle(generalError);
     }
 
     protected void handleNotLoginError(int errCode, String errorMsg) {

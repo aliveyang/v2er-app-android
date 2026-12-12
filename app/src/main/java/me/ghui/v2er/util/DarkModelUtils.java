@@ -7,15 +7,9 @@ import android.text.TextUtils;
 import androidx.annotation.IntDef;
 import androidx.annotation.StringDef;
 
-import org.greenrobot.eventbus.EventBus;
-
-import java.text.ParseException;
-import java.text.SimpleDateFormat;
-import java.util.Date;
-import java.util.Locale;
+import java.util.Calendar;
 
 import me.ghui.v2er.R;
-import me.ghui.v2er.bus.event.DayNightModeEvent;
 import me.ghui.v2er.general.App;
 import me.ghui.v2er.general.Pref;
 
@@ -38,9 +32,6 @@ public class DarkModelUtils {
     public @interface DayNightMode {
     }
 
-    private static final SimpleDateFormat sdf = new SimpleDateFormat("HH:mm", Locale.US);
-    private static int lasMode = getMode();
-
     @DayNightMode
     public static int getMode() {
         int currentMode = Pref.readInt(KEY_LIGHT_DARK_MODEL, DEFAULT_MODE);
@@ -50,32 +41,17 @@ public class DarkModelUtils {
                 currentMode = isSystemInDarkMode() ? DARK_MODE : DEFAULT_MODE;
             } else {
                 // Auto change by time
-                String dayStartTimeStr = Pref.read(R.string.pref_key_day_mode_start_time);
-                String nightStartTimeStr = Pref.read(R.string.pref_key_night_mode_start_time);
-                String currentTimeStr = sdf.format(new Date());
-                long dayStartTimemills;
-                long nightStartTimemills;
-                long currentTimemills;
-                try {
-                    dayStartTimemills = sdf.parse(dayStartTimeStr).getTime();
-                    nightStartTimemills = sdf.parse(nightStartTimeStr).getTime();
-                    currentTimemills = sdf.parse(currentTimeStr).getTime();
-                    if (currentTimemills >= dayStartTimemills && currentTimemills < nightStartTimemills) {
-                        currentMode = DEFAULT_MODE;
-                    } else {
-                        currentMode = DARK_MODE;
-                    }
-                } catch (ParseException e) {
-                    e.printStackTrace();
-                }
+                int dayStart = ThemeModeController.parseMinutes(
+                        Pref.read(R.string.pref_key_day_mode_start_time), 7 * 60);
+                int nightStart = ThemeModeController.parseMinutes(
+                        Pref.read(R.string.pref_key_night_mode_start_time), 19 * 60);
+                Calendar now = Calendar.getInstance();
+                int nowMinutes = now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE);
+                currentMode = ThemeModeController.isDayTime(nowMinutes, dayStart, nightStart)
+                        ? DEFAULT_MODE : DARK_MODE;
             }
         }
 
-        if (currentMode != lasMode) {
-            lasMode = currentMode;
-            // 自动模式下发生模式切换需要发送模式变更事件，通知别的页面做同步改变
-            EventBus.getDefault().post(DayNightModeEvent.get(currentMode));
-        }
         return currentMode;
     }
 

@@ -8,11 +8,11 @@ import java.util.List;
 
 import dagger.Module;
 import dagger.Provides;
+import me.ghui.v2er.network.APIs;
+import me.ghui.v2er.image.ImageLoaders;
 import me.ghui.v2er.R;
 import me.ghui.v2er.adapter.base.CommonLoadMoreAdapter;
 import me.ghui.v2er.adapter.base.ViewHolder;
-import me.ghui.v2er.general.GlideApp;
-import me.ghui.v2er.injector.scope.PerFragment;
 import me.ghui.v2er.module.home.XnaContract;
 import me.ghui.v2er.module.home.XnaFragment;
 import me.ghui.v2er.module.home.XnaPresenter;
@@ -37,7 +37,7 @@ public class XnaModule {
 
             @Override
             protected void convert(ViewHolder holder, XnaInfo.Item item, int position) {
-                GlideApp.with(mContext)
+                ImageLoaders.with(mContext)
                         .load(item.getAvatar())
                         .placeholder(R.drawable.avatar_placeholder_drawable)
                         .into((ImageView) holder.getView(R.id.avatar_img));
@@ -56,7 +56,7 @@ public class XnaModule {
     }
 
     @Provides
-    public XnaContract.IPresenter providePresenter() {
-        return new XnaPresenter(mView);
+    public XnaContract.IPresenter providePresenter(APIs apis) {
+        return new XnaPresenter(mView, apis);
     }
 }

@@ -12,11 +12,12 @@ import java.util.Locale;
 
 import dagger.Module;
 import dagger.Provides;
+import me.ghui.v2er.network.APIs;
+import me.ghui.v2er.image.ImageLoaders;
 import me.ghui.v2er.util.Check;
 import me.ghui.v2er.R;
 import me.ghui.v2er.adapter.base.CommonAdapter;
 import me.ghui.v2er.adapter.base.ViewHolder;
-import me.ghui.v2er.general.GlideApp;
 import me.ghui.v2er.general.Pref;
 import me.ghui.v2er.injector.scope.PerActivity;
 import me.ghui.v2er.module.node.NodeTopicActivity;
@@ -50,7 +51,14 @@ public class TopicModule {
     }
 
     @Provides
-    public LoadMoreRecyclerView.Adapter<TopicInfo.Item> provideAdapter() {
+    @PerActivity
+    public TopicContentItemDelegate provideContentItemDelegate() {
+        return new TopicContentItemDelegate(mView);
+    }
+
+    @Provides
+    public LoadMoreRecyclerView.Adapter<TopicInfo.Item> provideAdapter(
+            TopicContentItemDelegate contentItemDelegate) {
         LoadMoreRecyclerView.Adapter<TopicInfo.Item> adapter = new LoadMoreRecyclerView.Adapter<TopicInfo.Item>(mView) {
             @Override
             protected void bindListener(ViewHolder holder, int viewType) {
@@ -116,7 +124,7 @@ public class TopicModule {
 
         };
         adapter.addItemViewDelegate(new TopicHeaderItemDelegate(mView));
-        adapter.addItemViewDelegate(new TopicContentItemDelegate(mView));
+        adapter.addItemViewDelegate(contentItemDelegate);
         TopicReplySortHeaderDelegate sortHeaderDelegate = new TopicReplySortHeaderDelegate(mView);
         sortHeaderDelegate.setSortTypeChangeListener(mView);
         adapter.addItemViewDelegate(sortHeaderDelegate);
@@ -128,8 +136,8 @@ public class TopicModule {
 
     @Provides
     @PerActivity
-    public TopicContract.IPresenter providePresenter() {
-        return new TopicPresenter(mView);
+    public TopicContract.IPresenter providePresenter(APIs apis) {
+        return new TopicPresenter(mView, apis);
     }
 
     @Provides
@@ -149,7 +157,7 @@ public class TopicModule {
             View dividerView = holder.getView(R.id.top_cardview_divider);
             dividerView.setVisibility(position == 0 ? View.VISIBLE : View.GONE);
             holder.setText(R.id.replier_username_tv, reply.getUserName());
-            GlideApp.with(mContext)
+            ImageLoaders.with(mContext)
                     .load(reply.getAvatar())
                     .placeholder(R.drawable.avatar_placeholder_drawable)
                     .into(holder.getImgView(R.id.replier_avatar_img));

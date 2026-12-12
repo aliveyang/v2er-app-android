@@ -4,7 +4,6 @@ import android.annotation.SuppressLint;
 import android.graphics.drawable.Drawable;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import androidx.core.graphics.drawable.DrawableCompat;
 import android.graphics.Canvas;
 import android.graphics.ColorFilter;
 import android.graphics.PixelFormat;
@@ -19,8 +18,8 @@ import com.bumptech.glide.request.transition.Transition;
 import java.util.ArrayList;
 import java.util.Collection;
 
-import me.ghui.v2er.general.GlideApp;
-import me.ghui.v2er.util.L;
+import me.ghui.v2er.image.ImageLoaders;
+import me.ghui.v2er.R;
 import me.ghui.v2er.util.ScaleUtils;
 import me.ghui.v2er.util.TexureUtil;
 import me.ghui.v2er.util.UriUtils;
@@ -43,6 +42,7 @@ public class GlideImageGetter implements Html.ImageGetter, Drawable.Callback {
         mLoadingDrawable = imageHolder.mLoadingDrawable;
         mErrorDrawable = imageHolder.mLoadErrorDrawable;
         mMaxSize = imageHolder.maxSize;
+        textView.setTag(R.id.rich_text_image_getter, this);
     }
 
     @Override
@@ -51,7 +51,7 @@ public class GlideImageGetter implements Html.ImageGetter, Drawable.Callback {
         if (!UriUtils.isValideUrl(source)) return null;
         WrapperTarget target = new WrapperTarget(mMaxSize);
         mTargets.add(target);
-        GlideApp.with(mTextView)
+        ImageLoaders.with(mTextView)
                 .load(source)
                 .placeholder(mLoadingDrawable)
                 .error(mErrorDrawable)
@@ -64,9 +64,21 @@ public class GlideImageGetter implements Html.ImageGetter, Drawable.Callback {
         mTargets.remove(target);
     }
 
+    public void clear() {
+        for (Target target : new ArrayList<>(mTargets)) {
+            if (target instanceof WrapperTarget) {
+                ((WrapperTarget) target).stopGif();
+            }
+            ImageLoaders.clear(mTextView.getContext(), target);
+        }
+        mTargets.clear();
+        if (mTextView.getTag(R.id.rich_text_image_getter) == this) {
+            mTextView.setTag(R.id.rich_text_image_getter, null);
+        }
+    }
+
     @Override
     public void invalidateDrawable(@NonNull Drawable who) {
-        mTextView.setText(mTextView.getText());
         mTextView.invalidate();
     }
 
@@ -103,7 +115,6 @@ public class GlideImageGetter implements Html.ImageGetter, Drawable.Callback {
 
         @Override
         public void onResourceReady(Drawable resource, Transition<? super Drawable> transition) {
-            L.e( "onResourceReady----------");
             clearTarget(this);
             int h = resource.getIntrinsicHeight();
             int w = resource.getIntrinsicWidth();
@@ -125,9 +136,17 @@ public class GlideImageGetter implements Html.ImageGetter, Drawable.Callback {
                 ((GifDrawable) drawable).setLoopCount(GifDrawable.LOOP_FOREVER);
                 ((GifDrawable) drawable).start();
             }
+            boolean boundsChanged = !wrapperDrawable.hasSameBounds(drawable);
             wrapperDrawable.setWrappedDrawable(drawable);
             wrapperDrawable.setBounds(drawable.getBounds());
             wrapperDrawable.invalidateSelf();
+            if (boundsChanged) {
+                mTextView.requestLayout();
+            }
+        }
+
+        public void stopGif() {
+            wrapperDrawable.stopGif();
         }
     }
 
@@ -142,6 +161,17 @@ public class GlideImageGetter implements Html.ImageGetter, Drawable.Callback {
             this.wrappedDrawable = drawable;
             if (drawable != null) {
                 drawable.setCallback(getCallback());
+            }
+        }
+
+        boolean hasSameBounds(Drawable drawable) {
+            if (wrappedDrawable == null || drawable == null) return false;
+            return wrappedDrawable.getBounds().equals(drawable.getBounds());
+        }
+
+        void stopGif() {
+            if (wrappedDrawable instanceof GifDrawable) {
+                ((GifDrawable) wrappedDrawable).stop();
             }
         }
 

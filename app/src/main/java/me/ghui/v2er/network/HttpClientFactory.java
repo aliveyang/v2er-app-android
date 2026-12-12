@@ -1,0 +1,118 @@
+package me.ghui.v2er.network;
+
+import java.io.IOException;
+import java.util.concurrent.TimeUnit;
+
+import me.ghui.v2er.network.imgur.ImgurConstants;
+import me.ghui.v2er.util.Check;
+import okhttp3.Interceptor;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.Response;
+
+/**
+ * Central place for the three OkHttp presets used by the app. Each preset keeps
+ * its own cookie, logging and DNS semantics.
+ */
+public final class HttpClientFactory {
+
+    public static final String WAP_USER_AGENT =
+            "Mozilla/5.0 (Linux; Android 14; V2er) AppleWebKit/537.36 "
+                    + "(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
+    public static final String WEB_USER_AGENT =
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7; V2er) "
+                    + "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+    public static final String UA_KEY = "user-agent";
+    public static final long API_TIMEOUT_SECONDS = 30;
+    public static final long IMAGE_TIMEOUT_SECONDS = 20;
+
+    private static volatile OkHttpClient sApiClient;
+    private static volatile OkHttpClient sImageClient;
+    private static volatile OkHttpClient sUploadClient;
+
+    private HttpClientFactory() {
+    }
+
+    public static OkHttpClient apiClient() {
+        OkHttpClient client = sApiClient;
+        if (client == null) {
+            synchronized (HttpClientFactory.class) {
+                client = sApiClient;
+                if (client == null) {
+                    OkHttpClient.Builder builder = new OkHttpClient.Builder()
+                            .connectTimeout(API_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                            .readTimeout(API_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                            .writeTimeout(API_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                            .cookieJar(APIService.cookieJar())
+                            .retryOnConnectionFailure(true)
+                            .addInterceptor(new UaInterceptor());
+                    Interceptor logging = NetworkLogging.bodyInterceptor();
+                    if (logging != null) {
+                        builder.addInterceptor(logging);
+                    }
+                    client = builder.build();
+                    sApiClient = client;
+                }
+            }
+        }
+        return client;
+    }
+
+    public static OkHttpClient imageClient() {
+        OkHttpClient client = sImageClient;
+        if (client == null) {
+            synchronized (HttpClientFactory.class) {
+                client = sImageClient;
+                if (client == null) {
+                    client = new OkHttpClient.Builder()
+                            .connectTimeout(IMAGE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                            .readTimeout(IMAGE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                            .writeTimeout(IMAGE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                            .retryOnConnectionFailure(true)
+                            .dns(ImageNetworkGuard.INSTANCE)
+                            .addNetworkInterceptor(ImageNetworkGuard.INSTANCE)
+                            .build();
+                    sImageClient = client;
+                }
+            }
+        }
+        return client;
+    }
+
+    public static OkHttpClient uploadClient() {
+        OkHttpClient client = sUploadClient;
+        if (client == null) {
+            synchronized (HttpClientFactory.class) {
+                client = sUploadClient;
+                if (client == null) {
+                    OkHttpClient.Builder builder = new OkHttpClient.Builder()
+                            .connectTimeout(ImgurConstants.UPLOAD_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                            .writeTimeout(ImgurConstants.UPLOAD_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                            .readTimeout(ImgurConstants.UPLOAD_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                            .retryOnConnectionFailure(true);
+                    Interceptor logging = NetworkLogging.basicInterceptor();
+                    if (logging != null) {
+                        builder.addInterceptor(logging);
+                    }
+                    client = builder.build();
+                    sUploadClient = client;
+                }
+            }
+        }
+        return client;
+    }
+
+    static Request withUserAgent(Request request) {
+        if (Check.isEmpty(request.header(UA_KEY))) {
+            return request.newBuilder().addHeader(UA_KEY, WAP_USER_AGENT).build();
+        }
+        return request;
+    }
+
+    private static final class UaInterceptor implements Interceptor {
+        @Override
+        public Response intercept(Chain chain) throws IOException {
+            return chain.proceed(withUserAgent(chain.request()));
+        }
+    }
+}

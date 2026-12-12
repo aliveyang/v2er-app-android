@@ -1,6 +1,6 @@
 package me.ghui.v2er.module.node;
 
-import me.ghui.v2er.network.APIService;
+import me.ghui.v2er.network.APIs;
 import me.ghui.v2er.network.GeneralConsumer;
 import me.ghui.v2er.network.bean.NodeInfo;
 import me.ghui.v2er.network.bean.NodeTopicInfo;
@@ -14,6 +14,7 @@ import me.ghui.v2er.util.UserUtils;
 public class NodeTopicPresenter implements NodeTopicContract.IPresenter {
 
     private NodeTopicContract.IView mView;
+    private final APIs mApis;
     private NodeTopicInfo mTopicInfo;
     private int mPage = 1;
 
@@ -22,14 +23,15 @@ public class NodeTopicPresenter implements NodeTopicContract.IPresenter {
         return mPage;
     }
 
-    public NodeTopicPresenter(NodeTopicContract.IView view) {
+    public NodeTopicPresenter(NodeTopicContract.IView view, APIs apis) {
         mView = view;
+        mApis = apis;
     }
 
     @Override
     public void start() {
         mView.showLoading();
-        APIService.get().nodeInfo(mView.nodeName())
+        mApis.nodeInfo(mView.nodeName())
                 .compose(mView.rx(null))
                 .subscribe(new GeneralConsumer<NodeInfo>() {
                     @Override
@@ -46,7 +48,7 @@ public class NodeTopicPresenter implements NodeTopicContract.IPresenter {
 
     @Override
     public void loadData(int page) {
-        APIService.get().nodesInfo(mView.nodeName(), page)
+        mApis.nodesInfo(mView.nodeName(), page)
                 .compose(mView.rx(page))
                 .subscribe(new GeneralConsumer<NodeTopicInfo>() {
                     @Override
@@ -60,7 +62,7 @@ public class NodeTopicPresenter implements NodeTopicContract.IPresenter {
     @Override
     public void starNode(String url) {
         if (UserUtils.notLoginAndProcessToLogin(false, mView.getContext())) return;
-        APIService.get().starNode(url)
+        mApis.starNode(url)
                 .compose(mView.rx(null))
                 .subscribe(new GeneralConsumer<SimpleInfo>(mView) {
                     @Override
@@ -77,7 +79,7 @@ public class NodeTopicPresenter implements NodeTopicContract.IPresenter {
 
     @Override
     public void ignoreNode() {
-        APIService.get().ignoreNode(mView.nodeId(), mTopicInfo.getOnce())
+        mApis.ignoreNode(mView.nodeId(), mTopicInfo.getOnce())
                 .compose(mView.rx())
                 .subscribe(new GeneralConsumer<NodeTopicInfo>(mView) {
                     @Override

@@ -93,6 +93,30 @@ public class LoadMoreRecyclerView extends BaseRecyclerView {
         L.i("mWillLoadPage: " + mWillLoadPage);
     }
 
+    public void setLoadMoreFailed() {
+        mLoading = false;
+        mStatus = ILoadMoreFooter.IdleStatus.FAILED;
+        if (mLoadMoreFooter != null) {
+            mLoadMoreFooter.onIdle(mStatus);
+        }
+    }
+
+    public boolean isLoading() {
+        return mLoading;
+    }
+
+    private void retryLoadMore() {
+        if (mLoading || mStatus != ILoadMoreFooter.IdleStatus.FAILED
+                || mOnLoadMoreListener == null) {
+            return;
+        }
+        mLoading = true;
+        if (mLoadMoreFooter != null) {
+            mLoadMoreFooter.onLoading();
+        }
+        mOnLoadMoreListener.onLoadMore(mWillLoadPage);
+    }
+
     public boolean hasMore() {
         return mStatus == ILoadMoreFooter.IdleStatus.HAS_MORE;
     }
@@ -115,7 +139,7 @@ public class LoadMoreRecyclerView extends BaseRecyclerView {
         void onLoading();
 
         public enum IdleStatus {
-            INIT, HAS_MORE, NO_MORE
+            INIT, HAS_MORE, NO_MORE, FAILED
         }
     }
 
@@ -146,6 +170,11 @@ public class LoadMoreRecyclerView extends BaseRecyclerView {
             int padding = ScaleUtils.dp(20, getContext());
             setPadding(padding, padding, padding, padding);
             setGravity(Gravity.CENTER);
+            setOnClickListener(v -> {
+                if (getParent() instanceof LoadMoreRecyclerView) {
+                    ((LoadMoreRecyclerView) getParent()).retryLoadMore();
+                }
+            });
         }
 
         @Override
@@ -153,7 +182,11 @@ public class LoadMoreRecyclerView extends BaseRecyclerView {
             super.onAttachedToWindow();
             if (getParent() instanceof LoadMoreRecyclerView) {
                 LoadMoreRecyclerView parent = (LoadMoreRecyclerView) getParent();
-                onIdle(parent.getStatus());
+                if (parent.isLoading()) {
+                    onLoading();
+                } else {
+                    onIdle(parent.getStatus());
+                }
             }
         }
 
@@ -165,6 +198,9 @@ public class LoadMoreRecyclerView extends BaseRecyclerView {
             } else if (status == IdleStatus.NO_MORE) {
                 setVisibility(VISIBLE);
                 setText("全部加载完成");
+            } else if (status == IdleStatus.FAILED) {
+                setVisibility(VISIBLE);
+                setText("加载失败，点击重试");
             } else {
                 setVisibility(GONE);
                 setText(null);
@@ -221,6 +257,27 @@ public class LoadMoreRecyclerView extends BaseRecyclerView {
 
     private class LoadMoreScrollListener extends RecyclerView.OnScrollListener {
         @Override
+        public void onScrolled(RecyclerView recyclerView, int dx, int dy) {
+            if (mLoading || !hasMore() || mOnLoadMoreListener == null) return;
+            LayoutManager layoutManager = getLayoutManager();
+            int lastVisible = -1;
+            if (layoutManager instanceof LinearLayoutManager) {
+                lastVisible = ((LinearLayoutManager) layoutManager).findLastVisibleItemPosition();
+            } else if (layoutManager instanceof StaggeredGridLayoutManager) {
+                int[] positions = ((StaggeredGridLayoutManager) layoutManager)
+                        .findLastVisibleItemPositions(null);
+                for (int position : positions) {
+                    lastVisible = Math.max(lastVisible, position);
+                }
+            }
+            RecyclerView.Adapter adapter = getAdapter();
+            if (lastVisible >= 0 && adapter != null
+                    && lastVisible >= adapter.getItemCount() - 3) {
+                triggerLoadMore();
+            }
+        }
+
+        @Override
         public void onScrollStateChanged(RecyclerView recyclerView, int newState) {
             if (!mLoading && hasMore() && newState == RecyclerView.SCROLL_STATE_IDLE) {
                 LayoutManager layoutManager = getLayoutManager();
@@ -236,12 +293,20 @@ public class LoadMoreRecyclerView extends BaseRecyclerView {
                 }
 
                 if (lastItem != null && lastItem instanceof ILoadMoreFooter) {
-                    mLoading = true;
-                    mLoadMoreFooter = (ILoadMoreFooter) lastItem;
-                    mLoadMoreFooter.onLoading();
-                    mOnLoadMoreListener.onLoadMore(mWillLoadPage);
+                    triggerLoadMore();
                 }
             }
+        }
+
+        private void triggerLoadMore() {
+            if (mLoading || !hasMore() || mOnLoadMoreListener == null) return;
+            mLoading = true;
+            View footer = getChildAt(getChildCount() - 1);
+            if (footer instanceof ILoadMoreFooter) {
+                mLoadMoreFooter = (ILoadMoreFooter) footer;
+                mLoadMoreFooter.onLoading();
+            }
+            mOnLoadMoreListener.onLoadMore(mWillLoadPage);
         }
     }
 

@@ -1,6 +1,7 @@
 package me.ghui.v2er.module.home;
 
 import me.ghui.v2er.module.base.BaseContract;
+import me.ghui.v2er.module.base.IBaseView;
 import me.ghui.v2er.network.bean.NodesNavInfo;
 
 /**
@@ -9,7 +10,7 @@ import me.ghui.v2er.network.bean.NodesNavInfo;
 
 public class NodesNavConstract {
 
-    public interface IView extends BaseContract.IView {
+    public interface IView extends IBaseView {
         void fillView(NodesNavInfo navInfo);
     }
 

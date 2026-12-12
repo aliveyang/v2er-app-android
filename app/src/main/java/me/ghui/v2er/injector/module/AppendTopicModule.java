@@ -2,6 +2,7 @@ package me.ghui.v2er.injector.module;
 
 import dagger.Module;
 import dagger.Provides;
+import me.ghui.v2er.network.APIs;
 import me.ghui.v2er.module.append.AppendTopicActivity;
 import me.ghui.v2er.module.append.AppendTopicContract;
 import me.ghui.v2er.module.append.AppendTopicPresenter;
@@ -15,8 +16,8 @@ public class AppendTopicModule {
     }
 
     @Provides
-    public AppendTopicContract.IPresenter providePresenter() {
-        return new AppendTopicPresenter(mAppendTopicActivity);
+    public AppendTopicContract.IPresenter providePresenter(APIs apis) {
+        return new AppendTopicPresenter(mAppendTopicActivity, apis);
     }
 
 }

@@ -1,6 +1,7 @@
 package me.ghui.v2er.module.drawer.dailyhot;
 
 import me.ghui.v2er.module.base.BaseContract;
+import me.ghui.v2er.module.base.IBaseView;
 import me.ghui.v2er.network.bean.DailyHotInfo;
 
 /**
@@ -9,7 +10,7 @@ import me.ghui.v2er.network.bean.DailyHotInfo;
 
 public class DailyHotContract {
 
-    public interface IView extends BaseContract.IView {
+    public interface IView extends IBaseView {
 
         void fillView(DailyHotInfo dailyHotInfo);
     }

@@ -4,10 +4,11 @@ import android.widget.ImageView;
 
 import dagger.Module;
 import dagger.Provides;
+import me.ghui.v2er.network.APIs;
+import me.ghui.v2er.image.ImageLoaders;
 import me.ghui.v2er.R;
 import me.ghui.v2er.adapter.base.CommonAdapter;
 import me.ghui.v2er.adapter.base.ViewHolder;
-import me.ghui.v2er.general.GlideApp;
 import me.ghui.v2er.injector.scope.PerFragment;
 import me.ghui.v2er.module.drawer.star.NodeStarContract;
 import me.ghui.v2er.module.drawer.star.NodeStarFragment;
@@ -33,7 +34,7 @@ public class NodeStarModule {
         return new CommonAdapter<NodeStarInfo.Item>(mFragment.getContext(), R.layout.node_item) {
             @Override
             protected void convert(ViewHolder holder, NodeStarInfo.Item item, int position) {
-                GlideApp.with(mContext)
+                ImageLoaders.with(mContext)
                         .load(item.getImg())
                         .placeholder(R.drawable.avatar_placeholder_drawable)
                         .into((ImageView) holder.getView(R.id.node_img));
@@ -44,8 +45,8 @@ public class NodeStarModule {
     }
 
     @Provides
-    public NodeStarContract.IPresenter providePresenter() {
-        return new NodeStarPresenter(mFragment);
+    public NodeStarContract.IPresenter providePresenter(APIs apis) {
+        return new NodeStarPresenter(mFragment, apis);
     }
 
 }

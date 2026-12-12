@@ -4,6 +4,8 @@ import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
 import android.net.Uri;
 import android.os.Bundle;
+import android.text.Editable;
+import android.text.TextWatcher;
 import androidx.cardview.widget.CardView;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import android.view.View;
@@ -11,25 +13,28 @@ import android.view.ViewAnimationUtils;
 import android.view.inputmethod.EditorInfo;
 import android.widget.EditText;
 import android.widget.ImageView;
+import android.widget.TextView;
+
+import java.util.List;
 
 import javax.inject.Inject;
 
-import butterknife.BindView;
-import butterknife.OnClick;
-import butterknife.OnLongClick;
 import me.ghui.v2er.module.topic.TopicActivity;
 import me.ghui.v2er.network.bean.SoV2EXSearchResultInfo;
 import me.ghui.v2er.util.Check;
 import me.ghui.v2er.util.Theme;
 import me.ghui.v2er.R;
+import me.ghui.v2er.databinding.FragSearchLayoutBinding;
 import me.ghui.v2er.adapter.base.MultiItemTypeAdapter;
+import me.ghui.v2er.adapter.base.CommonAdapter;
 import me.ghui.v2er.adapter.base.ViewHolder;
 import me.ghui.v2er.injector.component.DaggerSearchComponent;
 import me.ghui.v2er.injector.module.SearchModule;
 import me.ghui.v2er.module.base.BaseFragment;
 import me.ghui.v2er.module.base.IBackable;
 import me.ghui.v2er.util.DarkModelUtils;
-import me.ghui.v2er.util.Utils;
+import me.ghui.v2er.util.AppUtils;
+import me.ghui.v2er.util.IntentUtils;
 import me.ghui.v2er.widget.BaseRecyclerView;
 import me.ghui.v2er.widget.LoadMoreRecyclerView;
 
@@ -40,23 +45,19 @@ import me.ghui.v2er.widget.LoadMoreRecyclerView;
 public class SearchFragment extends BaseFragment<SearchContract.IPresenter> implements SearchContract.IView,
         LoadMoreRecyclerView.OnLoadMoreListener, MultiItemTypeAdapter.OnItemClickListener, IBackable {
 
-    @BindView(R.id.base_recyclerview)
     LoadMoreRecyclerView mResultRecyV;
-    @BindView(R.id.image_search_icon)
     ImageView mSearchIcon;
-    @BindView(R.id.clear_search_img)
     ImageView mClearBtn;
-    @BindView(R.id.search_edit_text)
     EditText mSearchEt;
-    @BindView(R.id.search_history_recyclerview)
     BaseRecyclerView mSearchHistoryRecyV;
-    @BindView(R.id.search_cardview)
+    TextView mClearHistoryTv;
     CardView mCardView;
-    @BindView(R.id.search_rootview)
     View mSearchRootView;
+    private FragSearchLayoutBinding mBinding;
 
     @Inject
     LoadMoreRecyclerView.Adapter<SoV2EXSearchResultInfo.Hit> mResultAdapter;
+    private CommonAdapter<String> mHistoryAdapter;
 
     private static final int SEARCH_ENGINE_SOV2EX = 0;
     private static final int SEARCH_ENGINE_GOOGLE = 1;
@@ -75,6 +76,26 @@ public class SearchFragment extends BaseFragment<SearchContract.IPresenter> impl
     }
 
     @Override
+    protected void bindViews() {
+        mBinding = FragSearchLayoutBinding.bind(mContentRoot);
+        mResultRecyV = mContentRoot.findViewById(R.id.base_recyclerview);
+        mSearchIcon = mBinding.imageSearchIcon;
+        mClearBtn = mBinding.clearSearchImg;
+        mSearchEt = mBinding.searchEditText;
+        mSearchHistoryRecyV = mBinding.searchHistoryRecyclerview;
+        mClearHistoryTv = mBinding.searchHistoryClear;
+        mCardView = mBinding.searchCardview;
+        mSearchRootView = mBinding.searchRootview;
+        mSearchIcon.setOnClickListener(v -> onSearchEngineClicked());
+        mClearBtn.setOnClickListener(v -> onClearClicked());
+        mSearchRootView.setOnClickListener(v -> onBackgroundClicked());
+        mClearHistoryTv.setOnClickListener(v -> {
+            SearchHistoryStore.clear(getContext());
+            updateSearchHistory();
+        });
+    }
+
+    @Override
     protected void startInject() {
         DaggerSearchComponent.builder()
                 .appComponent(getAppComponent())
@@ -89,36 +110,53 @@ public class SearchFragment extends BaseFragment<SearchContract.IPresenter> impl
 
     @Override
     protected void init() {
-        Utils.setPaddingForStatusBar(mSearchRootView);
         mCardView.setCardBackgroundColor(Theme.getColor(R.attr.dialog_bg_color, getContext()));
         mResultRecyV.addDivider(DarkModelUtils.isDarkMode() ? 0XFF000000 : 0XFFF5F5F5, 6);
         mResultRecyV.setLayoutManager(new LinearLayoutManager(getContext()));
         mResultRecyV.setAdapter(mResultAdapter);
         mResultRecyV.setOnLoadMoreListener(this);
         mResultAdapter.setOnItemClickListener(this);
+        setupSearchHistory();
         
         updateSearchEngineUi();
 
         mSearchEt.setOnEditorActionListener((v, actionId, event) -> {
             if (actionId == EditorInfo.IME_ACTION_SEARCH) {
-                String query = getQueryStr();
-                if (Check.isEmpty(query)) {
-                    return true;
-                }
-                if (mCurrentSearchEngine == SEARCH_ENGINE_GOOGLE) {
-                    Utils.openInChrome(buildGoogleSearchUrl(query), getContext());
-                    Utils.toggleKeyboard(false, mSearchEt);
-                    mSearchEt.clearFocus();
-                } else {
-                    mResultRecyV.getLayoutManager().scrollToPosition(0);
-                    mPresenter.start();
-                    Utils.toggleKeyboard(false, mSearchEt);
-                    mSearchEt.clearFocus();
-                }
+                performSearch();
                 return true;
             }
             return false;
         });
+        mSearchEt.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+            }
+
+            @Override
+            public void afterTextChanged(Editable s) {
+                updateSearchHistory();
+            }
+        });
+    }
+
+    private void performSearch() {
+        String query = getQueryStr();
+        if (Check.isEmpty(query)) {
+            return;
+        }
+        SearchHistoryStore.add(getContext(), query);
+        if (mCurrentSearchEngine == SEARCH_ENGINE_GOOGLE) {
+            IntentUtils.openInChrome(buildGoogleSearchUrl(query), getContext());
+        } else {
+            mResultRecyV.getLayoutManager().scrollToPosition(0);
+            mPresenter.start();
+        }
+        AppUtils.toggleKeyboard(false, mSearchEt);
+        mSearchEt.clearFocus();
     }
 
     @Override
@@ -136,7 +174,6 @@ public class SearchFragment extends BaseFragment<SearchContract.IPresenter> impl
         super.onDestroyView();
     }
 
-    @OnClick(R.id.image_search_icon)
     void onSearchEngineClicked() {
         toggleSearchEngine();
     }
@@ -173,7 +210,6 @@ public class SearchFragment extends BaseFragment<SearchContract.IPresenter> impl
                 .toString();
     }
 
-    @OnClick(R.id.clear_search_img)
     void onClearClicked() {
         if (Check.isEmpty(getQueryStr())) {
             animateSearchbar(false);
@@ -182,7 +218,6 @@ public class SearchFragment extends BaseFragment<SearchContract.IPresenter> impl
         }
     }
 
-    @OnClick(R.id.search_rootview)
     void onBackgroundClicked() {
         animateSearchbar(false);
     }
@@ -207,12 +242,13 @@ public class SearchFragment extends BaseFragment<SearchContract.IPresenter> impl
 
                 @Override
                 public void onAnimationStart(Animator animation) {
-                    Utils.toggleKeyboard(true, mSearchEt);
+                    AppUtils.toggleKeyboard(true, mSearchEt);
                 }
             });
             if (mSearchRootView.isAttachedToWindow()) {
                 mSearchRootView.animate().alpha(1f).start();
             }
+            updateSearchHistory();
         } else {
             animator = ViewAnimationUtils.createCircularReveal(mCardView,
                     mCardView.getWidth() - mClearBtn.getWidth() / 2,
@@ -223,7 +259,7 @@ public class SearchFragment extends BaseFragment<SearchContract.IPresenter> impl
 
                 @Override
                 public void onAnimationStart(Animator animation) {
-                    Utils.toggleKeyboard(false, mSearchEt);
+                    AppUtils.toggleKeyboard(false, mSearchEt);
                 }
 
                 @Override
@@ -237,8 +273,53 @@ public class SearchFragment extends BaseFragment<SearchContract.IPresenter> impl
                 }
             });
             mSearchRootView.animate().setDuration(300).alpha(0f).start();
+            hideSearchHistory();
         }
         animator.start();
+    }
+
+    private void setupSearchHistory() {
+        mSearchHistoryRecyV.setLayoutManager(new LinearLayoutManager(getContext()));
+        mHistoryAdapter = new CommonAdapter<String>(getContext(), R.layout.item_search_history) {
+            @Override
+            protected void convert(ViewHolder holder, String query, int position) {
+                holder.setText(R.id.search_history_text, query);
+                holder.getConvertView().setOnClickListener(v -> {
+                    mSearchEt.setText(query);
+                    mSearchEt.setSelection(query.length());
+                    performSearch();
+                });
+                holder.getConvertView().setOnLongClickListener(v -> {
+                    SearchHistoryStore.remove(getContext(), query);
+                    updateSearchHistory();
+                    return true;
+                });
+            }
+        };
+        mSearchHistoryRecyV.setAdapter(mHistoryAdapter);
+    }
+
+    private void updateSearchHistory() {
+        if (mSearchHistoryRecyV == null || mHistoryAdapter == null || mSearchEt == null) {
+            return;
+        }
+        if (mSearchEt.getText().length() > 0 || mCardView.getVisibility() != View.VISIBLE) {
+            hideSearchHistory();
+            return;
+        }
+        List<String> history = SearchHistoryStore.get(getContext());
+        mHistoryAdapter.setData(history);
+        mSearchHistoryRecyV.setVisibility(history.isEmpty() ? View.GONE : View.VISIBLE);
+        mClearHistoryTv.setVisibility(history.isEmpty() ? View.GONE : View.VISIBLE);
+    }
+
+    private void hideSearchHistory() {
+        if (mSearchHistoryRecyV != null) {
+            mSearchHistoryRecyV.setVisibility(View.GONE);
+        }
+        if (mClearHistoryTv != null) {
+            mClearHistoryTv.setVisibility(View.GONE);
+        }
     }
 
     @Override
@@ -256,10 +337,16 @@ public class SearchFragment extends BaseFragment<SearchContract.IPresenter> impl
         if (resultInfo == null) {
             mResultAdapter.setData(null);
             mResultRecyV.setVisibility(View.GONE);
+            showEmptyState("没有找到相关结果");
             return;
         }
         mResultRecyV.setVisibility(View.VISIBLE);
         mResultAdapter.setData(resultInfo.getHits(), isLoadMore);
+        if (resultInfo.getHits() == null || resultInfo.getHits().isEmpty()) {
+            showEmptyState("没有找到相关结果");
+        } else {
+            hideStateView();
+        }
         mResultRecyV.setHasMore(resultInfo.getTotal());
     }
 

@@ -3,6 +3,7 @@ package me.ghui.v2er.module.create;
 import java.util.List;
 
 import me.ghui.v2er.module.base.BaseContract;
+import me.ghui.v2er.module.base.IBaseView;
 import me.ghui.v2er.network.bean.CreateTopicPageInfo;
 import me.ghui.v2er.network.bean.NodesInfo;
 import me.ghui.v2er.network.bean.TopicInfo;
@@ -12,7 +13,7 @@ import me.ghui.v2er.network.bean.TopicInfo;
  */
 
 public class CreateTopicContract {
-    public interface IView extends BaseContract.IView {
+    public interface IView extends IBaseView {
         void fillView(CreateTopicPageInfo topicPageInfo);
 
         void onPostSuccess(TopicInfo topicInfo);

@@ -1,7 +1,7 @@
 package me.ghui.v2er.module.home;
 
-import me.ghui.v2er.network.APIService;
-import me.ghui.v2er.network.GeneralConsumer;
+import me.ghui.v2er.network.APIs;
+import me.ghui.v2er.network.LoadMoreConsumer;
 import me.ghui.v2er.network.bean.NotificationInfo;
 import me.ghui.v2er.util.UserUtils;
 
@@ -12,10 +12,12 @@ import me.ghui.v2er.util.UserUtils;
 public class MsgPresenter implements MsgContract.IPresenter {
 
     private MsgContract.IView mView;
+    private final APIs mApis;
     private int mPage = 1;
 
-    public MsgPresenter(MsgContract.IView view) {
+    public MsgPresenter(MsgContract.IView view, APIs apis) {
         mView = view;
+        mApis = apis;
     }
 
     @Override
@@ -30,10 +32,10 @@ public class MsgPresenter implements MsgContract.IPresenter {
 
     @Override
     public void loadMore(int page) {
-        APIService.get()
+        mApis
                 .notifications(page)
                 .compose(mView.rx(page))
-                .subscribe(new GeneralConsumer<NotificationInfo>(mView) {
+                .subscribe(new LoadMoreConsumer<NotificationInfo>(mView, mView::onLoadMoreFailed, page <= 1) {
                     @Override
                     public void onConsume(NotificationInfo info) {
                         mPage = page;

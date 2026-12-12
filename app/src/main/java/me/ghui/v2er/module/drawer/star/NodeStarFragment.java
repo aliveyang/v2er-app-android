@@ -9,8 +9,8 @@ import java.io.Serializable;
 
 import javax.inject.Inject;
 
-import butterknife.BindView;
 import me.ghui.v2er.R;
+import me.ghui.v2er.databinding.CommonRecyclerviewLayoutBinding;
 import me.ghui.v2er.adapter.base.CommonAdapter;
 import me.ghui.v2er.adapter.base.MultiItemTypeAdapter;
 import me.ghui.v2er.adapter.base.ViewHolder;
@@ -30,8 +30,8 @@ import me.ghui.v2er.widget.BaseRecyclerView;
 public class NodeStarFragment extends BaseFragment<NodeStarContract.IPresenter> implements NodeStarContract.IView,
         MultiItemTypeAdapter.OnItemClickListener {
 
-    @BindView(R.id.base_recyclerview)
     BaseRecyclerView mRecyclerView;
+    private CommonRecyclerviewLayoutBinding mBinding;
     @Inject
     CommonAdapter<NodeStarInfo.Item> mAdapter;
     private NodeStarInfo mNodeStarInfo;
@@ -56,6 +56,12 @@ public class NodeStarFragment extends BaseFragment<NodeStarContract.IPresenter> 
     @Override
     protected int attachLayoutRes() {
         return R.layout.common_recyclerview_layout;
+    }
+
+    @Override
+    protected void bindViews() {
+        mBinding = CommonRecyclerviewLayoutBinding.bind(mContentRoot);
+        mRecyclerView = mBinding.baseRecyclerview;
     }
 
     @Override

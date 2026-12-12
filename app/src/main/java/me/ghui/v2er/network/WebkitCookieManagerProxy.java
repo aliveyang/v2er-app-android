@@ -22,7 +22,7 @@ import okhttp3.HttpUrl;
 
 public class WebkitCookieManagerProxy extends CookieManager implements CookieJar {
     private static final String TAG = WebkitCookieManagerProxy.class.getSimpleName();
-    private android.webkit.CookieManager webkitCookieManager;
+    private volatile android.webkit.CookieManager webkitCookieManager;
 
     public WebkitCookieManagerProxy() {
         this(null, null);
@@ -30,7 +30,23 @@ public class WebkitCookieManagerProxy extends CookieManager implements CookieJar
 
     WebkitCookieManagerProxy(CookieStore store, CookiePolicy cookiePolicy) {
         super(null, cookiePolicy);
-        this.webkitCookieManager = android.webkit.CookieManager.getInstance();
+        // CookieManager.getInstance() initializes the Chromium provider. Keep it lazy:
+        // the first real cookie operation happens on OkHttp's IO thread instead of
+        // Application.onCreate().
+    }
+
+    private android.webkit.CookieManager cookieManager() {
+        android.webkit.CookieManager manager = webkitCookieManager;
+        if (manager == null) {
+            synchronized (this) {
+                manager = webkitCookieManager;
+                if (manager == null) {
+                    manager = android.webkit.CookieManager.getInstance();
+                    webkitCookieManager = manager;
+                }
+            }
+        }
+        return manager;
     }
 
     @Override
@@ -53,7 +69,7 @@ public class WebkitCookieManagerProxy extends CookieManager implements CookieJar
 
             // process each of the headers
             for (String headerValue : responseHeaders.get(headerKey)) {
-                webkitCookieManager.setCookie(url, headerValue);
+                cookieManager().setCookie(url, headerValue);
             }
         }
     }
@@ -72,7 +88,7 @@ public class WebkitCookieManagerProxy extends CookieManager implements CookieJar
         Map<String, List<String>> res = new java.util.HashMap<String, List<String>>();
 
         // get the cookie
-        String cookie = webkitCookieManager.getCookie(url);
+        String cookie = cookieManager().getCookie(url);
 
         // return it
         if (cookie != null) {
@@ -131,11 +147,11 @@ public class WebkitCookieManagerProxy extends CookieManager implements CookieJar
             if (cookie.httpOnly()) {
                 builder.httpOnly();
             }
-            webkitCookieManager.setCookie(Constants.BASE_URL + "/", builder.build().toString());
+            cookieManager().setCookie(Constants.BASE_URL + "/", builder.build().toString());
             mirrored = true;
         }
         if (mirrored) {
-            webkitCookieManager.flush();
+            cookieManager().flush();
         }
     }
 
@@ -161,6 +177,6 @@ public class WebkitCookieManagerProxy extends CookieManager implements CookieJar
     }
 
     public void clearCookie() {
-        webkitCookieManager.removeAllCookie();
+        cookieManager().removeAllCookie();
     }
 }

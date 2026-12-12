@@ -5,10 +5,11 @@ import android.widget.TextView;
 
 import dagger.Module;
 import dagger.Provides;
+import me.ghui.v2er.network.APIs;
+import me.ghui.v2er.image.ImageLoaders;
 import me.ghui.v2er.R;
 import me.ghui.v2er.adapter.base.CommonLoadMoreAdapter;
 import me.ghui.v2er.adapter.base.ViewHolder;
-import me.ghui.v2er.general.GlideApp;
 import me.ghui.v2er.module.node.NodeTopicActivity;
 import me.ghui.v2er.module.node.NodeTopicContract;
 import me.ghui.v2er.module.node.NodeTopicPresenter;
@@ -38,7 +39,7 @@ public class NodeTopicModule {
 
             @Override
             protected void convert(ViewHolder holder, NodeTopicInfo.Item item, int position) {
-                GlideApp.with(mContext)
+                ImageLoaders.with(mContext)
                         .load(item.getAvatar())
                         .placeholder(R.drawable.avatar_placeholder_drawable)
                         .into((ImageView) holder.getView(R.id.avatar_img));
@@ -70,7 +71,7 @@ public class NodeTopicModule {
     }
 
     @Provides
-    public NodeTopicContract.IPresenter providePresenter() {
-        return new NodeTopicPresenter(mActivity);
+    public NodeTopicContract.IPresenter providePresenter(APIs apis) {
+        return new NodeTopicPresenter(mActivity, apis);
     }
 }

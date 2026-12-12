@@ -1,6 +1,6 @@
 package me.ghui.v2er.module.base;
 
-import com.trello.rxlifecycle2.LifecycleTransformer;
+import com.trello.rxlifecycle3.LifecycleTransformer;
 
 /**
  * Created by ghui on 30/04/2017.

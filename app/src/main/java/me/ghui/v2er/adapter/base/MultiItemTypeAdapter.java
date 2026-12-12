@@ -5,12 +5,14 @@ import android.content.Context;
 import androidx.annotation.CallSuper;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
+import androidx.recyclerview.widget.DiffUtil;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.animation.Animation;
 import android.view.animation.AnimationUtils;
 
 import java.util.List;
+import java.util.Objects;
 
 import me.ghui.v2er.util.Check;
 import me.ghui.v2er.R;
@@ -31,6 +33,9 @@ public class MultiItemTypeAdapter<T> extends RecyclerView.Adapter<ViewHolder> {
     protected OnItemCountChangedListener mOnItemCountChangedListener;
     private RecyclerView.LayoutManager mLayoutManager;
     private RecyclerView mRecyclerView;
+    private Boolean mListAnimationEnabled;
+    private Animation mScrollDownAnimation;
+    private Animation mScrollUpAnimation;
 
     public MultiItemTypeAdapter(Context context) {
         mContext = context;
@@ -41,11 +46,41 @@ public class MultiItemTypeAdapter<T> extends RecyclerView.Adapter<ViewHolder> {
     public void setData(List<T> data, boolean shouldAppend) {
         if (shouldAppend) {
             if (Check.isEmpty(data)) return;
+            if (mDatas == null) mDatas = new java.util.ArrayList<>();
+            int start = mDatas.size();
             mDatas.addAll(data);
-            notifyItemRangeChanged(mDatas.size() - data.size(), data.size());
+            notifyItemRangeInserted(start, data.size());
         } else {
-            mDatas = data;
-            notifyDataSetChanged();
+            List<T> newData = data == null ? new java.util.ArrayList<>() : data;
+            List<T> oldData = mDatas;
+            if (oldData == null) {
+                mDatas = newData;
+                notifyDataSetChanged();
+            } else {
+                DiffUtil.DiffResult result = DiffUtil.calculateDiff(new DiffUtil.Callback() {
+                    @Override
+                    public int getOldListSize() {
+                        return oldData.size();
+                    }
+
+                    @Override
+                    public int getNewListSize() {
+                        return newData.size();
+                    }
+
+                    @Override
+                    public boolean areItemsTheSame(int oldItemPosition, int newItemPosition) {
+                        return Objects.equals(oldData.get(oldItemPosition), newData.get(newItemPosition));
+                    }
+
+                    @Override
+                    public boolean areContentsTheSame(int oldItemPosition, int newItemPosition) {
+                        return Objects.equals(oldData.get(oldItemPosition), newData.get(newItemPosition));
+                    }
+                });
+                mDatas = newData;
+                result.dispatchUpdatesTo(this);
+            }
         }
         if (mOnItemCountChangedListener != null) {
             mOnItemCountChangedListener.onCountChanged(Utils.listSize(mDatas));
@@ -121,10 +156,21 @@ public class MultiItemTypeAdapter<T> extends RecyclerView.Adapter<ViewHolder> {
     @Override
     public void onBindViewHolder(ViewHolder holder, int position) {
         convert(holder, getItem(position));
-        if (shouldAnimate() && !Pref.readBool(R.string.pref_key_close_list_animate)) {
+        if (shouldAnimate() && isListAnimationEnabled()) {
             clearAnimation(holder.itemView);
             animate(holder.itemView, position);
         }
+    }
+
+    private boolean isListAnimationEnabled() {
+        if (mListAnimationEnabled == null) {
+            mListAnimationEnabled = !Pref.readBool(R.string.pref_key_close_list_animate);
+        }
+        return mListAnimationEnabled;
+    }
+
+    public void invalidateAnimationCache() {
+        mListAnimationEnabled = null;
     }
 
     protected boolean shouldAnimate() {
@@ -155,13 +201,17 @@ public class MultiItemTypeAdapter<T> extends RecyclerView.Adapter<ViewHolder> {
     }
 
     protected void animateIn(View itemView, int position) {
-        Animation animation = AnimationUtils.loadAnimation(mContext, R.anim.list_item_scroll_down);
-        itemView.startAnimation(animation);
+        if (mScrollDownAnimation == null) {
+            mScrollDownAnimation = AnimationUtils.loadAnimation(mContext, R.anim.list_item_scroll_down);
+        }
+        itemView.startAnimation(mScrollDownAnimation);
     }
 
     protected void animateOut(View itemView, int position) {
-        Animation animation = AnimationUtils.loadAnimation(mContext, R.anim.list_item_scroll_up);
-        itemView.startAnimation(animation);
+        if (mScrollUpAnimation == null) {
+            mScrollUpAnimation = AnimationUtils.loadAnimation(mContext, R.anim.list_item_scroll_up);
+        }
+        itemView.startAnimation(mScrollUpAnimation);
     }
 
 

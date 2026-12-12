@@ -21,6 +21,7 @@ import androidx.webkit.WebViewFeature;
 import com.bumptech.glide.load.DataSource;
 import com.bumptech.glide.load.engine.GlideException;
 import com.bumptech.glide.request.RequestListener;
+import com.bumptech.glide.request.FutureTarget;
 import com.bumptech.glide.request.target.Target;
 
 import org.json.JSONArray;
@@ -38,26 +39,25 @@ import java.util.List;
 import java.util.Locale;
 
 import io.reactivex.Observable;
+import io.reactivex.android.schedulers.AndroidSchedulers;
+import io.reactivex.schedulers.Schedulers;
 import okhttp3.HttpUrl;
 import me.ghui.v2er.util.Assets;
 import me.ghui.v2er.util.Check;
 import me.ghui.v2er.BuildConfig;
 import me.ghui.v2er.R;
 import me.ghui.v2er.general.App;
-import me.ghui.v2er.general.GlideApp;
+import me.ghui.v2er.image.ImageLoaders;
 import me.ghui.v2er.module.gallery.GalleryActivity;
 import me.ghui.v2er.module.imgviewer.ImagesInfo;
-import me.ghui.v2er.network.BaseConsumer;
 import me.ghui.v2er.network.ImageNetworkGuard;
 import me.ghui.v2er.network.UrlInterceptor;
 import me.ghui.v2er.util.DarkModelUtils;
 import me.ghui.v2er.util.FontSizeUtil;
 import me.ghui.v2er.util.L;
-import me.ghui.v2er.util.RxUtils;
 import me.ghui.v2er.util.UriUtils;
-import me.ghui.v2er.util.Utils;
+import me.ghui.v2er.util.WebUtils;
 import me.ghui.v2er.util.Voast;
-import okio.Okio;
 
 public class HtmlView extends WebView {
     private static final String BASE_URL = "https://www.v2ex.com";
@@ -69,6 +69,7 @@ public class HtmlView extends WebView {
     private static final Safelist CONTENT_SAFELIST = buildContentSafelist();
 
     private List<String> mImgs = new ArrayList<>();
+    private final List<FutureTarget<File>> mImageTargets = new ArrayList<>();
     private OnHtmlRenderListener onHtmlRenderListener;
 
     public HtmlView(Context context) {
@@ -83,6 +84,17 @@ public class HtmlView extends WebView {
 
     public void setOnHtmlRenderListener(OnHtmlRenderListener onHtmlRenderListener) {
         this.onHtmlRenderListener = onHtmlRenderListener;
+    }
+
+    public void destroyView() {
+        for (FutureTarget<File> target : mImageTargets) {
+            ImageLoaders.clear(App.get(), target);
+        }
+        mImageTargets.clear();
+        stopLoading();
+        loadUrl("about:blank");
+        removeAllViews();
+        destroy();
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -285,7 +297,7 @@ public class HtmlView extends WebView {
             if (!request.isForMainFrame()) {
                 return !isAllowedIframeNavigation(uri);
             }
-            Utils.openWap(uri.toString(), getContext());
+            WebUtils.openWap(uri.toString(), getContext());
             return true;
         }
 
@@ -312,7 +324,7 @@ public class HtmlView extends WebView {
         private void downloadImgs() {
             for (String url : mImgs) {
                 L.d("start download image: " + url);
-                GlideApp.with(App.get())
+                FutureTarget<File> target = ImageLoaders.with(App.get())
                         .downloadOnly()
                         .load(url)
                         .listener(new RequestListener<File>() {
@@ -329,33 +341,22 @@ public class HtmlView extends WebView {
                             @Override
                             public boolean onResourceReady(File file, Object model, Target<File> target, DataSource dataSource, boolean isFirstResource) {
                                 L.d("image download finished: " + url);
-                                Observable.just(file)
-                                        .compose(RxUtils.io_main())
-                                        .map(rawFile -> {
-                                            String directory = rawFile.getParentFile().getPath();
-                                            String name = rawFile.getName().split("\\.")[0] + "." + Utils.getTypeFromImgUrl(url);
-                                            // check file is exist
-                                            File imgFile = new File(directory, name);
-                                            if (!imgFile.exists()) {
-                                                try {
-                                                    Okio.buffer(Okio.source(rawFile))
-                                                            .readAll(Okio.sink(imgFile));
-                                                } catch (Exception e) {
-                                                    e.printStackTrace();
-                                                }
-                                            }
-                                            return "file://" + directory + File.separator + name;
-                                        })
-                                        .subscribe(new BaseConsumer<String>() {
-                                            @Override
-                                            public void onConsume(String localPath) {
-                                                L.d("reload image: " + localPath);
-                                                HtmlView.this.evaluateJavascript("reloadImg(" + jsArg(url) + "," + jsArg(localPath) + ");", null);
-                                            }
+                                Observable.fromCallable(() -> HtmlImageCache.copy(getContext(), file, url))
+                                        .subscribeOn(Schedulers.io())
+                                        .observeOn(AndroidSchedulers.mainThread())
+                                        .subscribe(localFile -> {
+                                            String localPath = "file://" + localFile.getAbsolutePath();
+                                            L.d("reload image: " + localPath);
+                                            HtmlView.this.evaluateJavascript("reloadImg(" + jsArg(url) + "," + jsArg(localPath) + ");", null);
+                                        }, error -> {
+                                            L.w("copy image failed: " + error.getMessage());
+                                            String localPath = "file:///android_asset/html/image_holder_failed.png";
+                                            HtmlView.this.evaluateJavascript("reloadImg(" + jsArg(url) + "," + jsArg(localPath) + ");", null);
                                         });
                                 return false;
                             }
                         }).submit();
+                mImageTargets.add(target);
             }
         }
 

@@ -2,6 +2,7 @@ package me.ghui.v2er.injector.module;
 
 import dagger.Module;
 import dagger.Provides;
+import me.ghui.v2er.network.APIs;
 import me.ghui.v2er.injector.scope.PerActivity;
 import me.ghui.v2er.module.login.LoginContract;
 import me.ghui.v2er.module.login.LoginPresenter;
@@ -21,8 +22,8 @@ public class LoginModule {
 
     @PerActivity
     @Provides
-    public LoginContract.IPresenter providePresenter() {
-        return new LoginPresenter(mView);
+    public LoginContract.IPresenter providePresenter(APIs apis) {
+        return new LoginPresenter(mView, apis);
     }
 
 }

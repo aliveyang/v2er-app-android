@@ -2,26 +2,36 @@ package me.ghui.v2er.module.drawer.dailyhot;
 
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
 import androidx.recyclerview.widget.LinearLayoutManager;
+import androidx.recyclerview.widget.RecyclerView;
+import androidx.lifecycle.ViewModelProvider;
 import android.view.View;
 
 import javax.inject.Inject;
 
-import butterknife.BindView;
 import me.ghui.v2er.R;
+import me.ghui.v2er.databinding.CommonRecyclerviewLayoutBinding;
 import me.ghui.v2er.adapter.base.CommonAdapter;
 import me.ghui.v2er.adapter.base.MultiItemTypeAdapter;
 import me.ghui.v2er.adapter.base.ViewHolder;
-import me.ghui.v2er.general.ActivityReloader;
 import me.ghui.v2er.injector.component.DaggerDailyHotComponent;
 import me.ghui.v2er.injector.module.DailyHotModule;
 import me.ghui.v2er.module.base.BaseActivity;
+import me.ghui.v2er.module.base.ListStateViewModel;
+import me.ghui.v2er.module.base.ListScrollStateHelper;
+import me.ghui.v2er.module.base.TopicListHelper;
 import me.ghui.v2er.module.topic.TopicActivity;
 import me.ghui.v2er.network.bean.DailyHotInfo;
 import me.ghui.v2er.network.bean.TopicBasicInfo;
 import me.ghui.v2er.util.IntentUtils;
 import me.ghui.v2er.util.L;
-import me.ghui.v2er.util.Utils;
 import me.ghui.v2er.widget.BaseRecyclerView;
+import me.ghui.v2er.bus.event.TopicStatusChangedEvent;
+import me.ghui.v2er.util.Check;
+
+import java.util.List;
+
+import org.greenrobot.eventbus.Subscribe;
+import org.greenrobot.eventbus.ThreadMode;
 import me.ghui.v2er.widget.BaseToolBar;
 
 /**
@@ -30,8 +40,9 @@ import me.ghui.v2er.widget.BaseToolBar;
 
 public class DailyHotActivity extends BaseActivity<DailyHotContract.IPresenter> implements DailyHotContract.IView, MultiItemTypeAdapter.OnItemClickListener {
 
-    @BindView(R.id.base_recyclerview)
     BaseRecyclerView mRecyclerView;
+    private CommonRecyclerviewLayoutBinding mBinding;
+    private ListStateViewModel mListState;
     @Inject
     CommonAdapter<DailyHotInfo.Item> mDailyHotAdapter;
     private static final String TOPIC_PAGE_Y_POS_KEY = KEY("TOPIC_PAGE_Y_POS_KEY");
@@ -56,6 +67,12 @@ public class DailyHotActivity extends BaseActivity<DailyHotContract.IPresenter> 
     }
 
     @Override
+    protected void bindViews() {
+        mBinding = CommonRecyclerviewLayoutBinding.bind(mContentRoot);
+        mRecyclerView = mBinding.baseRecyclerview;
+    }
+
+    @Override
     protected SwipeRefreshLayout.OnRefreshListener attachOnRefreshListener() {
         return () -> mPresenter.start();
     }
@@ -63,7 +80,6 @@ public class DailyHotActivity extends BaseActivity<DailyHotContract.IPresenter> 
     @Override
     protected void configToolBar(BaseToolBar toolBar) {
         super.configToolBar(toolBar);
-        Utils.setPaddingForStatusBar(toolBar);
     }
 
     @Override
@@ -72,6 +88,9 @@ public class DailyHotActivity extends BaseActivity<DailyHotContract.IPresenter> 
         mLayoutManager = new LinearLayoutManager(this);
         mRecyclerView.setLayoutManager(mLayoutManager);
         mRecyclerView.setAdapter(mDailyHotAdapter);
+        mListState = new ViewModelProvider(this).get(ListStateViewModel.class);
+        mListState.prepareRestore();
+        mRecyclerView.addOnScrollListener(ListScrollStateHelper.saver(mLayoutManager, mListState));
         mDailyHotAdapter.setOnItemClickListener(this);
         DailyHotInfoWrapper dailyHotInfoWrapper = IntentUtils.getSerializableExtra(
                 getIntent(), TOPIC_DATA_KEY, DailyHotInfoWrapper.class);
@@ -92,20 +111,30 @@ public class DailyHotActivity extends BaseActivity<DailyHotContract.IPresenter> 
     }
 
     @Override
-    protected void reloadMode(int mode) {
-        int pos = mLayoutManager.findFirstVisibleItemPosition();
-        int offset = mRecyclerView.getChildAt(0).getTop();
-        ActivityReloader.target(this)
-                .putExtra(TOPIC_PAGE_Y_POS_KEY, pos)
-                .putExtra(TOPIC_Y_POS_OFFSET_KEY, offset)
-                .putExtra(TOPIC_DATA_KEY, DailyHotInfoWrapper.create(mData))
-                .reload();
-    }
-
-    @Override
     public void fillView(DailyHotInfo dailyHotInfo) {
         mData = dailyHotInfo;
         mDailyHotAdapter.setData(dailyHotInfo);
+        if (dailyHotInfo == null || dailyHotInfo.isEmpty()) {
+            showEmptyState("今天还没有热榜内容");
+        } else {
+            hideStateView();
+        }
+        ListScrollStateHelper.restore(mRecyclerView, mLayoutManager, mListState);
+    }
+
+    @Subscribe(threadMode = ThreadMode.MAIN)
+    public void onTopicStatusChanged(TopicStatusChangedEvent event) {
+        if (!event.ignored || Check.isEmpty(event.topicId) || mData == null) {
+            return;
+        }
+        List<DailyHotInfo.Item> data = mDailyHotAdapter.getDatas();
+        if (data == null) {
+            return;
+        }
+        TopicListHelper.removeTopic(data, event.topicId,
+                DailyHotInfo.Item::getId, mDailyHotAdapter);
+        mData.clear();
+        mData.addAll(data);
     }
 
     @Override

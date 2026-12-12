@@ -12,23 +12,21 @@ import android.widget.Button;
 import java.util.HashMap;
 import java.util.Map;
 
-import butterknife.BindView;
-import butterknife.OnClick;
+import me.ghui.v2er.databinding.ActTwoStepLoginBinding;
 import io.reactivex.Observable;
 import me.ghui.v2er.util.Check;
 import me.ghui.v2er.R;
-import me.ghui.v2er.general.ActivityReloader;
 import me.ghui.v2er.general.Navigator;
 import me.ghui.v2er.module.base.BaseActivity;
 import me.ghui.v2er.module.home.MainActivity;
 import me.ghui.v2er.network.APIService;
+import me.ghui.v2er.general.App;
 import me.ghui.v2er.network.GeneralConsumer;
 import me.ghui.v2er.network.LoginResultInfo;
 import me.ghui.v2er.network.bean.NewsInfo;
 import me.ghui.v2er.network.bean.UserInfo;
-import me.ghui.v2er.util.DarkModelUtils;
 import me.ghui.v2er.util.UserUtils;
-import me.ghui.v2er.util.Utils;
+import me.ghui.v2er.util.IntentUtils;
 import me.ghui.v2er.widget.BaseToolBar;
 
 /**
@@ -37,10 +35,9 @@ import me.ghui.v2er.widget.BaseToolBar;
 
 public class TwoStepLoginActivity extends BaseActivity implements ClipboardManager.OnPrimaryClipChangedListener {
     private static String KEY_TWO_STEP_LOGIN_ONCE = KEY("two_step_login_once");
-    @BindView(R.id.login_code_text_input_layout)
     TextInputLayout mTextInputLayout;
-    @BindView(R.id.positive_btn)
     Button mPositiveBtn;
+    private ActTwoStepLoginBinding mBinding;
     private String mOnce;
     private ClipboardManager mClipboardManager;
     private boolean mMonitoringClipboard;
@@ -65,6 +62,15 @@ public class TwoStepLoginActivity extends BaseActivity implements ClipboardManag
     }
 
     @Override
+    protected void bindViews() {
+        mBinding = ActTwoStepLoginBinding.bind(mContentRoot);
+        mTextInputLayout = mBinding.loginCodeTextInputLayout;
+        mPositiveBtn = mBinding.positiveBtn;
+        mBinding.negativeBtn.setOnClickListener(v -> onCancleBtnClicked());
+        mPositiveBtn.setOnClickListener(v -> onPositiveBtnClicked());
+    }
+
+    @Override
     protected BaseToolBar attachToolbar() {
         return null;
     }
@@ -72,24 +78,6 @@ public class TwoStepLoginActivity extends BaseActivity implements ClipboardManag
     @Override
     protected boolean supportSlideBack() {
         return false;
-    }
-
-    @Override
-    protected void initTheme() {
-        switch (DarkModelUtils.getMode()) {
-            case DarkModelUtils.DARK_MODE:
-                setTheme(R.style.NightDialogTheme);
-                break;
-            case DarkModelUtils.DEFAULT_MODE:
-            default:
-                setTheme(R.style.DialogTheme);
-                break;
-        }
-    }
-
-    @Override
-    protected void reloadMode(int mode) {
-        ActivityReloader.target(this).reload();
     }
 
     @Override
@@ -124,7 +112,6 @@ public class TwoStepLoginActivity extends BaseActivity implements ClipboardManag
         toast("验证失败，请重试");
     }
 
-    @OnClick(R.id.negative_btn)
     void onCancleBtnClicked() {
 //        UserUtils.clearLogin();
         finish();
@@ -163,11 +150,10 @@ public class TwoStepLoginActivity extends BaseActivity implements ClipboardManag
         }
     }
 
-    @OnClick(R.id.positive_btn)
     void onPositiveBtnClicked() {
         String input = getInput();
         if (Check.isEmpty(input)) {
-            Utils.openApp(this, "com.google.android.apps.authenticator2");
+            IntentUtils.openApp(this, "com.google.android.apps.authenticator2");
             startMonitor();
             return;
         }
@@ -176,7 +162,7 @@ public class TwoStepLoginActivity extends BaseActivity implements ClipboardManag
         Map<String, String> map = new HashMap<>();
         map.put("once", mOnce);
         map.put("code", input);
-        APIService.get()
+        App.get().getAppComponent().apis()
                 .signInTwoStep(map)
                 .compose(rx())
                 .subscribe(new GeneralConsumer<NewsInfo>(this) {

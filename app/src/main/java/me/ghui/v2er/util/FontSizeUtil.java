@@ -10,6 +10,17 @@ public class FontSizeUtil {
     private static final float MEDIUM_SCALE = 1.0f;    // 100% default
     private static final float LARGE_SCALE = 1.25f;    // 125% of default
     private static final float EXTRA_LARGE_SCALE = 1.5f; // 150% of default
+    private static volatile float sContentSize = -1f;
+    private static volatile float sTitleSize = -1f;
+    private static volatile float sSubTextSize = -1f;
+    private static volatile float sScalingRatio = -1f;
+
+    public static void invalidate() {
+        sContentSize = -1f;
+        sTitleSize = -1f;
+        sSubTextSize = -1f;
+        sScalingRatio = -1f;
+    }
 
     /**
      * Common helper method to get font dimension based on size preference
@@ -41,30 +52,39 @@ public class FontSizeUtil {
     }
 
     public static float getContentSize() {
-        return getFontSizeForPreference(
-            R.dimen.smallTextSize,
-            R.dimen.mediumTextSize,
-            R.dimen.largeTextSize,
-            R.dimen.extralargeTextSize
-        );
+        if (sContentSize < 0) {
+            sContentSize = getFontSizeForPreference(
+                    R.dimen.smallTextSize,
+                    R.dimen.mediumTextSize,
+                    R.dimen.largeTextSize,
+                    R.dimen.extralargeTextSize
+            );
+        }
+        return sContentSize;
     }
 
     public static float getTitleSize() {
-        return getFontSizeForPreference(
-            R.dimen.smallTextSize,
-            R.dimen.mediumTextSize,
-            R.dimen.largeTextSize,
-            R.dimen.extralargeTextSize
-        );
+        if (sTitleSize < 0) {
+            sTitleSize = getFontSizeForPreference(
+                    R.dimen.smallTextSize,
+                    R.dimen.mediumTextSize,
+                    R.dimen.largeTextSize,
+                    R.dimen.extralargeTextSize
+            );
+        }
+        return sTitleSize;
     }
 
     public static float getSubTextSize() {
-        return getFontSizeForPreference(
-            R.dimen.microTextSize,
-            R.dimen.smallTextSize,
-            R.dimen.mediumTextSize,
-            R.dimen.largeTextSize
-        );
+        if (sSubTextSize < 0) {
+            sSubTextSize = getFontSizeForPreference(
+                    R.dimen.microTextSize,
+                    R.dimen.smallTextSize,
+                    R.dimen.mediumTextSize,
+                    R.dimen.largeTextSize
+            );
+        }
+        return sSubTextSize;
     }
 
     public static float getHtmlFontSize() {
@@ -77,18 +97,24 @@ public class FontSizeUtil {
      * @return scaling ratio (1.0 for medium/default, higher for larger sizes)
      */
     public static float getScalingRatio() {
+        if (sScalingRatio >= 0) return sScalingRatio;
         String size = Pref.read(R.string.pref_key_fontsize);
         switch (size) {
             case "小":
-                return SMALL_SCALE;
+                sScalingRatio = SMALL_SCALE;
+                break;
             case "大":
-                return LARGE_SCALE;
+                sScalingRatio = LARGE_SCALE;
+                break;
             case "特大":
-                return EXTRA_LARGE_SCALE;
+                sScalingRatio = EXTRA_LARGE_SCALE;
+                break;
             case "中":
             default:
-                return MEDIUM_SCALE;
+                sScalingRatio = MEDIUM_SCALE;
+                break;
         }
+        return sScalingRatio;
     }
 
     /**

@@ -2,22 +2,20 @@ package me.ghui.v2er.module.settings;
 
 import android.content.Context;
 import android.content.res.TypedArray;
-import android.preference.DialogPreference;
+import android.app.TimePickerDialog;
 import android.util.AttributeSet;
-import android.view.View;
-import android.widget.TimePicker;
+
+import androidx.preference.Preference;
 
 import java.text.DateFormat;
 import java.text.SimpleDateFormat;
 import java.util.Calendar;
 import java.util.Locale;
 
-import me.ghui.v2er.R;
 
-public class TimePreference extends DialogPreference {
+public class TimePreference extends Preference {
     private int lastHour = 0;
     private int lastMinute = 0;
-    private TimePicker picker = null;
 
     public static int getHour(String time) {
         String[] pieces = time.split(":");
@@ -31,38 +29,20 @@ public class TimePreference extends DialogPreference {
 
     public TimePreference(Context ctxt, AttributeSet attrs) {
         super(ctxt, attrs);
-        setPositiveButtonText(R.string.ok);
-        setNegativeButtonText(R.string.cancel);
-        setDialogTitle(null);
     }
 
     @Override
-    protected View onCreateDialogView() {
-        picker = new TimePicker(getContext());
-        picker.setIs24HourView(true);
-        return (picker);
-    }
-
-    @Override
-    protected void onBindDialogView(View v) {
-        super.onBindDialogView(v);
-        picker.setHour(lastHour);
-        picker.setMinute(lastMinute);
-    }
-
-    @Override
-    protected void onDialogClosed(boolean positiveResult) {
-        super.onDialogClosed(positiveResult);
-        if (positiveResult) {
-            lastHour = picker.getHour();
-            lastMinute = picker.getMinute();
+    protected void onClick() {
+        new TimePickerDialog(getContext(), (view, hourOfDay, minute) -> {
+            lastHour = hourOfDay;
+            lastMinute = minute;
             setSummary(getSummary());
             String lastMinuteString = String.valueOf(lastMinute);
             String time = lastHour + ":" + (lastMinuteString.length() == 1 ? "0" + lastMinuteString : lastMinuteString);
             if (callChangeListener(time)) {
                 persistString(time);
             }
-        }
+        }, lastHour, lastMinute, true).show();
     }
 
     @Override
@@ -71,16 +51,9 @@ public class TimePreference extends DialogPreference {
     }
 
     @Override
-    protected void onSetInitialValue(boolean restoreValue, Object defaultValue) {
-        String time;
+    protected void onSetInitialValue(Object defaultValue) {
         String defaultValueStr = (defaultValue != null) ? defaultValue.toString() : "00:00";
-        if (restoreValue)
-            time = getPersistedString(defaultValueStr);
-        else {
-            time = defaultValueStr;
-            if (shouldPersist())
-                persistString(defaultValueStr);
-        }
+        String time = getPersistedString(defaultValueStr);
         lastHour = getHour(time);
         lastMinute = getMinute(time);
         setSummary(getSummary());

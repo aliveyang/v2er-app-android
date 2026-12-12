@@ -1,6 +1,7 @@
 package me.ghui.v2er.module.drawer.star;
 
 import me.ghui.v2er.module.base.BaseContract;
+import me.ghui.v2er.module.base.IListIView;
 import me.ghui.v2er.network.bean.TopicStarInfo;
 
 /**
@@ -9,7 +10,7 @@ import me.ghui.v2er.network.bean.TopicStarInfo;
 
 public class TopicStarContract {
 
-    public interface IView extends BaseContract.IView {
+    public interface IView extends IListIView {
         void fillView(TopicStarInfo starInfo, boolean isLoadMore);
     }
 

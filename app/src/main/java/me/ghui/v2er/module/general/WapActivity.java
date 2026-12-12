@@ -17,16 +17,19 @@ import android.webkit.WebViewClient;
 
 import java.util.Map;
 
-import butterknife.BindView;
 import me.ghui.v2er.R;
-import me.ghui.v2er.general.ActivityReloader;
+import me.ghui.v2er.databinding.WapLayoutBinding;
 import me.ghui.v2er.general.Navigator;
 import me.ghui.v2er.general.ShareManager;
 import me.ghui.v2er.module.base.BaseActivity;
+import me.ghui.v2er.module.base.WebPageViewModel;
 import me.ghui.v2er.network.UrlInterceptor;
 import me.ghui.v2er.util.L;
-import me.ghui.v2er.util.Utils;
+import me.ghui.v2er.util.ClipboardUtils;
+import me.ghui.v2er.util.IntentUtils;
 import me.ghui.v2er.widget.BaseToolBar;
+
+import androidx.lifecycle.ViewModelProvider;
 
 /**
  * Created by ghui on 30/06/2017.
@@ -37,11 +40,13 @@ public class WapActivity extends BaseActivity {
     public static String URL_KEY = KEY("wap_url_value");
     public static String FORCH_OPENED_WEBVIEW = KEY("forch_opened_webview");
 
-    @BindView(R.id.webview)
     public WebView mWebView;
+    private WapLayoutBinding mBinding;
     protected String mStartUrl;
     protected String mCurrentUrl;
     private boolean mForchOpenedInWebView;
+    private WebPageViewModel mViewModel;
+    private boolean mScrollRestored;
 
     public static void open(String url, Context context, boolean forchOpenedInWebView) {
         Navigator.from(context)
@@ -53,8 +58,12 @@ public class WapActivity extends BaseActivity {
 
     @Override
     protected void parseExtras(Intent intent) {
+        mViewModel = new ViewModelProvider(this).get(WebPageViewModel.class);
         mStartUrl = intent.getStringExtra(URL_KEY);
         mForchOpenedInWebView = intent.getBooleanExtra(FORCH_OPENED_WEBVIEW, false);
+        mViewModel.setStartUrl(mStartUrl);
+        mViewModel.setForceWebView(mForchOpenedInWebView);
+        mCurrentUrl = mViewModel.getCurrentUrl();
     }
 
     @Override
@@ -63,19 +72,21 @@ public class WapActivity extends BaseActivity {
     }
 
     @Override
+    protected void bindViews() {
+        mBinding = WapLayoutBinding.bind(mContentRoot);
+        mWebView = mBinding.webview;
+    }
+
+    @Override
     protected void init() {
         mWebView.setWebChromeClient(new BaseWebChromeClient());
         mWebView.setWebViewClient(new BaseWebViewClient());
         configWebView(mWebView.getSettings());
-        firstLoad(null);
-    }
-
-    @Override
-    protected void reloadMode(int mode) {
-        ActivityReloader.target(this)
-                .putExtra(URL_KEY, mStartUrl)
-                .putExtra(FORCH_OPENED_WEBVIEW, mForchOpenedInWebView)
-                .reload();
+        if (mCurrentUrl != null) {
+            loadUrl(mCurrentUrl);
+        } else {
+            firstLoad(null);
+        }
     }
 
     protected void firstLoad(Map<String, String> headers) {
@@ -89,7 +100,6 @@ public class WapActivity extends BaseActivity {
     @Override
     protected void configToolBar(BaseToolBar toolBar) {
         super.configToolBar(toolBar);
-        Utils.setPaddingForStatusBar(toolBar);
         mToolbar.inflateMenu(R.menu.wapview_menu);
         mToolbar.setOnMenuItemClickListener(menuItem -> {
             switch (menuItem.getItemId()) {
@@ -106,11 +116,11 @@ public class WapActivity extends BaseActivity {
                     shareManager.showShareDialog();
                     break;
                 case R.id.action_copy_url:
-                    Utils.copyToClipboard(this, mCurrentUrl);
+                    ClipboardUtils.copy(this, mCurrentUrl);
                     toast("链接已拷贝成功");
                     break;
                 case R.id.action_open_in_browser:
-                    Utils.openInBrowser(mCurrentUrl, this);
+                    IntentUtils.openInBrowser(mCurrentUrl, this);
                     break;
             }
             return false;
@@ -144,6 +154,10 @@ public class WapActivity extends BaseActivity {
     @Override
     public void onPause() {
         super.onPause();
+        if (mViewModel != null && mWebView != null) {
+            mViewModel.setCurrentUrl(mCurrentUrl);
+            mViewModel.setScrollY(mWebView.getScrollY());
+        }
         mWebView.onPause();
         mWebView.pauseTimers();
     }
@@ -176,6 +190,11 @@ public class WapActivity extends BaseActivity {
         }
     }
 
+    @Override
+    protected boolean hasCustomBackHandling() {
+        return true;
+    }
+
     private void goBack() {
         mWebView.goBack();
         WebBackForwardList backForwardList = mWebView.copyBackForwardList();
@@ -192,6 +211,13 @@ public class WapActivity extends BaseActivity {
 
     protected void onWapPageFinished(WebView webview, String url) {
         hideLoading();
+        if (!mScrollRestored) {
+            mScrollRestored = true;
+            int scrollY = mViewModel.getScrollY();
+            if (scrollY > 0) {
+                webview.post(() -> webview.scrollTo(0, scrollY));
+            }
+        }
     }
 
     protected void onWapReceivedError(int errorCode, String description) {

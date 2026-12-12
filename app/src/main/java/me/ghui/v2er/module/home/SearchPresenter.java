@@ -1,15 +1,8 @@
 package me.ghui.v2er.module.home;
 
-import android.net.Uri;
-
 import me.ghui.v2er.network.bean.SoV2EXSearchResultInfo;
-import me.ghui.v2er.util.Check;
-import me.ghui.v2er.network.APIService;
+import me.ghui.v2er.network.APIs;
 import me.ghui.v2er.network.GeneralConsumer;
-import me.ghui.v2er.network.bean.BingSearchResultInfo;
-import me.ghui.v2er.util.L;
-import me.ghui.v2er.util.Utils;
-import me.ghui.v2er.util.Voast;
 
 /**
  * Created by ghui on 02/06/2017.
@@ -17,9 +10,11 @@ import me.ghui.v2er.util.Voast;
 
 public class SearchPresenter implements SearchContract.IPresenter {
     private SearchContract.IView mView;
+    private final APIs mApis;
 
-    public SearchPresenter(SearchContract.IView view) {
+    public SearchPresenter(SearchContract.IView view, APIs apis) {
         mView = view;
+        mApis = apis;
     }
 
     @Override
@@ -33,7 +28,7 @@ public class SearchPresenter implements SearchContract.IPresenter {
 
 //        String sortWay = "sumup";
         String sortWay = "created";
-        APIService.get().search(query, from, sortWay)
+        mApis.search(query, from, sortWay)
                 .compose(mView.rx(page))
                 .subscribe(new GeneralConsumer<SoV2EXSearchResultInfo>() {
                     @Override

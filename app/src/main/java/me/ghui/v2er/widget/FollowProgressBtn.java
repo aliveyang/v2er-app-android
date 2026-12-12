@@ -14,9 +14,8 @@ import android.widget.TextView;
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 
-import butterknife.BindView;
-import butterknife.ButterKnife;
 import me.ghui.v2er.R;
+import me.ghui.v2er.databinding.FollowProgressBtnBinding;
 
 /**
  * Created by ghui on 27/07/2017.
@@ -27,11 +26,8 @@ public class FollowProgressBtn extends FrameLayout {
     public static final int NORMAL = 0;
     public static final int UPDATING = 1;
     public static final int FINISHED = 2;
-    @BindView(R.id.status_imgview)
     ImageView statusView;
-    @BindView(R.id.title_tv)
     TextView mTitleTv;
-    @BindView(R.id.progressbar)
     ProgressBar mProgressBar;
     private int mStatusInt;
 
@@ -51,8 +47,11 @@ public class FollowProgressBtn extends FrameLayout {
     }
 
     private void init(Context context, AttributeSet attrs) {
-        LayoutInflater.from(context).inflate(R.layout.follow_progress_btn, this);
-        ButterKnife.bind(this);
+        FollowProgressBtnBinding binding = FollowProgressBtnBinding.inflate(
+                LayoutInflater.from(context), this, true);
+        statusView = binding.statusImgview;
+        mTitleTv = binding.titleTv;
+        mProgressBar = binding.progressbar;
         TypedArray a = context.getTheme().obtainStyledAttributes(attrs, R.styleable.FollowProgressBtn, 0, 0);
         try {
             String initText = a.getString(R.styleable.FollowProgressBtn_initText);

@@ -5,6 +5,7 @@ import java.util.Map;
 
 import io.reactivex.Observable;
 import me.ghui.v2er.module.base.BaseContract;
+import me.ghui.v2er.module.base.IBaseView;
 import me.ghui.v2er.network.bean.ThxResponseInfo;
 import me.ghui.v2er.network.bean.TopicInfo;
 
@@ -13,7 +14,7 @@ import me.ghui.v2er.network.bean.TopicInfo;
  */
 
 public class TopicContract {
-    public interface IView extends BaseContract.IView {
+    public interface IView extends IBaseView {
 
         boolean getScanOrder();
 

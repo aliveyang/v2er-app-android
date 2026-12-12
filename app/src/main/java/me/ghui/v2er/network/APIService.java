@@ -4,28 +4,13 @@ import com.google.gson.FieldNamingPolicy;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 
-import java.io.IOException;
-import java.util.concurrent.TimeUnit;
-
-import androidx.annotation.Nullable;
-
 import me.ghui.fruit.Fruit;
 import me.ghui.fruit.converter.retrofit.FruitConverterFactory;
 import me.ghui.retrofit.converter.GlobalConverterFactory;
 import me.ghui.retrofit.converter.annotations.Html;
 import me.ghui.retrofit.converter.annotations.Json;
-import me.ghui.v2er.BuildConfig;
 import me.ghui.v2er.util.Check;
-import me.ghui.v2er.util.L;
-import okhttp3.Interceptor;
-import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
-import okhttp3.Protocol;
-import okhttp3.Request;
-import okhttp3.Response;
-import okhttp3.ResponseBody;
-import okhttp3.logging.HttpLoggingInterceptor;
-import okio.BufferedSource;
 import retrofit2.Retrofit;
 import retrofit2.adapter.rxjava2.RxJava2CallAdapterFactory;
 import retrofit2.converter.gson.GsonConverterFactory;
@@ -36,17 +21,14 @@ import retrofit2.converter.gson.GsonConverterFactory;
  */
 
 public class APIService {
-    public static final String WAP_USER_AGENT = "Mozilla/5.0 (Linux; Android 9.0; V2er Build/OPD3.170816.012) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/81.0.4044.138 Mobile Safari/537.36";
-    public static final String WEB_USER_AGENT = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_4; V2er) " +
-            "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/60.0.3112.90 Safari/537.36";
-    public static final String UA_KEY = "user-agent";
-
-    public static final long TIMEOUT_LENGTH = 30;
+    public static final String WAP_USER_AGENT = HttpClientFactory.WAP_USER_AGENT;
+    public static final String WEB_USER_AGENT = HttpClientFactory.WEB_USER_AGENT;
+    public static final String UA_KEY = HttpClientFactory.UA_KEY;
+    public static final long TIMEOUT_LENGTH = HttpClientFactory.API_TIMEOUT_SECONDS;
     private static APIs mAPI_SERVICE;
     private static Gson sGson;
     private static Fruit sFruit;
     private static WebkitCookieManagerProxy sCookieJar;
-    private static OkHttpClient sHttpClient;
 
 
     public static void init() {
@@ -85,28 +67,7 @@ public class APIService {
     }
 
     public static OkHttpClient httpClient() {
-        if (sHttpClient == null) {
-            OkHttpClient.Builder builder = new OkHttpClient.Builder()
-                    .connectTimeout(TIMEOUT_LENGTH, TimeUnit.SECONDS)
-                    .cookieJar(cookieJar())
-                    .retryOnConnectionFailure(true)
-                    .addInterceptor(new ConfigInterceptor());
-            if (BuildConfig.DEBUG) {
-                HttpLoggingInterceptor logging = new HttpLoggingInterceptor(
-                        message -> L.v(redactSensitiveLog(message)));
-                logging.setLevel(HttpLoggingInterceptor.Level.BODY);
-                // 会话凭据不落日志
-                logging.redactHeader("Cookie");
-                logging.redactHeader("Set-Cookie");
-                logging.redactHeader("Authorization");
-                logging.redactHeader("Proxy-Authorization");
-                logging.redactHeader("X-CSRF-Token");
-                logging.redactHeader("X-Auth-Token");
-                builder.addInterceptor(logging);
-            }
-            sHttpClient = builder.build();
-        }
-        return sHttpClient;
+        return HttpClientFactory.apiClient();
     }
 
     static String redactSensitiveLog(String message) {
@@ -143,30 +104,6 @@ public class APIService {
             sCookieJar = new WebkitCookieManagerProxy();
         }
         return sCookieJar;
-    }
-
-    private static class ConfigInterceptor implements Interceptor {
-        @Override
-        public Response intercept(Chain chain) throws IOException {
-            Request request = chain.request();
-            String ua = request.header(UA_KEY);
-            if (Check.isEmpty(ua)) {
-                request = request.newBuilder()
-                        .addHeader("user-agent", WAP_USER_AGENT)
-                        .build();
-            }
-            try {
-                return chain.proceed(request);
-            } catch (Exception e) {
-                e.printStackTrace();
-                return new Response.Builder()
-                        .protocol(Protocol.HTTP_1_1)
-                        .code(404)
-                        .message("Exception when execute chain.proceed request")
-                        .body(ResponseBody.create("Network error occurred", MediaType.parse("text/plain")))
-                        .request(request).build();
-            }
-        }
     }
 
 }

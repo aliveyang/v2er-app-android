@@ -1,6 +1,8 @@
 package me.ghui.v2er.module.home;
 
 import me.ghui.v2er.module.base.BaseContract;
+import me.ghui.v2er.module.base.IListIView;
+import me.ghui.v2er.module.base.IToastView;
 import me.ghui.v2er.network.bean.NotificationInfo;
 
 /**
@@ -9,7 +11,7 @@ import me.ghui.v2er.network.bean.NotificationInfo;
 
 public class MsgContract {
 
-    public interface IView extends BaseContract.IView {
+    public interface IView extends IListIView, IToastView {
         void fillView(NotificationInfo info, boolean isLoadMore);
     }
 

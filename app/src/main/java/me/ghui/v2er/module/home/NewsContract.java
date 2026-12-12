@@ -3,6 +3,7 @@ package me.ghui.v2er.module.home;
 import java.util.List;
 
 import me.ghui.v2er.module.base.BaseContract;
+import me.ghui.v2er.module.base.IListIView;
 import me.ghui.v2er.network.bean.NewsInfo;
 
 /**
@@ -11,7 +12,7 @@ import me.ghui.v2er.network.bean.NewsInfo;
 
 public class NewsContract {
 
-    public interface IView extends BaseContract.IView {
+    public interface IView extends IListIView {
         void fillView(NewsInfo newsInfos, boolean isLoadMore);
 
         List<NewsInfo.Item> getNewsInfo();

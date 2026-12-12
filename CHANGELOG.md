@@ -2,6 +2,13 @@
 
 All notable changes to V2er Android app will be documented in this file.
 
+## v2.3.21 (Build 251)
+1. Improvement: Decouple base screen responsibilities and unify error, loading, empty-state, back-stack, and edge-to-edge inset handling.
+2. Improvement: Modernize state restoration with ViewModel/SavedStateHandle and dependency-injected HTTP clients and image loading.
+3. Improvement: Add pagination retry footers, local draft recovery, search history, and native image saving on modern Android.
+4. Fix: Resolve the messages page null crash, profile badge overlap, stale loading overlays, and configuration-change duplication.
+5. Improvement: Remove legacy ButterKnife/Jetifier/dead code and migrate settings to AndroidX Preference.
+
 ## v2.3.20 (Build 250)
 1. Fix: Migrate sign-in, two-step verification, Google sign-in, and captcha requests to edge.v2ex.com.
 2. Fix: Parse the current login form captcha fields and show V2EX error messages instead of a generic failure.

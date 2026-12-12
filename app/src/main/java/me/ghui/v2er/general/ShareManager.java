@@ -4,25 +4,22 @@ import android.content.Context;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
-import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
 import androidx.annotation.IntDef;
-import androidx.annotation.Nullable;
 import com.google.android.material.bottomsheet.BottomSheetDialog;
 import android.view.View;
 
-import com.bumptech.glide.request.target.SimpleTarget;
 import com.bumptech.glide.request.transition.Transition;
 
 import java.io.ByteArrayOutputStream;
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 
-import butterknife.ButterKnife;
-import butterknife.OnClick;
 import me.ghui.v2er.util.Check;
 import me.ghui.v2er.R;
-import me.ghui.v2er.util.Utils;
+import me.ghui.v2er.databinding.ShareDialogBinding;
+import me.ghui.v2er.util.AppUtils;
+import me.ghui.v2er.util.ClipboardUtils;
 import me.ghui.v2er.util.Voast;
 
 /**
@@ -40,9 +37,12 @@ public class ShareManager {
         mShareData = shareData;
         mContext = context;
         mDialog = new BottomSheetDialog(context);
-        mDialog.setContentView(R.layout.share_dialog);
-        View rootview = mDialog.findViewById(R.id.share_dialog_rootview);
-        ButterKnife.bind(this, rootview);
+        ShareDialogBinding binding = ShareDialogBinding.inflate(mDialog.getLayoutInflater());
+        mDialog.setContentView(binding.getRoot());
+        binding.shareItem3.setOnClickListener(this::onShareItemClicked);
+        binding.shareItem7.setOnClickListener(this::onShareItemClicked);
+        binding.shareItem8.setOnClickListener(this::onShareItemClicked);
+        binding.shareItem9.setOnClickListener(this::onShareItemClicked);
     }
 
     private static void shareText(String title, String link, Context context) {
@@ -50,7 +50,7 @@ public class ShareManager {
     }
 
     public static void shareTo(String packageName, String title, String link, Context context) {
-        if (!Utils.isAppAvailable(packageName)) {
+        if (!AppUtils.isAppAvailable(packageName)) {
             Voast.show("The App not Installed");
             return;
         }
@@ -88,10 +88,6 @@ public class ShareManager {
         return result;
     }
 
-    @OnClick({
-            R.id.share_item_3,
-            R.id.share_item_7, R.id.share_item_8,
-            R.id.share_item_9})
     void onShareItemClicked(View view) {
         switch (view.getId()) {
             case R.id.share_item_3:
@@ -101,7 +97,7 @@ public class ShareManager {
                 shareTo(ThirdApp.TWITTER, mShareData.title, mShareData.link, mContext);
                 break;
             case R.id.share_item_8:
-                Utils.copyToClipboard(mContext, String.format("%s\n%s", mShareData.title, mShareData.link));
+                ClipboardUtils.copy(mContext, String.format("%s\n%s", mShareData.title, mShareData.link));
                 Voast.show("链接已拷贝成功");
                 break;
             case R.id.share_item_9:

@@ -1,8 +1,38 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <style name="DayTheme" parent="BaseApp.Theme">
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="colorPrimary">@color/colorPrimary_night</item>
+        <item name="colorPrimaryDark">@color/colorPrimaryDark_night</item>
+        <item name="colorAccent">#FFA4A5A7</item>
+        <item name="android:colorEdgeEffect">@color/colorAccent</item>
+
+        <item name="page_bg_color">@color/night_default_page_bg</item>
+        <item name="bodyTextColor">@color/night_body_text_color_selector</item>
+        <item name="hintTextColor">@color/night_hintTextColor</item>
+        <item name="tag_bg_color">@color/tag_bg_color_night</item>
+        <item name="quote_block_bg_color">#80000000</item>
+        <item name="fab_bg_color">#000000</item>
+        <item name="banner_bg_color">#CC000000</item>
+        <item name="searchbar_bg_color">#000000</item>
+        <item name="tablayout_selected_color">#FFFFFFFF</item>
+        <item name="tablayout_unselected_color">#99FFFFFF</item>
+        <item name="tab_menu_bg_color">#151618</item>
+        <item name="icon_tint_color">#E6FFFFFF</item>
+        <item name="android:actionOverflowButtonStyle">@style/ToolbarOverflowStyle</item>
+        <item name="android:colorControlNormal">#FFA4A5A7</item>
+        <item name="actionMenuTextColor">?attr/icon_tint_color</item>
+        <item name="button_color">?attr/icon_tint_color</item>
+        <item name="colorControlHighlight">#33ffffff</item>
+        <item name="divider_color">#202020</item>
+        <item name="android:listDivider">?attr/divider_color</item>
+        <item name="dialog_bg_color">#1d1d1b</item>
+        <item name="android:autofilledHighlight">@color/autofill_color_night</item>
+    </style>
+
     <style name="SplashTheme" parent="Theme.SplashScreen">
         <item name="windowSplashScreenBackground">@color/splash_bg_color</item>
         <item name="windowSplashScreenAnimatedIcon">@drawable/logo_svg</item>
-        <item name="postSplashScreenTheme">@style/NightTheme</item>
+        <item name="postSplashScreenTheme">@style/DayTheme</item>
     </style>
 </resources>

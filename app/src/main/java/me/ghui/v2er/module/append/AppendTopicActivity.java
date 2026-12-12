@@ -3,15 +3,15 @@ package me.ghui.v2er.module.append;
 import android.content.Context;
 import android.content.Intent;
 import android.text.TextUtils;
+import android.text.Editable;
+import android.text.TextWatcher;
 import android.widget.EditText;
 import android.widget.ImageButton;
 
-import butterknife.BindView;
-import butterknife.OnClick;
 import me.ghui.v2er.module.imgur.ImageUploadHelper;
 import io.reactivex.Observable;
 import me.ghui.v2er.R;
-import me.ghui.v2er.general.ActivityReloader;
+import me.ghui.v2er.databinding.ActAppendTopicBinding;
 import me.ghui.v2er.general.Navigator;
 import me.ghui.v2er.injector.component.DaggerAppendTopicComponnet;
 import me.ghui.v2er.injector.module.AppendTopicModule;
@@ -24,7 +24,8 @@ import me.ghui.v2er.network.bean.AppendTopicPageInfo;
 import me.ghui.v2er.network.bean.BaseInfo;
 import me.ghui.v2er.network.bean.TopicInfo;
 import me.ghui.v2er.util.Check;
-import me.ghui.v2er.util.Utils;
+import me.ghui.v2er.util.DraftStore;
+import me.ghui.v2er.util.AppUtils;
 import me.ghui.v2er.util.Voast;
 import me.ghui.v2er.widget.BaseToolBar;
 import me.ghui.v2er.widget.dialog.ConfirmDialog;
@@ -35,12 +36,18 @@ public class AppendTopicActivity extends BaseActivity<AppendTopicContract.IPrese
     private static final String KEY_CONTENT = KEY("append_content");
     private String mTopicId;
     private AppendTopicPageInfo mPageInfo;
+    private boolean mSubmitting;
+    private boolean mDraftCleared;
 
-    @BindView(R.id.append_topic_content_et)
     EditText mContentET;
-    @BindView(R.id.append_upload_image_btn)
     ImageButton mUploadImageBtn;
+    private ActAppendTopicBinding mBinding;
     private ImageUploadHelper mImageUploadHelper;
+    private final Runnable mSaveDraftRunnable = () -> {
+        if (!mDraftCleared) {
+            DraftStore.save(this, draftKey(), null, mContentET.getText().toString());
+        }
+    };
 
 
     public static void open(String topicId, Context context) {
@@ -62,6 +69,14 @@ public class AppendTopicActivity extends BaseActivity<AppendTopicContract.IPrese
     }
 
     @Override
+    protected void bindViews() {
+        mBinding = ActAppendTopicBinding.bind(mContentRoot);
+        mContentET = mBinding.appendTopicContentEt;
+        mUploadImageBtn = mBinding.appendUploadImageBtn;
+        mUploadImageBtn.setOnClickListener(v -> onUploadImageClicked());
+    }
+
+    @Override
     protected void startInject() {
         DaggerAppendTopicComponnet.builder().appComponent(getAppComponent())
                 .appendTopicModule(new AppendTopicModule(this))
@@ -73,14 +88,14 @@ public class AppendTopicActivity extends BaseActivity<AppendTopicContract.IPrese
         super.configToolBar(toolBar);
         //设置右上角的填充菜单
         toolBar.inflateMenu(R.menu.append_topic_menu);
-        Utils.setPaddingForStatusBar(toolBar);
-        Utils.setPaddingForNavbar(mRootView);
         toolBar.setOnMenuItemClickListener(item -> {
+            if (mSubmitting) return true;
             String content = mContentET.getText().toString();
             if (Check.isEmpty(content)) {
                 Voast.show("请输入附言内容");
                 return false;
             }
+            mSubmitting = true;
             mPresenter.sendAppend(content);
             return true;
         });
@@ -89,9 +104,10 @@ public class AppendTopicActivity extends BaseActivity<AppendTopicContract.IPrese
     @Override
     protected boolean handleBackPressed() {
         if (!TextUtils.isEmpty(mContentET.getText().toString())) {
+            DraftStore.save(this, draftKey(), null, mContentET.getText().toString());
             new ConfirmDialog.Builder(this)
-                    .title("丢弃附言")
-                    .msg("返回将丢弃当前编写的内容")
+                    .title("退出编辑")
+                    .msg("当前附言已自动保存为草稿，确定退出吗？")
                     .positiveText(R.string.ok, dialog -> finish())
                     .negativeText(R.string.cancel)
                     .build().show();
@@ -102,11 +118,38 @@ public class AppendTopicActivity extends BaseActivity<AppendTopicContract.IPrese
     }
 
     @Override
+    protected boolean hasCustomBackHandling() {
+        return true;
+    }
+
+    @Override
     protected void init() {
         Intent intent = getIntent();
         mContentET.setText(intent.getStringExtra(KEY_CONTENT));
         mPageInfo = (AppendTopicPageInfo) intent.getSerializableExtra(KEY_PAGE_INFO);
         mTopicId = intent.getStringExtra(KEY_TOPIC_ID);
+        if (mContentET.getText().length() == 0) {
+            DraftStore.Draft draft = DraftStore.get(this, draftKey());
+            if (draft != null && !Check.isEmpty(draft.content)) {
+                mContentET.setText(draft.content);
+                toast("已恢复上次草稿");
+            }
+        }
+        mContentET.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+            }
+
+            @Override
+            public void afterTextChanged(Editable s) {
+                mContentET.removeCallbacks(mSaveDraftRunnable);
+                mContentET.postDelayed(mSaveDraftRunnable, 800);
+            }
+        });
 
         // Initialize image upload helper
         mImageUploadHelper = new ImageUploadHelper(this, new ImageUploadHelper.OnUploadListener() {
@@ -138,7 +181,6 @@ public class AppendTopicActivity extends BaseActivity<AppendTopicContract.IPrese
         }
     }
 
-    @OnClick(R.id.append_upload_image_btn)
     void onUploadImageClicked() {
         mImageUploadHelper.pickImage();
     }
@@ -153,6 +195,7 @@ public class AppendTopicActivity extends BaseActivity<AppendTopicContract.IPrese
 
     @Override
     protected void onDestroy() {
+        mContentET.removeCallbacks(mSaveDraftRunnable);
         super.onDestroy();
         if (mImageUploadHelper != null) {
             mImageUploadHelper.onDestroy();
@@ -162,6 +205,7 @@ public class AppendTopicActivity extends BaseActivity<AppendTopicContract.IPrese
     private void insertImageLink(String imageLink) {
         int cursorPos = mContentET.getSelectionStart();
         String currentText = mContentET.getText().toString();
+        cursorPos = Math.max(0, Math.min(cursorPos, currentText.length()));
         String prefix = (cursorPos == 0 || currentText.charAt(cursorPos - 1) == '\n') ? "" : "\n";
         String suffix = "\n";
         String newText = currentText.substring(0, cursorPos) + prefix + imageLink + suffix + currentText.substring(cursorPos);
@@ -170,18 +214,30 @@ public class AppendTopicActivity extends BaseActivity<AppendTopicContract.IPrese
     }
 
     @Override
-    protected void reloadMode(int mode) {
-        ActivityReloader.target(this)
-                .putExtra(KEY_TOPIC_ID, mTopicId)
-                .putExtra(KEY_PAGE_INFO, mPageInfo)
-                .putExtra(KEY_CONTENT, mContentET.getText().toString())
-                .reload();
+    protected boolean supportSlideBack() {
+        return false;
+    }
+
+    @Override
+    protected void onPause() {
+        if (!mDraftCleared) {
+            DraftStore.save(this, draftKey(), null, mContentET.getText().toString());
+        }
+        super.onPause();
+    }
+
+    private String draftKey() {
+        return "append_" + (mTopicId == null ? "unknown" : mTopicId);
     }
 
     @Override
     public void fillView(AppendTopicPageInfo pageInfo) {
         mPageInfo = pageInfo;
         StringBuilder hint = new StringBuilder("在此输入附言内容...\n\n");
+        if (mPageInfo.getTips() == null) {
+            mContentET.setHint(hint.toString());
+            return;
+        }
         for (int i = 0; i < mPageInfo.getTips().size(); i++) {
             hint.append(i + 1 + ". " + mPageInfo.getTips().get(i).text + "\n");
         }
@@ -190,8 +246,13 @@ public class AppendTopicActivity extends BaseActivity<AppendTopicContract.IPrese
 
     @Override
     public void handleError(GeneralError generalError) {
+        mSubmitting = false;
         String response = generalError.getResponse();
-        if (Check.isEmpty(response)) return;
+        if (Check.isEmpty(response)) {
+            hideLoading();
+            toast(generalError.getMessage());
+            return;
+        }
         Observable.just(response)
                 .compose(rx(null))
                 .map(s -> {
@@ -223,6 +284,9 @@ public class AppendTopicActivity extends BaseActivity<AppendTopicContract.IPrese
                                         .msg(msg.toString())
                                         .positiveText(R.string.ok)
                                         .build().show();
+                            } else {
+                                hideLoading();
+                                toast("附言失败，请稍后重试");
                             }
                         }
                     }
@@ -239,11 +303,14 @@ public class AppendTopicActivity extends BaseActivity<AppendTopicContract.IPrese
 
     @Override
     public void onAfterAppendTopic(TopicInfo topicInfo) {
-        Utils.toggleKeyboard(false, mContentET);
+        mSubmitting = false;
+        mDraftCleared = true;
+        mContentET.removeCallbacks(mSaveDraftRunnable);
+        DraftStore.clear(this, draftKey());
+        AppUtils.toggleKeyboard(false, mContentET);
         Navigator.from(this)
                 .to(TopicActivity.class)
                 .addFlag(Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                .putExtra(TopicActivity.TOPIC_INTO_KEY, topicInfo)
                 .putExtra(TopicActivity.TOPIC_ID_KEY, mTopicId)
                 .start();
         // TODO: 2020-01-10 你不能为一个创建30分钟内的主题添加附言

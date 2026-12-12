@@ -4,7 +4,10 @@ import io.reactivex.Observable;
 import retrofit2.http.Field;
 import retrofit2.http.FormUrlEncoded;
 import retrofit2.http.Header;
+import retrofit2.http.Multipart;
+import retrofit2.http.Part;
 import retrofit2.http.POST;
+import okhttp3.MultipartBody;
 
 /**
  * Imgur API interface for Retrofit
@@ -23,5 +26,12 @@ public interface ImgurAPI {
     Observable<ImgurUploadResponse> uploadImage(
             @Header("Authorization") String authorization,
             @Field("image") String base64Image
+    );
+
+    @Multipart
+    @POST("3/image")
+    Observable<ImgurUploadResponse> uploadImageMultipart(
+            @Header("Authorization") String authorization,
+            @Part MultipartBody.Part image
     );
 }

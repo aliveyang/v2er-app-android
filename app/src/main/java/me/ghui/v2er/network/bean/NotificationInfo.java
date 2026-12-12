@@ -79,9 +79,11 @@ public class NotificationInfo extends BaseInfo {
 
 
         public String getTitle() {
-            if (Check.notEmpty(title))
-                return title.replaceFirst(name, "").trim();
-            return title;
+            if (Check.isEmpty(title)) {
+                return "有新的提醒";
+            }
+            String result = Check.notEmpty(name) ? title.replace(name, "").trim() : title.trim();
+            return Check.isEmpty(result) ? "有新的提醒" : result;
         }
 
         public String getName() {

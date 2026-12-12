@@ -6,6 +6,7 @@ import me.ghui.v2er.util.Check;
 import me.ghui.v2er.R;
 import me.ghui.v2er.general.App;
 import me.ghui.v2er.network.APIService;
+import me.ghui.v2er.network.APIs;
 import me.ghui.v2er.network.GeneralConsumer;
 import me.ghui.v2er.network.bean.BaseInfo;
 import me.ghui.v2er.network.bean.DailyInfo;
@@ -21,15 +22,17 @@ import me.ghui.v2er.util.UserUtils;
 public class LoginPresenter implements LoginContract.IPresenter {
 
     private LoginContract.IView mView;
+    private final APIs mApis;
     private LoginParam mLoginParam;
 
-    public LoginPresenter(LoginContract.IView mView) {
+    public LoginPresenter(LoginContract.IView mView, APIs apis) {
         this.mView = mView;
+        this.mApis = apis;
     }
 
     @Override
     public void start() {
-        APIService.get().loginParam()
+        mApis.loginParam()
                 .compose(mView.rx(null))
                 .subscribe(new GeneralConsumer<LoginParam>(mView) {
                     @Override
@@ -47,7 +50,7 @@ public class LoginPresenter implements LoginContract.IPresenter {
     @Override
     @SuppressWarnings("ConstantConditions")
     public void login(String userName, String psw, String captcha) {
-        APIService.get().login(mLoginParam.toMap(userName, psw, captcha))
+        mApis.login(mLoginParam.toMap(userName, psw, captcha))
                 .compose(mView.rx())
                 .map(response -> response.body().string())
                 .map(s -> {

@@ -6,7 +6,7 @@ import android.content.SharedPreferences;
 import io.reactivex.Observable;
 import io.reactivex.android.schedulers.AndroidSchedulers;
 import io.reactivex.schedulers.Schedulers;
-import me.ghui.v2er.network.APIService;
+import me.ghui.v2er.general.App;
 
 /**
  * Checks for vshare page version updates
@@ -43,7 +43,7 @@ public class VshareVersionChecker {
         }
 
         // Perform network request
-        return APIService.get()
+        return App.get().getAppComponent().apis()
                 .getVshareVersion()
                 .subscribeOn(Schedulers.io())
                 .observeOn(AndroidSchedulers.mainThread())

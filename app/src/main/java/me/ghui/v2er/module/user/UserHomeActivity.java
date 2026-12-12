@@ -12,6 +12,8 @@ import com.google.android.material.appbar.AppBarLayout;
 import com.google.android.material.appbar.CollapsingToolbarLayout;
 
 import androidx.recyclerview.widget.LinearLayoutManager;
+import androidx.recyclerview.widget.RecyclerView;
+import androidx.lifecycle.ViewModelProvider;
 
 import android.view.View;
 import android.widget.ImageView;
@@ -27,28 +29,33 @@ import java.util.Map;
 
 import javax.inject.Inject;
 
-import butterknife.BindView;
-import butterknife.OnClick;
 import jp.wasabeef.glide.transformations.BlurTransformation;
 import me.ghui.v2er.util.Check;
 import me.ghui.v2er.R;
+import me.ghui.v2er.databinding.ActUserPageBinding;
 import me.ghui.v2er.adapter.base.MultiItemTypeAdapter;
 import me.ghui.v2er.adapter.base.ViewHolder;
-import me.ghui.v2er.general.ActivityReloader;
-import me.ghui.v2er.general.GlideApp;
+import me.ghui.v2er.image.ImageLoaders;
 import me.ghui.v2er.general.Navigator;
 import me.ghui.v2er.injector.component.DaggerUserHomeComponent;
 import me.ghui.v2er.injector.module.UserHomeModule;
 import me.ghui.v2er.module.base.BaseActivity;
+import me.ghui.v2er.module.base.ListStateViewModel;
+import me.ghui.v2er.module.base.ListScrollStateHelper;
+import me.ghui.v2er.module.base.TopicListHelper;
 import me.ghui.v2er.module.topic.TopicActivity;
 import me.ghui.v2er.network.bean.UserPageInfo;
 import me.ghui.v2er.util.L;
 import me.ghui.v2er.util.UserUtils;
-import me.ghui.v2er.util.Utils;
 import me.ghui.v2er.util.ViewUtils;
 import me.ghui.v2er.util.Voast;
 import me.ghui.v2er.widget.BaseToolBar;
 import me.ghui.v2er.widget.FollowProgressBtn;
+import me.ghui.v2er.bus.event.TopicStatusChangedEvent;
+import me.ghui.v2er.util.TopicIdUtils;
+
+import org.greenrobot.eventbus.Subscribe;
+import org.greenrobot.eventbus.ThreadMode;
 import me.ghui.v2er.widget.HackRecyclerView;
 import me.ghui.v2er.widget.dialog.ConfirmDialog;
 import me.ghui.v2er.widget.listener.AppBarStateChangeListener;
@@ -71,28 +78,19 @@ public class UserHomeActivity extends BaseActivity<UserHomeContract.IPresenter> 
     private static final String TOPIC_PAGE_Y_POS_KEY = KEY("TOPIC_PAGE_Y_POS_KEY");
     private static final String TOPIC_Y_POS_OFFSET_KEY = KEY("topic_y_pos_offset");
     private static final String TOPIC_IS_APPBAR_EXPANDED = KEY("topic_is_appbar_expanded");
-    @BindView(R.id.base_recyclerview)
     HackRecyclerView mRecyclerView;
-    @BindView(R.id.user_img)
     ImageView mAvatarImg;
-    @BindView(R.id.big_img_bg)
     ImageView mBigImgBg;
-    @BindView(R.id.user_name_tv)
     TextView mUserText;
-    @BindView(R.id.user_describtion_tv)
     TextView mUserDesTv;
-    @BindView(R.id.collapsing_toolbar_layout)
     CollapsingToolbarLayout mCollapsingToolbarLayout;
-    @BindView(R.id.user_info_appbar_layout)
     AppBarLayout mAppBarLayout;
-    @BindView(R.id.user_info_toobar)
     BaseToolBar mToolbar;
-    @BindView(R.id.user_online_tv)
     TextView mOnlineTv;
-    @BindView(R.id.user_follow_btn)
     FollowProgressBtn mUserFollowbtn;
-    @BindView(R.id.user_block_btn)
     FollowProgressBtn mUserBlockBtn;
+    private ActUserPageBinding mBinding;
+    private ListStateViewModel mListState;
     @Inject
     MultiItemTypeAdapter<UserPageInfo.Item> mAdapter;
     private UserPageInfo mUserPageInfo;
@@ -139,6 +137,24 @@ public class UserHomeActivity extends BaseActivity<UserHomeContract.IPresenter> 
     }
 
     @Override
+    protected void bindViews() {
+        mBinding = ActUserPageBinding.bind(mContentRoot);
+        mRecyclerView = mContentRoot.findViewById(R.id.base_recyclerview);
+        mAvatarImg = mBinding.userImg;
+        mBigImgBg = mBinding.bigImgBg;
+        mUserText = mBinding.userNameTv;
+        mUserDesTv = mBinding.userDescribtionTv;
+        mCollapsingToolbarLayout = mBinding.collapsingToolbarLayout;
+        mAppBarLayout = mBinding.userInfoAppbarLayout;
+        mToolbar = mBinding.userInfoToobar;
+        mOnlineTv = mBinding.userOnlineTv;
+        mUserFollowbtn = mBinding.userFollowBtn;
+        mUserBlockBtn = mBinding.userBlockBtn;
+        mUserBlockBtn.setOnClickListener(v -> onBlockClicked(mUserBlockBtn));
+        mUserFollowbtn.setOnClickListener(v -> onFollowClicked(mUserFollowbtn));
+    }
+
+    @Override
     protected BaseToolBar attachToolbar() {
         return null;
     }
@@ -179,7 +195,6 @@ public class UserHomeActivity extends BaseActivity<UserHomeContract.IPresenter> 
     protected void init() {
         getWindow().setStatusBarColor(Color.TRANSPARENT);
         mAvatarImg.setTransitionName(mTransitionName);
-        Utils.setPaddingForStatusBar(mToolbar);
         setEnterSharedElementCallback(mCallback);
         mToolbar.setOnDoubleTapListener(this);
         mToolbar.setNavigationOnClickListener(view -> getOnBackPressedDispatcher().onBackPressed());
@@ -188,6 +203,9 @@ public class UserHomeActivity extends BaseActivity<UserHomeContract.IPresenter> 
         mLayoutManager = new LinearLayoutManager(this);
         mRecyclerView.setLayoutManager(mLayoutManager);
         mRecyclerView.setAdapter(mAdapter);
+        mListState = new ViewModelProvider(this).get(ListStateViewModel.class);
+        mListState.prepareRestore();
+        mRecyclerView.addOnScrollListener(ListScrollStateHelper.saver(mLayoutManager, mListState));
         mAdapter.setOnItemClickListener(this);
         mAppBarLayout.addOnOffsetChangedListener(new AppBarStateChangeListener() {
             @Override
@@ -239,21 +257,9 @@ public class UserHomeActivity extends BaseActivity<UserHomeContract.IPresenter> 
         }
     }
 
-    @Override
-    protected void reloadMode(int mode) {
-        int pos = mLayoutManager.findFirstVisibleItemPosition();
-        int offset = mRecyclerView.getChildAt(0).getTop();
-        ActivityReloader.target(this)
-                .putExtra(PAGE_DATA_KEY, mUserPageInfo)
-                .putExtra(TOPIC_PAGE_Y_POS_KEY, pos)
-                .putExtra(TOPIC_Y_POS_OFFSET_KEY, offset)
-                .putExtra(TOPIC_IS_APPBAR_EXPANDED, isAppbarExpanted)
-                .reload();
-    }
-
     private void fillAvatar() {
         if (Check.isEmpty(mAvatar)) return;
-        GlideApp.with(this).load(mAvatar)
+        ImageLoaders.with(this).load(mAvatar)
                 .transform(new BlurTransformation())
                 .placeholder(R.drawable.avatar_placeholder_drawable)
                 .listener(new RequestListener<Drawable>() {
@@ -270,7 +276,7 @@ public class UserHomeActivity extends BaseActivity<UserHomeContract.IPresenter> 
                     }
                 }).into(mBigImgBg);
         L.d("NewsAvatar:2 " + mAvatar);
-        GlideApp.with(this)
+        ImageLoaders.with(this)
                 .load(mAvatar)
                 .placeholder(R.drawable.avatar_placeholder_drawable)
                 .into(mAvatarImg);
@@ -301,11 +307,11 @@ public class UserHomeActivity extends BaseActivity<UserHomeContract.IPresenter> 
         }
         if (mAvatarImg.getDrawable() == null) {
             L.d("NewsAvatar:3 " + userPageInfo.getAvatar());
-            GlideApp.with(this)
+            ImageLoaders.with(this)
                     .load(userPageInfo.getAvatar())
                     .placeholder(R.drawable.avatar_placeholder_drawable)
                     .into(mAvatarImg);
-            GlideApp.with(this).load(userPageInfo.getAvatar())
+            ImageLoaders.with(this).load(userPageInfo.getAvatar())
                     .transform(new BlurTransformation())
                     .into(mBigImgBg);
         }
@@ -316,7 +322,26 @@ public class UserHomeActivity extends BaseActivity<UserHomeContract.IPresenter> 
         toggleBlockBtnStatus(userPageInfo.hadBlocked());
         toggleFollowBtnStatus(userPageInfo.hadFollowed());
         mAdapter.setData(userPageInfo.getItems());
+        if (userPageInfo.getItems() == null || userPageInfo.getItems().isEmpty()) {
+            showEmptyState("该用户还没有发布主题");
+        } else {
+            hideStateView();
+        }
         mRecyclerView.setHasMore(false);
+        ListScrollStateHelper.restore(mRecyclerView, mLayoutManager, mListState);
+    }
+
+    @Subscribe(threadMode = ThreadMode.MAIN)
+    public void onTopicStatusChanged(TopicStatusChangedEvent event) {
+        if (!event.ignored || Check.isEmpty(event.topicId) || mUserPageInfo == null) {
+            return;
+        }
+        List<UserPageInfo.Item> data = mAdapter.getDatas();
+        if (data == null) {
+            return;
+        }
+        TopicListHelper.removeTopic(data, event.topicId,
+                item -> TopicIdUtils.fromLink(item.getTopicLink()), mAdapter);
     }
 
     private void toggleBlockBtnStatus(boolean hadBlocked) {
@@ -336,7 +361,6 @@ public class UserHomeActivity extends BaseActivity<UserHomeContract.IPresenter> 
     }
 
 
-    @OnClick(R.id.user_block_btn)
     void onBlockClicked(FollowProgressBtn progressBtn) {
         if (!mUserPageInfo.hadBlocked()) {
             new ConfirmDialog.Builder(this)
@@ -354,7 +378,6 @@ public class UserHomeActivity extends BaseActivity<UserHomeContract.IPresenter> 
         }
     }
 
-    @OnClick(R.id.user_follow_btn)
     void onFollowClicked(FollowProgressBtn progressBtn) {
         if (mUserPageInfo.hadFollowed()) {
             new ConfirmDialog.Builder(this)

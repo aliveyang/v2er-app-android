@@ -1,14 +1,14 @@
 package me.ghui.v2er.injector.module;
 
 import android.widget.ImageView;
-import android.widget.TextView;
 
 import dagger.Module;
 import dagger.Provides;
+import me.ghui.v2er.network.APIs;
+import me.ghui.v2er.image.ImageLoaders;
 import me.ghui.v2er.R;
 import me.ghui.v2er.adapter.base.CommonAdapter;
 import me.ghui.v2er.adapter.base.ViewHolder;
-import me.ghui.v2er.general.GlideApp;
 import me.ghui.v2er.injector.scope.PerActivity;
 import me.ghui.v2er.module.drawer.dailyhot.DailyHotActivity;
 import me.ghui.v2er.module.drawer.dailyhot.DailyHotContract;
@@ -16,7 +16,6 @@ import me.ghui.v2er.module.drawer.dailyhot.DailyHotPresenter;
 import me.ghui.v2er.module.node.NodeTopicActivity;
 import me.ghui.v2er.module.user.UserHomeActivity;
 import me.ghui.v2er.network.bean.DailyHotInfo;
-import me.ghui.v2er.util.ViewUtils;
 import me.ghui.v2er.util.ViewHolderFontHelper;
 
 /**
@@ -38,7 +37,7 @@ public class DailyHotModule {
 
             @Override
             protected void convert(ViewHolder holder, DailyHotInfo.Item item, int position) {
-                GlideApp.with(mContext)
+                ImageLoaders.with(mContext)
                         .load(item.getMember().getAvatar())
                         .placeholder(R.drawable.avatar_placeholder_drawable)
                         .into((ImageView) holder.getView(R.id.avatar_img));
@@ -70,8 +69,8 @@ public class DailyHotModule {
 
     @PerActivity
     @Provides
-    public DailyHotContract.IPresenter provideDailyHotPresenter() {
-        return new DailyHotPresenter(mView);
+    public DailyHotContract.IPresenter provideDailyHotPresenter(APIs apis) {
+        return new DailyHotPresenter(mView, apis);
     }
 
 }

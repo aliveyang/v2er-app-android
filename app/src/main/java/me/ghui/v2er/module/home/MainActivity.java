@@ -20,6 +20,7 @@ import androidx.fragment.app.FragmentManager;
 import androidx.fragment.app.FragmentPagerAdapter;
 import androidx.recyclerview.widget.RecyclerView;
 import androidx.viewpager.widget.ViewPager;
+import androidx.lifecycle.ViewModelProvider;
 
 import com.bumptech.glide.request.target.Target;
 import com.flyco.tablayout.listener.OnTabSelectListener;
@@ -30,13 +31,12 @@ import com.google.android.material.navigation.NavigationView;
 import org.greenrobot.eventbus.Subscribe;
 import org.greenrobot.eventbus.ThreadMode;
 
-import butterknife.BindView;
 import io.reactivex.disposables.Disposable;
 import me.ghui.v2er.R;
+import me.ghui.v2er.databinding.ActMainBinding;
 import me.ghui.v2er.bus.Bus;
 import me.ghui.v2er.bus.event.TextSizeChangeEvent;
-import me.ghui.v2er.general.ActivityReloader;
-import me.ghui.v2er.general.GlideApp;
+import me.ghui.v2er.image.ImageLoaders;
 import me.ghui.v2er.general.Navigator;
 import me.ghui.v2er.general.Page;
 import me.ghui.v2er.module.base.BaseActivity;
@@ -53,8 +53,8 @@ import me.ghui.v2er.util.DarkModelUtils;
 import me.ghui.v2er.util.L;
 import me.ghui.v2er.util.ScaleUtils;
 import me.ghui.v2er.util.Theme;
+import me.ghui.v2er.util.ThemeModeController;
 import me.ghui.v2er.util.UserUtils;
-import me.ghui.v2er.util.Utils;
 import me.ghui.v2er.util.ViewUtils;
 import me.ghui.v2er.util.FontSizeUtil;
 import me.ghui.v2er.util.VshareVersionChecker;
@@ -77,20 +77,15 @@ public class MainActivity extends BaseActivity implements View.OnClickListener,
 
     public static boolean isAlive;
     private final String[] TAB_TITLES = {" 全部", "消息", "VXNA", "收藏"};
-    @BindView(R.id.left_draw_layout)
     DrawerLayout mDrawerLayout;
-    @BindView(R.id.navigationview_main)
     NavigationView mNavigationView;
-    @BindView(R.id.tablayout_main)
     CSlidingTabLayout mSlidingTabLayout;
-    @BindView(R.id.viewpager_main)
     ViewPager mViewPager;
-    @BindView(R.id.main_toolbar)
     BaseToolBar mToolbar;
-    @BindView(R.id.tab_menu_container)
     ViewGroup mTabMenuContainer;
-    @BindView(R.id.main_appbar)
     AppBarLayout mAppBarLayout;
+    private ActMainBinding mBinding;
+    private MainViewModel mViewModel;
     private NewsFragment mNewsFragment;
     private MsgFragment mMsgFragment;
     private XnaTabFragment mXnaFragment;
@@ -121,7 +116,24 @@ public class MainActivity extends BaseActivity implements View.OnClickListener,
     }
 
     @Override
+    protected void bindViews() {
+        mBinding = ActMainBinding.bind(mContentRoot);
+        mDrawerLayout = mBinding.leftDrawLayout;
+        mNavigationView = mBinding.navigationviewMain;
+        mSlidingTabLayout = mBinding.tablayoutMain;
+        mViewPager = mBinding.viewpagerMain;
+        mToolbar = mBinding.mainToolbar;
+        mTabMenuContainer = mBinding.tabMenuContainer;
+        mAppBarLayout = mBinding.mainAppbar;
+    }
+
+    @Override
     protected boolean supportSlideBack() {
+        return false;
+    }
+
+    @Override
+    protected boolean useMaxContentWidth() {
         return false;
     }
 
@@ -132,7 +144,6 @@ public class MainActivity extends BaseActivity implements View.OnClickListener,
 
     protected void configToolBar() {
         // Apply padding to AppBarLayout for status bar
-        Utils.setPaddingForStatusBar(mAppBarLayout);
         mToolbar.setOnDoubleTapListener(this);
         mToolbar.setElevation(0);
         mToolbar.setNavigationIcon(R.drawable.nav);
@@ -205,9 +216,9 @@ public class MainActivity extends BaseActivity implements View.OnClickListener,
     @Override
     protected void init() {
         isAlive = true;
+        mViewModel = new ViewModelProvider(this).get(MainViewModel.class);
         configToolBar();
 
-        Utils.setPaddingForStatusBar(mNavigationView);
         mNavigationView.setItemIconTintList(null);
         mNavHeaderView = mNavigationView.getHeaderView(0);
         mAvatarImg = mNavHeaderView.findViewById(R.id.avatar_img);
@@ -298,10 +309,9 @@ public class MainActivity extends BaseActivity implements View.OnClickListener,
                 super.onOffsetChanged(appBarLayout, verticalOffset);
                 // Calculate toolbar's visibility based on its position
                 int toolbarHeight = mToolbar.getHeight();
-                int statusBarHeight = Utils.getStatusBarHeight();
 
                 // When toolbar is scrolled up and would be under status bar, hide it
-                if (verticalOffset < 0 && Math.abs(verticalOffset) >= toolbarHeight - statusBarHeight) {
+                if (verticalOffset < 0 && Math.abs(verticalOffset) >= toolbarHeight) {
                     mToolbar.setVisibility(View.INVISIBLE);
                 } else {
                     mToolbar.setVisibility(View.VISIBLE);
@@ -313,9 +323,11 @@ public class MainActivity extends BaseActivity implements View.OnClickListener,
                 // Only update when fully expanded or collapsed, ignore IDLE state
                 if (state == State.EXPANDED) {
                     isAppbarExpanded = true;
+                    mViewModel.setAppBarExpanded(true);
                     mToolbar.setVisibility(View.VISIBLE);
                 } else if (state == State.COLLAPSED) {
                     isAppbarExpanded = false;
+                    mViewModel.setAppBarExpanded(false);
                     mToolbar.setVisibility(View.INVISIBLE);
                 }
                 // IDLE state doesn't change the expanded status
@@ -332,23 +344,14 @@ public class MainActivity extends BaseActivity implements View.OnClickListener,
         initCheckIn();
         initVshareVersionChecker();
 
-        int index = Math.max(0, Math.min(getIntent().getIntExtra(TAB_INDEX, 0),
-                TAB_TITLES.length - 1));
+        int requestedTab = mViewModel.hasTab()
+                ? mViewModel.getTab() : getIntent().getIntExtra(TAB_INDEX, 0);
+        int index = Math.max(0, Math.min(requestedTab, TAB_TITLES.length - 1));
         mSlidingTabLayout.setCurrentTab(index);
-        isAppbarExpanded = getIntent().getBooleanExtra(TOPIC_IS_APPBAR_EXPANDED, true);
+        isAppbarExpanded = mViewModel.hasTab()
+                ? mViewModel.isAppBarExpanded()
+                : getIntent().getBooleanExtra(TOPIC_IS_APPBAR_EXPANDED, true);
         mAppBarLayout.setExpanded(isAppbarExpanded);
-    }
-
-    @Override
-    protected void reloadMode(int mode) {
-        ActivityReloader.target(this)
-                .putExtra(TAB_INDEX, mSlidingTabLayout.getCurrentTab())
-                .putExtra(TOPIC_IS_APPBAR_EXPANDED, isAppbarExpanded)
-                .putExtra(PAGE_ONE_DATA, mNewsFragment.getRestoreData())
-                .putExtra(PAGE_TWO_DATA, mMsgFragment.getRestoreData())
-                .putExtra(PAGE_THREE_DATA, mXnaFragment.getRestoreData())
-                .putExtra(PAGE_FOUR_DATA, mNodeStarFragment.getRestoreData())
-                .reload();
     }
 
     private void onNightMenuItemClicked(boolean isNightMode) {
@@ -360,13 +363,13 @@ public class MainActivity extends BaseActivity implements View.OnClickListener,
                     .positiveText("关闭", dialog -> {
                         DarkModelUtils.saveEnableAutoSwitch(false);
                         DarkModelUtils.saveModeMannually(wanttedMode);
-                        reloadMode(wanttedMode);
+                        ThemeModeController.refreshNow();
                     }).negativeText("暂时不用")
                     .build().show();
         } else {
             mNightSwitch.toggle();
             DarkModelUtils.saveModeMannually(wanttedMode);
-            reloadMode(wanttedMode);
+            ThemeModeController.refreshNow();
         }
     }
 
@@ -408,7 +411,7 @@ public class MainActivity extends BaseActivity implements View.OnClickListener,
     }
 
     private void initCheckIn() {
-        mCheckInPresenter = new CheckInPresenter(this);
+        mCheckInPresenter = new CheckInPresenter(this, getAppComponent().apis());
         mCheckInPresenter.start();
     }
 
@@ -524,7 +527,7 @@ public class MainActivity extends BaseActivity implements View.OnClickListener,
         UserInfo userInfo = UserUtils.getUserInfo();
         if (userInfo != null) {
             mUserNameTv.setText(userInfo.getUserName());
-            GlideApp.with(getContext())
+            ImageLoaders.with(getContext())
                     .load(userInfo.getAvatar())
                     .override(Target.SIZE_ORIGINAL, Target.SIZE_ORIGINAL)
                     .placeholder(R.drawable.avatar_placeholder_drawable)
@@ -592,6 +595,11 @@ public class MainActivity extends BaseActivity implements View.OnClickListener,
     }
 
     @Override
+    protected boolean hasCustomBackHandling() {
+        return true;
+    }
+
+    @Override
     public void updateUnReadMsg(int position, int count) {
         if (count <= 0) {//hide
             mSlidingTabLayout.hideMsg(position);
@@ -648,6 +656,9 @@ public class MainActivity extends BaseActivity implements View.OnClickListener,
 
     @Override
     public void onTabSelect(int position) {
+        if (mViewModel != null) {
+            mViewModel.setTab(position);
+        }
         L.d("onTabSelect");
         mTab1ArrowView.setColorFilter(Theme.getColor(position == 0
                 ? R.attr.tablayout_selected_color : R.attr.tablayout_unselected_color, this));

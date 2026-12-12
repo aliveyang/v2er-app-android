@@ -9,8 +9,8 @@ import java.util.List;
 
 import javax.inject.Inject;
 
-import butterknife.BindView;
 import me.ghui.v2er.R;
+import me.ghui.v2er.databinding.CommonLoadMoreRecyclerviewBinding;
 import me.ghui.v2er.adapter.base.MultiItemTypeAdapter;
 import me.ghui.v2er.adapter.base.ViewHolder;
 import me.ghui.v2er.injector.component.DaggerNewsComponent;
@@ -21,6 +21,12 @@ import me.ghui.v2er.network.bean.TopicBasicInfo;
 import me.ghui.v2er.util.L;
 import me.ghui.v2er.util.UserUtils;
 import me.ghui.v2er.widget.LoadMoreRecyclerView;
+import me.ghui.v2er.bus.event.TopicStatusChangedEvent;
+import me.ghui.v2er.util.Check;
+import me.ghui.v2er.module.base.TopicListHelper;
+
+import org.greenrobot.eventbus.Subscribe;
+import org.greenrobot.eventbus.ThreadMode;
 
 /**
  * Created by ghui on 22/03/2017.
@@ -29,8 +35,8 @@ import me.ghui.v2er.widget.LoadMoreRecyclerView;
 public class NewsFragment extends BaseHomeFragment<NewsContract.IPresenter> implements NewsContract.IView,
         MultiItemTypeAdapter.OnItemClickListener, MainActivity.ChangeTabTypeDelegate {
 
-    @BindView(R.id.base_recyclerview)
     LoadMoreRecyclerView mRecyclerView;
+    private CommonLoadMoreRecyclerviewBinding mBinding;
     @Inject
     LoadMoreRecyclerView.Adapter<NewsInfo.Item> mAdapter;
     private TabInfo mCurrentTab;
@@ -73,6 +79,12 @@ public class NewsFragment extends BaseHomeFragment<NewsContract.IPresenter> impl
     @Override
     protected int attachLayoutRes() {
         return R.layout.common_load_more_recyclerview;
+    }
+
+    @Override
+    protected void bindViews() {
+        mBinding = CommonLoadMoreRecyclerviewBinding.bind(mContentRoot);
+        mRecyclerView = mBinding.getRoot();
     }
 
     @Override
@@ -145,7 +157,27 @@ public class NewsFragment extends BaseHomeFragment<NewsContract.IPresenter> impl
         mAdapter.setData(items, isLoadMore);
         mRecyclerView.setHasMore(mCurrentTab.isDefaultTab());
         if (!isLoadMore) {
+            if (items == null || items.isEmpty()) {
+                showEmptyState("暂时没有内容");
+            } else {
+                hideStateView();
+            }
             mRecyclerView.scrollToPosition(0);
+        }
+    }
+
+    @Subscribe(threadMode = ThreadMode.MAIN)
+    public void onTopicStatusChanged(TopicStatusChangedEvent event) {
+        if (!event.ignored || Check.isEmpty(event.topicId)) {
+            return;
+        }
+        List<NewsInfo.Item> data = mAdapter.getDatas();
+        if (data == null) {
+            return;
+        }
+        TopicListHelper.removeTopic(data, event.topicId, NewsInfo.Item::getId, mAdapter);
+        if (mNewsInfo != null) {
+            mNewsInfo.setItems(data);
         }
     }
 
@@ -183,5 +215,9 @@ public class NewsFragment extends BaseHomeFragment<NewsContract.IPresenter> impl
         mPresenter.start();
     }
 
+    @Override
+    public void onLoadMoreFailed() {
+        if (mRecyclerView != null) mRecyclerView.setLoadMoreFailed();
+    }
 
 }

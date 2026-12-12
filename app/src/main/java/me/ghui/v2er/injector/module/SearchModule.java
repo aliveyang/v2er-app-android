@@ -2,13 +2,13 @@ package me.ghui.v2er.injector.module;
 
 import dagger.Module;
 import dagger.Provides;
+import me.ghui.v2er.network.APIs;
 import me.ghui.v2er.R;
 import me.ghui.v2er.adapter.base.CommonLoadMoreAdapter;
 import me.ghui.v2er.adapter.base.ViewHolder;
 import me.ghui.v2er.module.home.SearchContract;
 import me.ghui.v2er.module.home.SearchFragment;
 import me.ghui.v2er.module.home.SearchPresenter;
-import me.ghui.v2er.network.bean.BingSearchResultInfo;
 import me.ghui.v2er.network.bean.SoV2EXSearchResultInfo;
 import me.ghui.v2er.widget.LoadMoreRecyclerView;
 import me.ghui.v2er.widget.richtext.RichText;
@@ -28,8 +28,8 @@ public class SearchModule {
     }
 
     @Provides
-    public SearchContract.IPresenter providePresenter() {
-        return new SearchPresenter(mFragment);
+    public SearchContract.IPresenter providePresenter(APIs apis) {
+        return new SearchPresenter(mFragment, apis);
     }
 
     @Provides

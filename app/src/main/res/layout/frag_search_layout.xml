@@ -77,8 +77,22 @@
             <me.ghui.v2er.widget.BaseRecyclerView
                 android:id="@+id/search_history_recyclerview"
                 style="@style/BaseRecyclerView"
+                android:layout_height="wrap_content"
                 android:layout_below="@id/linearLayout_search"
                 android:divider="@color/white"
+                android:visibility="gone" />
+
+            <TextView
+                android:id="@+id/search_history_clear"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_below="@id/search_history_recyclerview"
+                android:background="?android:attr/selectableItemBackground"
+                android:gravity="center"
+                android:padding="12dp"
+                android:text="@string/search_history_clear"
+                android:textColor="?attr/hintTextColor"
+                android:textSize="13sp"
                 android:visibility="gone" />
         </RelativeLayout>
     </androidx.cardview.widget.CardView>

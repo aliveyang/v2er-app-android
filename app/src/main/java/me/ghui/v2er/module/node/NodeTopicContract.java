@@ -1,6 +1,8 @@
 package me.ghui.v2er.module.node;
 
 import me.ghui.v2er.module.base.BaseContract;
+import me.ghui.v2er.module.base.IListIView;
+import me.ghui.v2er.module.base.IToastView;
 import me.ghui.v2er.network.bean.NodeInfo;
 import me.ghui.v2er.network.bean.NodeTopicInfo;
 
@@ -21,7 +23,7 @@ public class NodeTopicContract {
         public int getPage();
     }
 
-    public interface IView extends BaseContract.IView {
+    public interface IView extends IListIView, IToastView {
         String nodeName();
 
         String nodeId();

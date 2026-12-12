@@ -4,10 +4,10 @@ import android.app.Activity;
 import android.content.Context;
 import android.text.TextUtils;
 
-import es.dmoral.prefs.Prefs;
 import me.ghui.v2er.network.GeneralConsumer;
 import me.ghui.v2er.general.App;
 import me.ghui.v2er.general.Navigator;
+import me.ghui.v2er.general.Pref;
 import me.ghui.v2er.module.login.LoginActivity;
 import me.ghui.v2er.network.APIService;
 import me.ghui.v2er.network.Constants;
@@ -22,7 +22,7 @@ public class UserUtils {
     private static final String USER_INFO_KEY = Constants.PACKAGE_NAME + "user_info_key";
 
     public static UserInfo getUserInfo() {
-        String json = Prefs.with(App.get()).read(USER_INFO_KEY);
+        String json = Pref.read(USER_INFO_KEY);
         if (Check.notEmpty(json)) {
             return APIService.gson().fromJson(json, UserInfo.class);
         }
@@ -52,11 +52,11 @@ public class UserUtils {
     private static void saveLogin(UserInfo userInfo, boolean checkWechatPay) {
         if (userInfo == null || Check.isEmpty(userInfo.getUserName())) return;
         String json = APIService.gson().toJson(userInfo);
-        Prefs.with(App.get()).write(USER_INFO_KEY, json);
+        Pref.save(USER_INFO_KEY, json);
 
         String userName = userInfo.getUserName();
         if (TextUtils.isEmpty(userInfo.getId())) {
-            APIService.get().userInfo(userName)
+            App.get().getAppComponent().apis().userInfo(userName)
                     .compose(RxUtils.io_main())
                     .subscribe(new GeneralConsumer<UserInfo>() {
                         @Override
@@ -80,7 +80,7 @@ public class UserUtils {
         //1. crear cookie
         APIService.cookieJar().clearCookie();
         //2. crear userInfo
-        Prefs.with(App.get()).remove(USER_INFO_KEY);
+        Pref.remove(USER_INFO_KEY);
     }
 
     public static boolean notLoginAndProcessToLogin(boolean finishCurrentPage, Context context) {

@@ -9,6 +9,8 @@ import androidx.annotation.Nullable;
 import com.google.android.material.appbar.AppBarLayout;
 import com.google.android.material.appbar.CollapsingToolbarLayout;
 import androidx.recyclerview.widget.LinearLayoutManager;
+import androidx.recyclerview.widget.RecyclerView;
+import androidx.lifecycle.ViewModelProvider;
 import android.view.MenuItem;
 import android.view.View;
 import android.widget.ImageView;
@@ -24,30 +26,36 @@ import java.util.Map;
 
 import javax.inject.Inject;
 
-import butterknife.BindView;
-import butterknife.OnClick;
 import jp.wasabeef.glide.transformations.BlurTransformation;
 import me.ghui.v2er.util.Theme;
 import me.ghui.v2er.R;
+import me.ghui.v2er.databinding.ActTagPageBinding;
 import me.ghui.v2er.adapter.base.MultiItemTypeAdapter;
 import me.ghui.v2er.adapter.base.ViewHolder;
-import me.ghui.v2er.general.ActivityReloader;
-import me.ghui.v2er.general.GlideApp;
+import me.ghui.v2er.image.ImageLoaders;
 import me.ghui.v2er.general.Navigator;
 import me.ghui.v2er.general.ShareManager;
 import me.ghui.v2er.general.Vtml;
 import me.ghui.v2er.injector.component.DaggerNodeTopicComponnet;
 import me.ghui.v2er.injector.module.NodeTopicModule;
 import me.ghui.v2er.module.base.BaseActivity;
+import me.ghui.v2er.module.base.ListStateViewModel;
+import me.ghui.v2er.module.base.ListScrollStateHelper;
+import me.ghui.v2er.module.base.TopicListHelper;
 import me.ghui.v2er.module.topic.TopicActivity;
 import me.ghui.v2er.network.bean.NodeInfo;
 import me.ghui.v2er.network.bean.NodeTopicInfo;
 import me.ghui.v2er.network.bean.TopicBasicInfo;
 import me.ghui.v2er.util.L;
 import me.ghui.v2er.util.UriUtils;
-import me.ghui.v2er.util.Utils;
 import me.ghui.v2er.util.ViewUtils;
 import me.ghui.v2er.widget.BaseToolBar;
+import me.ghui.v2er.bus.event.TopicStatusChangedEvent;
+import me.ghui.v2er.util.TopicIdUtils;
+import me.ghui.v2er.util.Check;
+
+import org.greenrobot.eventbus.Subscribe;
+import org.greenrobot.eventbus.ThreadMode;
 import me.ghui.v2er.widget.FollowProgressBtn;
 import me.ghui.v2er.widget.HackRecyclerView;
 import me.ghui.v2er.widget.LoadMoreRecyclerView;
@@ -71,28 +79,19 @@ public class NodeTopicActivity extends BaseActivity<NodeTopicContract.IPresenter
     private static final String TOPIC_Y_POS_OFFSET_KEY = KEY("topic_y_pos_offset");
     private static final String TOPIC_IS_APPBAR_EXPANDED = KEY("topic_is_appbar_expanded");
     private static final String TOPIC_CURRENT_PAGE = KEY("topic_current_page");
-    @BindView(R.id.base_recyclerview)
     HackRecyclerView mRecyclerView;
-    @BindView(R.id.node_img)
     ImageView mNodeImg;
-    @BindView(R.id.big_img_bg)
     ImageView mBigImgBg;
-    @BindView(R.id.node_name_tv)
     TextView mNodeText;
-    @BindView(R.id.node_describtion_tv)
     TextView mNodeDesTv;
-    @BindView(R.id.collapsing_toolbar_layout)
     CollapsingToolbarLayout mCollapsingToolbarLayout;
-    @BindView(R.id.node_info_appbar_layout)
     AppBarLayout mAppBarLayout;
-    @BindView(R.id.node_info_toobar)
     BaseToolBar mToolbar;
-    @BindView(R.id.node_topic_num)
     TextView mNodeTopicNumTv;
-    @BindView(R.id.node_star_num)
     TextView mNodeStarNumTv;
-    @BindView(R.id.node_info_star_ct)
     FollowProgressBtn mStarBtn;
+    private ActTagPageBinding mBinding;
+    private ListStateViewModel mListState;
     @Inject
     LoadMoreRecyclerView.Adapter<NodeTopicInfo.Item> mAdapter;
     private String mTagName;
@@ -160,6 +159,23 @@ public class NodeTopicActivity extends BaseActivity<NodeTopicContract.IPresenter
     }
 
     @Override
+    protected void bindViews() {
+        mBinding = ActTagPageBinding.bind(mContentRoot);
+        mRecyclerView = mContentRoot.findViewById(R.id.base_recyclerview);
+        mNodeImg = mBinding.nodeImg;
+        mBigImgBg = mBinding.bigImgBg;
+        mNodeText = mBinding.nodeNameTv;
+        mNodeDesTv = mBinding.nodeDescribtionTv;
+        mCollapsingToolbarLayout = mBinding.collapsingToolbarLayout;
+        mAppBarLayout = mBinding.nodeInfoAppbarLayout;
+        mToolbar = mBinding.nodeInfoToobar;
+        mNodeTopicNumTv = mBinding.nodeTopicNum;
+        mNodeStarNumTv = mBinding.nodeStarNum;
+        mStarBtn = mBinding.nodeInfoStarCt;
+        mStarBtn.setOnClickListener(v -> onStarBtnClicked());
+    }
+
+    @Override
     protected BaseToolBar attachToolbar() {
         return null;
     }
@@ -187,7 +203,6 @@ public class NodeTopicActivity extends BaseActivity<NodeTopicContract.IPresenter
     @Override
     protected void init() {
         getWindow().setStatusBarColor(Color.TRANSPARENT);
-        Utils.setPaddingForStatusBar(mToolbar);
         setEnterSharedElementCallback(mCallback);
         mToolbar.setOnDoubleTapListener(this);
         mToolbar.inflateMenu(R.menu.node_info_toolbar_menu);
@@ -221,6 +236,9 @@ public class NodeTopicActivity extends BaseActivity<NodeTopicContract.IPresenter
         mRecyclerView.setLayoutManager(mLayoutManager);
         mRecyclerView.setAdapter(mAdapter);
         mAdapter.setOnItemClickListener(this);
+        mListState = new ViewModelProvider(this).get(ListStateViewModel.class);
+        mListState.prepareRestore();
+        mRecyclerView.addOnScrollListener(ListScrollStateHelper.saver(mLayoutManager, mListState));
         mAppBarLayout.addOnOffsetChangedListener(new AppBarStateChangeListener() {
             @Override
             public void onStateChanged(AppBarLayout appBarLayout, State state) {
@@ -277,30 +295,14 @@ public class NodeTopicActivity extends BaseActivity<NodeTopicContract.IPresenter
     }
 
     @Override
-    protected void reloadMode(int mode) {
-        Intent intent = getIntent();
-        int pos = mLayoutManager.findFirstVisibleItemPosition();
-        int offset = mRecyclerView.getChildAt(0).getTop();
-        L.d("0findFirstCompletelyVisibleItemPosition: " + pos + ", top: " + offset);
-        if (mNodeTopicInfo != null) {
-            mNodeTopicInfo.setItems(mAdapter.getDatas());
-        }
-        ActivityReloader.target(this)
-                .putExtra(TAG_NODE_ID_KEY, intent.getStringExtra(TAG_NODE_ID_KEY))
-                .putExtra(TAG_INIT_PAGE_KEY, intent.getStringExtra(TAG_INIT_PAGE_KEY))
-                .putExtra(TOPIC_CURRENT_PAGE, mPresenter.getPage())
-                .putExtra(TOPIC_PAGE_Y_POS_KEY, pos)
-                .putExtra(TOPIC_Y_POS_OFFSET_KEY, offset)
-                .putExtra(TOPIC_IS_APPBAR_EXPANDED, isAppbarExpanted)
-                .putExtra(PAGE_DATA_NODE_KEY, mNodeInfo)
-                .putExtra(PAGE_DATA_NODE_TOPIC_KEY, mNodeTopicInfo)
-                .reload();
-    }
-
-    @Override
     protected void autoLoad() {
         if (mNodeTopicInfo == null) {
-            super.autoLoad();
+            int restoredPage = mListState == null ? -1 : mListState.getPage();
+            if (restoredPage > 0) {
+                mPresenter.loadData(restoredPage);
+            } else {
+                super.autoLoad();
+            }
         }
     }
 
@@ -336,7 +338,7 @@ public class NodeTopicActivity extends BaseActivity<NodeTopicContract.IPresenter
         mNodeTopicNumTv.setText(getString(R.string.node_topic_count, mNodeInfo.getTopics()));
         mNodeStarNumTv.setText(getString(R.string.node_star_count, mNodeInfo.getStars()));
         if (mNodeImg.getDrawable() == null || ViewUtils.isSameImgRes(mNodeImg, R.drawable.avatar_placeholder_drawable)) {
-            GlideApp.with(this)
+            ImageLoaders.with(this)
                     .load(nodeInfo.getAvatar())
                     .placeholder(R.drawable.avatar_placeholder_drawable)
                     .listener(new RequestListener<Drawable>() {
@@ -352,7 +354,7 @@ public class NodeTopicActivity extends BaseActivity<NodeTopicContract.IPresenter
                             return false;
                         }
                     }).into(mNodeImg);
-            GlideApp.with(this)
+            ImageLoaders.with(this)
                     .load(nodeInfo.getAvatar())
                     .placeholder(R.drawable.avatar_placeholder_drawable)
                     .transform(new BlurTransformation())
@@ -365,15 +367,42 @@ public class NodeTopicActivity extends BaseActivity<NodeTopicContract.IPresenter
         mNodeTopicInfo = nodeTopicInfo;
         if (mNodeTopicInfo == null) {
             mAdapter.setData(null);
+            showEmptyState("该节点还没有主题");
             return;
         }
         mAdapter.setData(mNodeTopicInfo.getItems(), isLoadMore);
+        mListState.setPage(mPresenter.getPage());
+        if (!isLoadMore) {
+            if (mNodeTopicInfo.getItems() == null || mNodeTopicInfo.getItems().isEmpty()) {
+                showEmptyState("该节点还没有主题");
+            } else {
+                hideStateView();
+            }
+        }
         mRecyclerView.setHasMore(mNodeTopicInfo.getTotal() > mAdapter.getContentItemCount());
         toggleStar(mNodeTopicInfo.hasStared());
+        restoreScrollPosition();
+    }
+
+    private void restoreScrollPosition() {
+        ListScrollStateHelper.restore(mRecyclerView, mLayoutManager, mListState);
+    }
+
+    @Subscribe(threadMode = ThreadMode.MAIN)
+    public void onTopicStatusChanged(TopicStatusChangedEvent event) {
+        if (!event.ignored || Check.isEmpty(event.topicId) || mNodeTopicInfo == null) {
+            return;
+        }
+        List<NodeTopicInfo.Item> data = mAdapter.getDatas();
+        if (data == null) {
+            return;
+        }
+        TopicListHelper.removeTopic(data, event.topicId,
+                item -> TopicIdUtils.fromLink(item.getTopicLink()), mAdapter);
+        mNodeTopicInfo.setItems(data);
     }
 
 
-    @OnClick(R.id.node_info_star_ct)
     void onStarBtnClicked() {
         //star or unstar
         if (mNodeTopicInfo == null) {

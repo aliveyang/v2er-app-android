@@ -1,12 +1,11 @@
 package me.ghui.v2er.module.create;
 
-import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
 
 import me.ghui.v2er.util.Check;
-import me.ghui.v2er.network.APIService;
+import me.ghui.v2er.network.APIs;
 import me.ghui.v2er.network.GeneralConsumer;
 import me.ghui.v2er.network.bean.CreateTopicPageInfo;
 import me.ghui.v2er.network.bean.NodesInfo;
@@ -20,6 +19,7 @@ import me.ghui.v2er.util.UserUtils;
 public class CreateTopicPresenter implements CreateTopicContract.IPresenter {
 
     private CreateTopicContract.IView mView;
+    private final APIs mApis;
     private CreateTopicPageInfo mTopicPageInfo;
     private List<NodesInfo.Node> mNodesInfo;
 
@@ -34,8 +34,9 @@ public class CreateTopicPresenter implements CreateTopicContract.IPresenter {
         return mNodesInfo;
     }
 
-    public CreateTopicPresenter(CreateTopicContract.IView iView) {
+    public CreateTopicPresenter(CreateTopicContract.IView iView, APIs apis) {
         this.mView = iView;
+        this.mApis = apis;
     }
 
     @Override
@@ -45,7 +46,7 @@ public class CreateTopicPresenter implements CreateTopicContract.IPresenter {
         }
         // TODO: 2019-12-29 考虑加个缓存
 
-        APIService.get()
+        mApis
                 .nodes()
                 .compose(mView.rx())
                 .subscribe(new GeneralConsumer<NodesInfo>() {
@@ -53,7 +54,7 @@ public class CreateTopicPresenter implements CreateTopicContract.IPresenter {
                     public void onConsume(NodesInfo nodesInfo) {
                         // TODO: 2019-12-28 ugly here
                         mNodesInfo = nodesInfo;
-                        APIService.get().topicCreatePageInfo()
+                        mApis.topicCreatePageInfo()
                                 .compose(mView.rx(null))
                                 .subscribe(new GeneralConsumer<CreateTopicPageInfo>(mView) {
                                     @Override
@@ -99,7 +100,7 @@ public class CreateTopicPresenter implements CreateTopicContract.IPresenter {
         if (Check.notEmpty(content)) {
             content = content.replaceAll("\n", "\n\n");
         }
-        APIService.get().postTopic(mTopicPageInfo.toPostMap(title, content, nodeId))
+        mApis.postTopic(mTopicPageInfo.toPostMap(title, content, nodeId))
                 .compose(mView.rx())
                 .subscribe(new GeneralConsumer<TopicInfo>(mView) {
                     @Override

@@ -1,18 +1,21 @@
 package me.ghui.v2er.general;
 
-import android.app.Fragment;
+import androidx.fragment.app.Fragment;
 
 import me.ghui.v2er.R;
 import me.ghui.v2er.module.base.BaseActivity;
+import me.ghui.v2er.module.base.PageHostViewModel;
 import me.ghui.v2er.module.settings.AutoSwitchDayNightSetting;
 import me.ghui.v2er.module.settings.ContactFragment;
 import me.ghui.v2er.module.settings.SettingFragment;
-import me.ghui.v2er.util.Utils;
 import me.ghui.v2er.widget.BaseToolBar;
+
+import androidx.lifecycle.ViewModelProvider;
 
 public class PageHost extends BaseActivity {
     public static final String PAGE_ID = "PageHost.pageId";
     private Page mPage;
+    private PageHostViewModel mViewModel;
 
     @Override
     protected int attachLayoutRes() {
@@ -22,49 +25,61 @@ public class PageHost extends BaseActivity {
     @Override
     protected void configToolBar(BaseToolBar toolBar) {
         super.configToolBar(toolBar);
-        Utils.setPaddingForStatusBar(toolBar);
     }
 
     @Override
     protected void init() {
         super.init();
-        mPage = (Page) getIntent().getSerializableExtra(PAGE_ID);
+        mViewModel = new ViewModelProvider(this).get(PageHostViewModel.class);
+        String pageId = mViewModel.getPageId();
+        if (pageId == null) {
+            mPage = (Page) getIntent().getSerializableExtra(PAGE_ID);
+            if (mPage != null) {
+                mViewModel.setPageId(mPage.name());
+            }
+        } else {
+            mPage = Page.valueOf(pageId);
+        }
         if (mPage == null) {
             throw new RuntimeException("wrong page id");
         }
-        getFragmentManager().beginTransaction()
-                .add(R.id.fragment_container, getFragment(mPage))
-                .commitAllowingStateLoss();
+        setTitle(titleForPage(mPage));
+        if (getSupportFragmentManager().findFragmentById(R.id.fragment_container) == null) {
+            getSupportFragmentManager().beginTransaction()
+                    .add(R.id.fragment_container, createFragment(mPage))
+                    .commitAllowingStateLoss();
+        }
     }
 
-    @Override
-    public void reloadMode(int mode) {
-        ActivityReloader.target(this)
-                .putExtra(PAGE_ID, mPage)
-                .reload();
-    }
-
-    private Fragment getFragment(Page pageID) {
+    private Fragment createFragment(Page pageID) {
         Fragment fragment;
-        String title;
         switch (pageID) {
             case SETTING:
                 fragment = SettingFragment.newInstance();
-                title = "设置";
                 break;
             case CONTACT:
                 fragment = ContactFragment.newInstance();
-                title = "联系";
                 break;
             case AUTO_SWITCH_DARK_MODE:
                 fragment = AutoSwitchDayNightSetting.newInstance();
-                title = "深色模式";
                 break;
             default:
                 throw new RuntimeException("wrong page id: " + pageID);
         }
-        setTitle(title);
         return fragment;
+    }
+
+    private String titleForPage(Page pageID) {
+        switch (pageID) {
+            case SETTING:
+                return "设置";
+            case CONTACT:
+                return "联系";
+            case AUTO_SWITCH_DARK_MODE:
+                return "深色模式";
+            default:
+                throw new RuntimeException("wrong page id: " + pageID);
+        }
     }
 
 }

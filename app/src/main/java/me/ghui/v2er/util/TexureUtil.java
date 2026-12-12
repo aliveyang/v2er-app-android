@@ -21,10 +21,10 @@ public class TexureUtil {
     }
 
     public static int fitMaxHeight() {
-        if (maxSize > 0) return maxSize;
+        if (maxSize > 0) return capToScreen(maxSize);
         maxSize = Pref.readInt(KEY);
         if (maxSize > 0) {
-            return maxSize;
+            return capToScreen(maxSize);
         }
         // Safe minimum default size
         final int IMAGE_MAX_BITMAP_DIMENSION = 2048;
@@ -61,7 +61,11 @@ public class TexureUtil {
         // Return largest texture size found, or default
         maxSize = (int) (Math.max(maximumTextureSize * 0.6, IMAGE_MAX_BITMAP_DIMENSION));
         Pref.save(KEY, maxSize);
-        return maxSize;
+        return capToScreen(maxSize);
+    }
+
+    private static int capToScreen(int size) {
+        return Math.min(size, Math.max(2048, ScaleUtils.getScreenContentH() * 2));
     }
 
 }

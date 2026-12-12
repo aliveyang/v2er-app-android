@@ -5,17 +5,15 @@ import android.util.Base64;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
-import java.io.FileInputStream;
-import java.io.IOException;
-import java.util.concurrent.TimeUnit;
-
 import io.reactivex.Observable;
-import me.ghui.v2er.BuildConfig;
+import io.reactivex.schedulers.Schedulers;
 import me.ghui.v2er.general.Pref;
+import me.ghui.v2er.network.HttpClientFactory;
 import me.ghui.v2er.util.Check;
-import me.ghui.v2er.util.L;
 import okhttp3.OkHttpClient;
-import okhttp3.logging.HttpLoggingInterceptor;
+import okhttp3.MediaType;
+import okhttp3.MultipartBody;
+import okhttp3.RequestBody;
 import retrofit2.Retrofit;
 import retrofit2.adapter.rxjava2.RxJava2CallAdapterFactory;
 import retrofit2.converter.gson.GsonConverterFactory;
@@ -29,20 +27,11 @@ public class ImgurService {
     private final ImgurAPI mImgurAPI;
 
     private ImgurService() {
-        OkHttpClient.Builder builder = new OkHttpClient.Builder()
-                .connectTimeout(ImgurConstants.UPLOAD_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-                .writeTimeout(ImgurConstants.UPLOAD_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-                .readTimeout(ImgurConstants.UPLOAD_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-                .retryOnConnectionFailure(true);
-
-        if (BuildConfig.DEBUG) {
-            builder.addInterceptor(new HttpLoggingInterceptor(L::v)
-                    .setLevel(HttpLoggingInterceptor.Level.BASIC));
-        }
+        OkHttpClient uploadClient = HttpClientFactory.uploadClient();
 
         Retrofit retrofit = new Retrofit.Builder()
                 .baseUrl(ImgurConstants.API_BASE_URL)
-                .client(builder.build())
+                .client(uploadClient)
                 .addConverterFactory(GsonConverterFactory.create())
                 .addCallAdapterFactory(RxJava2CallAdapterFactory.create())
                 .build();
@@ -83,13 +72,11 @@ public class ImgurService {
             return Observable.error(new FileTooLargeException(
                     "File size exceeds 10MB limit: " + (file.length() / 1024 / 1024) + "MB"));
         }
-
-        try {
-            String base64Image = encodeFileToBase64(file);
-            return mImgurAPI.uploadImage(getAuthorizationHeader(), base64Image);
-        } catch (IOException e) {
-            return Observable.error(e);
-        }
+        return Observable.defer(() -> {
+            RequestBody body = RequestBody.create(file, MediaType.parse("image/*"));
+            MultipartBody.Part part = MultipartBody.Part.createFormData("image", file.getName(), body);
+            return mImgurAPI.uploadImageMultipart(getAuthorizationHeader(), part);
+        }).subscribeOn(Schedulers.io());
     }
 
     /**
@@ -117,14 +104,6 @@ public class ImgurService {
      */
     public Observable<ImgurUploadResponse> uploadImage(Bitmap bitmap) {
         return uploadImage(bitmap, 80);
-    }
-
-    private String encodeFileToBase64(File file) throws IOException {
-        FileInputStream fis = new FileInputStream(file);
-        byte[] bytes = new byte[(int) file.length()];
-        fis.read(bytes);
-        fis.close();
-        return Base64.encodeToString(bytes, Base64.NO_WRAP);
     }
 
     private String encodeBitmapToBase64(Bitmap bitmap, int quality) {

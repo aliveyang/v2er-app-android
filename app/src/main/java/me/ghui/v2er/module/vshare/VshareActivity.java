@@ -10,31 +10,30 @@ import androidx.recyclerview.widget.LinearLayoutManager;
 import com.bumptech.glide.load.resource.bitmap.RoundedCorners;
 import com.bumptech.glide.request.RequestOptions;
 
-import butterknife.BindView;
 import io.reactivex.android.schedulers.AndroidSchedulers;
 import io.reactivex.disposables.Disposable;
 import io.reactivex.schedulers.Schedulers;
 import me.ghui.v2er.R;
+import me.ghui.v2er.databinding.ActivityVshareBinding;
 import me.ghui.v2er.adapter.base.CommonAdapter;
 import me.ghui.v2er.adapter.base.MultiItemTypeAdapter;
 import me.ghui.v2er.adapter.base.ViewHolder;
-import me.ghui.v2er.general.ActivityReloader;
-import me.ghui.v2er.general.GlideApp;
 import me.ghui.v2er.module.base.BaseActivity;
 import me.ghui.v2er.module.base.BaseContract;
-import me.ghui.v2er.network.APIService;
+import me.ghui.v2er.general.App;
+import me.ghui.v2er.image.ImageLoaders;
+import me.ghui.v2er.util.IntentUtils;
 import me.ghui.v2er.network.bean.VshareVersionInfo;
 import me.ghui.v2er.util.L;
 import me.ghui.v2er.util.ScaleUtils;
-import me.ghui.v2er.util.Utils;
 import me.ghui.v2er.widget.BaseRecyclerView;
 import me.ghui.v2er.widget.BaseToolBar;
 
 public class VshareActivity extends BaseActivity<BaseContract.IPresenter>
         implements MultiItemTypeAdapter.OnItemClickListener {
 
-    @BindView(R.id.base_recyclerview)
     BaseRecyclerView mRecyclerView;
+    private ActivityVshareBinding mBinding;
 
     private CommonAdapter<VshareVersionInfo.Item> mAdapter;
     private Disposable mDisposable;
@@ -52,14 +51,14 @@ public class VshareActivity extends BaseActivity<BaseContract.IPresenter>
     }
 
     @Override
-    protected void configToolBar(BaseToolBar toolBar) {
-        super.configToolBar(toolBar);
-        Utils.setPaddingForStatusBar(toolBar);
+    protected void bindViews() {
+        mBinding = ActivityVshareBinding.bind(mContentRoot);
+        mRecyclerView = mBinding.baseRecyclerview;
     }
 
     @Override
-    protected void reloadMode(int mode) {
-        ActivityReloader.target(this).reload();
+    protected void configToolBar(BaseToolBar toolBar) {
+        super.configToolBar(toolBar);
     }
 
     @Override
@@ -75,7 +74,7 @@ public class VshareActivity extends BaseActivity<BaseContract.IPresenter>
                 if (iconUrl != null && iconUrl.startsWith("/")) {
                     iconUrl = "https://v2er.app" + iconUrl;
                 }
-                GlideApp.with(mContext)
+                ImageLoaders.with(mContext)
                         .load(iconUrl)
                         .apply(mIconOptions)
                         .placeholder(R.drawable.avatar_placeholder_drawable)
@@ -92,7 +91,7 @@ public class VshareActivity extends BaseActivity<BaseContract.IPresenter>
 
     private void loadData() {
         showLoading();
-        mDisposable = APIService.get()
+        mDisposable = App.get().getAppComponent().apis()
                 .getVshareVersion()
                 .subscribeOn(Schedulers.io())
                 .observeOn(AndroidSchedulers.mainThread())
@@ -112,7 +111,7 @@ public class VshareActivity extends BaseActivity<BaseContract.IPresenter>
     public void onItemClick(View view, ViewHolder holder, int position) {
         VshareVersionInfo.Item item = mAdapter.getDatas().get(position);
         if (item.getUrl() != null) {
-            Utils.openInBrowser(item.getUrl(), this);
+            IntentUtils.openInBrowser(item.getUrl(), this);
         }
     }
 

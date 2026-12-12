@@ -8,7 +8,6 @@ import androidx.annotation.Nullable;
 
 import java.util.Locale;
 
-import me.ghui.v2er.R;
 import me.ghui.v2er.general.Navigator;
 import me.ghui.v2er.module.create.CreateTopicActivity;
 import me.ghui.v2er.module.base.BaseActivity;
@@ -16,7 +15,6 @@ import me.ghui.v2er.module.drawer.dailyhot.DailyHotActivity;
 import me.ghui.v2er.module.drawer.star.StarActivity;
 import me.ghui.v2er.module.home.MainActivity;
 import me.ghui.v2er.network.UrlInterceptor;
-import me.ghui.v2er.util.DarkModelUtils;
 
 /**
  * Created by ghui on 30/06/2017.
@@ -26,22 +24,8 @@ public class RouteActivity extends Activity {
     @Override
     protected void onCreate(@Nullable Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        initTheme();
         route();
         finish();
-    }
-
-    private void initTheme() {
-        int dayNightMode = DarkModelUtils.getMode();
-        switch (dayNightMode) {
-            case DarkModelUtils.DARK_MODE:
-                setTheme(R.style.NightTheme);
-                break;
-            case DarkModelUtils.DEFAULT_MODE:
-            default:
-                setTheme(R.style.DayTheme);
-                break;
-        }
     }
 
     private void route() {

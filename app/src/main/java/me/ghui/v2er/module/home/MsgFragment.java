@@ -7,8 +7,8 @@ import android.view.View;
 
 import javax.inject.Inject;
 
-import butterknife.BindView;
 import me.ghui.v2er.R;
+import me.ghui.v2er.databinding.CommonLoadMoreRecyclerviewBinding;
 import me.ghui.v2er.adapter.base.MultiItemTypeAdapter;
 import me.ghui.v2er.adapter.base.ViewHolder;
 import me.ghui.v2er.injector.component.DaggerMsgComponent;
@@ -25,8 +25,8 @@ import me.ghui.v2er.widget.LoadMoreRecyclerView;
 public class MsgFragment extends BaseHomeFragment<MsgContract.IPresenter>
         implements MsgContract.IView, MultiItemTypeAdapter.OnItemClickListener {
 
-    @BindView(R.id.base_recyclerview)
     LoadMoreRecyclerView mRecyclerView;
+    private CommonLoadMoreRecyclerviewBinding mBinding;
 
     @Inject
     LoadMoreRecyclerView.Adapter<NotificationInfo.Reply> mAdapter;
@@ -70,6 +70,12 @@ public class MsgFragment extends BaseHomeFragment<MsgContract.IPresenter>
     @Override
     protected int attachLayoutRes() {
         return R.layout.common_load_more_recyclerview;
+    }
+
+    @Override
+    protected void bindViews() {
+        mBinding = CommonLoadMoreRecyclerviewBinding.bind(mContentRoot);
+        mRecyclerView = mBinding.getRoot();
     }
 
     @Override
@@ -122,9 +128,17 @@ public class MsgFragment extends BaseHomeFragment<MsgContract.IPresenter>
         mNotificationInfo = info;
         if (info == null) {
             mAdapter.setData(null);
+            showEmptyState("暂时没有未读消息");
             return;
         }
         mAdapter.setData(info.getReplies(), isLoadMore);
+        if (!isLoadMore) {
+            if (info.getReplies() == null || info.getReplies().isEmpty()) {
+                showEmptyState("暂时没有未读消息");
+            } else {
+                hideStateView();
+            }
+        }
         mRecyclerView.setHasMore(mAdapter.getContentItemCount() < info.getTotal());
         if (mUpdateUnReadMsgDelegate != null) {
             mUpdateUnReadMsgDelegate.updateUnReadMsg(1, 0);
@@ -135,6 +149,11 @@ public class MsgFragment extends BaseHomeFragment<MsgContract.IPresenter>
     public void onItemClick(View view, ViewHolder holder, int position) {
         NotificationInfo.Reply item = mAdapter.getDatas().get(position);
         TopicActivity.openWithAutoScroll(item.getLink(), getContext(), item.getContent());
+    }
+
+    @Override
+    public void onLoadMoreFailed() {
+        if (mRecyclerView != null) mRecyclerView.setLoadMoreFailed();
     }
 
 }

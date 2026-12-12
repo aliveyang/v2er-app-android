@@ -18,7 +18,7 @@ import android.widget.TextView;
 
 import me.ghui.v2er.module.gallery.GalleryActivity;
 import me.ghui.v2er.module.imgviewer.ImagesInfo;
-import me.ghui.v2er.util.Utils;
+import me.ghui.v2er.util.WebUtils;
 
 /**
  * A movement method that traverses links in the text buffer and scrolls if necessary.
@@ -206,7 +206,7 @@ public class HtmlMovementMethod extends ScrollingMovementMethod {
             if (mUrlClickListener != null) {
                 mUrlClickListener.onUrlClick(((URLSpan) span).getURL());
             } else {
-                Utils.openWap(((URLSpan) span).getURL(), mTextView.getContext());
+                WebUtils.openWap(((URLSpan) span).getURL(), mTextView.getContext());
             }
         } else if (span instanceof ImageSpan) {
             String currentImg = ((ImageSpan) span).getSource();

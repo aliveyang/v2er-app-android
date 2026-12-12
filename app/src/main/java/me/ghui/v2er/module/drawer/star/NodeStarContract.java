@@ -1,6 +1,8 @@
 package me.ghui.v2er.module.drawer.star;
 
 import me.ghui.v2er.module.base.BaseContract;
+import me.ghui.v2er.module.base.IBaseView;
+import me.ghui.v2er.module.base.IToastView;
 import me.ghui.v2er.network.bean.NodeStarInfo;
 
 /**
@@ -8,7 +10,7 @@ import me.ghui.v2er.network.bean.NodeStarInfo;
  */
 
 public class NodeStarContract {
-    public interface IView extends BaseContract.IView {
+    public interface IView extends IBaseView, IToastView {
         void fillView(NodeStarInfo nodeInfo);
     }
 

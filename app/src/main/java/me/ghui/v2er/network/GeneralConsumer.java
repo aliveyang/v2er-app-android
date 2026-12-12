@@ -3,7 +3,6 @@ package me.ghui.v2er.network;
 import io.reactivex.Observable;
 import io.reactivex.Observer;
 import io.reactivex.disposables.Disposable;
-import me.ghui.v2er.BuildConfig;
 import me.ghui.v2er.network.bean.BaseInfo;
 import me.ghui.v2er.network.bean.IBase;
 import me.ghui.v2er.network.bean.LoginParam;
@@ -12,9 +11,7 @@ import me.ghui.v2er.network.bean.TwoStepLoginInfo;
 import me.ghui.v2er.util.L;
 import me.ghui.v2er.util.RxUtils;
 import me.ghui.v2er.util.UserUtils;
-import me.ghui.v2er.util.Utils;
 import me.ghui.v2er.util.Voast;
-import retrofit2.HttpException;
 
 /**
  * Created by ghui on 19/06/2017.
@@ -111,23 +108,7 @@ public abstract class GeneralConsumer<T extends IBase> implements Observer<T> {
 
     @Override
     public void onError(Throwable e) {
-        GeneralError generalError;
-        if (e instanceof GeneralError) {
-            generalError = (GeneralError) e;
-        } else {
-            if (e instanceof HttpException) {
-                HttpException he = (HttpException) e;
-                generalError = new GeneralError(he.code(), he.message());
-            } else {
-                // 未知错误
-                String msg = "Unknown Error";
-                if (!Utils.isNetworkAvailable()) msg = "Network Connection Error";
-                generalError = new GeneralError(ResultCode.NETWORK_ERROR, msg);
-                if (BuildConfig.DEBUG) {
-                    throw new RuntimeException(e);
-                }
-            }
-        }
+        GeneralError generalError = NetworkErrorMapper.map(e);
 
         if (mGeneralErrorHandler == null) {
             Voast.show(generalError.toast());

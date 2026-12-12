@@ -19,13 +19,11 @@ import com.bumptech.glide.load.engine.GlideException;
 import com.bumptech.glide.request.RequestListener;
 import com.bumptech.glide.request.target.Target;
 
-import butterknife.BindView;
-import butterknife.OnClick;
 import me.ghui.v2er.util.Check;
 import me.ghui.v2er.util.Theme;
 import me.ghui.v2er.R;
-import me.ghui.v2er.general.ActivityReloader;
-import me.ghui.v2er.general.GlideApp;
+import me.ghui.v2er.databinding.ActLoginBinding;
+import me.ghui.v2er.image.ImageLoaders;
 import me.ghui.v2er.general.Navigator;
 import me.ghui.v2er.general.Vtml;
 import me.ghui.v2er.injector.component.DaggerLoginComponent;
@@ -36,7 +34,7 @@ import me.ghui.v2er.module.settings.UserManualActivity;
 import me.ghui.v2er.network.Constants;
 import me.ghui.v2er.network.bean.LoginParam;
 import me.ghui.v2er.util.L;
-import me.ghui.v2er.util.Utils;
+import me.ghui.v2er.util.IntentUtils;
 import me.ghui.v2er.util.Voast;
 import me.ghui.v2er.widget.BaseToolBar;
 import me.ghui.v2er.widget.dialog.ConfirmDialog;
@@ -46,20 +44,14 @@ import me.ghui.v2er.widget.dialog.ConfirmDialog;
  */
 
 public class LoginActivity extends BaseActivity<LoginContract.IPresenter> implements LoginContract.IView {
-    @BindView(R.id.login_user_name_text_input_layout)
     TextInputLayout mUserInputLayout;
-    @BindView(R.id.login_psw_text_input_layout)
     TextInputLayout mPswInputLayout;
-    @BindView(R.id.login_go_btn)
     Button mLoginBtn;
-    @BindView(R.id.captcha_img)
     ImageView mCaptchaImg;
-    @BindView(R.id.login_captcha_text_input_layout)
     TextInputLayout mCaptchaInputLayout;
-    @BindView(R.id.capcha_wrapper)
     ViewGroup mCaptchaWrapper;
-    @BindView(R.id.img_loading_view)
     ProgressBar mImgLoadingView;
+    private ActLoginBinding mBinding;
 
     //登录参数加载成功标识
     private boolean mHasLoaded;
@@ -77,29 +69,22 @@ public class LoginActivity extends BaseActivity<LoginContract.IPresenter> implem
     @Override
     protected void init() {
         super.init();
-        Utils.setPaddingForNavbar(mRootView);
-    }
-
-    @Override
-    protected void reloadMode(int mode) {
-        ActivityReloader.target(this).reload();
     }
 
     @Override
     protected void configToolBar(BaseToolBar toolBar) {
         super.configToolBar(toolBar);
-        Utils.setPaddingForStatusBar(toolBar);
         toolBar.setElevation(0);
         toolBar.inflateMenu(R.menu.login_toolbar_menu);
         toolBar.setOnMenuItemClickListener(item -> {
             if (item.getItemId() == R.id.action_register) {
-                Utils.openInBrowser(Constants.BASE_URL + "/signup?r=ghui", this);
+                IntentUtils.openInBrowser(Constants.BASE_URL + "/signup?r=ghui", this);
             } else if (item.getItemId() == R.id.action_forgot_psw) {
-                Utils.openInBrowser(Constants.BASE_URL + "/forgot", this);
+                IntentUtils.openInBrowser(Constants.BASE_URL + "/forgot", this);
             } else if (item.getItemId() == R.id.action_faq) {
                 Navigator.from(this).to(UserManualActivity.class).start();
             } else if (item.getItemId() == R.id.action_about) {
-                Utils.openInBrowser(Constants.BASE_URL + "/about", this);
+                IntentUtils.openInBrowser(Constants.BASE_URL + "/about", this);
             }
             return true;
         });
@@ -111,11 +96,25 @@ public class LoginActivity extends BaseActivity<LoginContract.IPresenter> implem
     }
 
     @Override
+    protected void bindViews() {
+        mBinding = ActLoginBinding.bind(mContentRoot);
+        mUserInputLayout = mBinding.loginUserNameTextInputLayout;
+        mPswInputLayout = mBinding.loginPswTextInputLayout;
+        mLoginBtn = mBinding.loginGoBtn;
+        mCaptchaImg = mBinding.captchaImg;
+        mCaptchaInputLayout = mBinding.loginCaptchaTextInputLayout;
+        mCaptchaWrapper = mBinding.capchaWrapper;
+        mImgLoadingView = mBinding.imgLoadingView;
+        mBinding.captchaImgWrapper.setOnClickListener(v -> onCatchaClicked());
+        mLoginBtn.setOnClickListener(v -> onLoginClicked());
+        mBinding.loginByGoogleBtn.setOnClickListener(v -> onSignInWithGoogleClicked());
+    }
+
+    @Override
     protected void autoLoad() {
         mPresenter.start();
     }
 
-    @OnClick(R.id.captcha_img_wrapper)
     void onCatchaClicked() {
         mCaptchaImg.setVisibility(View.INVISIBLE);
         mImgLoadingView.setVisibility(View.VISIBLE);
@@ -127,7 +126,6 @@ public class LoginActivity extends BaseActivity<LoginContract.IPresenter> implem
         return Theme.getColor(R.attr.colorPrimary, this);
     }
 
-    @OnClick(R.id.login_go_btn)
     void onLoginClicked() {
         String userName = mUserInputLayout.getEditText().getText().toString();
         String psw = mPswInputLayout.getEditText().getText().toString();
@@ -154,7 +152,6 @@ public class LoginActivity extends BaseActivity<LoginContract.IPresenter> implem
         mPresenter.login(userName, psw, captcha);
     }
 
-    @OnClick(R.id.login_by_google_btn)
     void onSignInWithGoogleClicked() {
         if (!mHasLoaded) {
             toast("登录参数正在加载，请稍后...");
@@ -181,7 +178,7 @@ public class LoginActivity extends BaseActivity<LoginContract.IPresenter> implem
         mLoginParam = loginParam;
         if (mLoginParam.needCaptcha()) {
             String capchaUrl = Constants.LOGIN_BASE_URL + "/_captcha?once=" + loginParam.getOnce();
-            GlideApp.with(this).
+            ImageLoaders.with(this).
                     load(capchaUrl)
                     .diskCacheStrategy(DiskCacheStrategy.NONE)
                     .skipMemoryCache(true)

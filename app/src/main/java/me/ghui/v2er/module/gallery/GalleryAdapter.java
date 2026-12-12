@@ -5,9 +5,10 @@ import androidx.viewpager.widget.PagerAdapter;
 import android.view.View;
 import android.view.ViewGroup;
 
-import me.ghui.v2er.general.GlideApp;
+import me.ghui.v2er.image.ImageLoaders;
 import me.ghui.v2er.module.imgviewer.ImagesInfo;
 import me.ghui.v2er.util.Utils;
+import me.ghui.v2er.util.StringUtils;
 
 /**
  * Created by ghui on 22/10/2017.
@@ -45,6 +46,10 @@ public class GalleryAdapter extends PagerAdapter {
 
     @Override
     public void destroyItem(ViewGroup container, int position, Object object) {
+        if (object instanceof GalleryImageView) {
+            ImageLoaders.clear(mContext, ((GalleryImageView) object).target());
+            ((GalleryImageView) object).stopGif();
+        }
         container.removeView((View) object);
     }
 
@@ -70,13 +75,13 @@ public class GalleryAdapter extends PagerAdapter {
             return root;
         }
         String url = image.getUrl();
-        if (!Utils.isSVG(url)) {
-            GlideApp.with(mContext)
+        if (!StringUtils.isSVG(url)) {
+            ImageLoaders.with(mContext)
                     .load(url)
                     .centerInside()
                     .into(root.target());
         } else {
-            GlideApp.with(mContext)
+            ImageLoaders.with(mContext)
 //                    .as(PictureDrawable.class)
 //                    .listener(new SvgSoftwareLayerSetter())
                     .load(url)

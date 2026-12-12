@@ -13,7 +13,6 @@ import com.yqritc.recyclerviewflexibledivider.VerticalDividerItemDecoration;
 import me.ghui.v2er.util.Theme;
 import me.ghui.v2er.R;
 import me.ghui.v2er.util.ScaleUtils;
-import me.ghui.v2er.util.Utils;
 
 /**
  * Created by ghui on 05/05/2017.
@@ -44,7 +43,7 @@ public class BaseRecyclerView extends RecyclerView {
             boolean shouldPaddingNav = styledAttrs.getBoolean(R.styleable.BaseRecyclerView_shouldPaddingNav, true);
             styledAttrs.recycle();
             if (shouldPaddingNav) {
-                setPadding(getPaddingLeft(), getPaddingTop(), getPaddingRight(), getPaddingBottom() + Utils.getNavigationBarHeight() + ScaleUtils.dp(30));
+                setPadding(getPaddingLeft(), getPaddingTop(), getPaddingRight(), getPaddingBottom() + ScaleUtils.dp(30));
             }
         }
     }

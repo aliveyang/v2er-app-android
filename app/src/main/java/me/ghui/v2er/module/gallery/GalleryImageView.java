@@ -142,6 +142,13 @@ public class GalleryImageView extends FrameLayout {
         return mTarget;
     }
 
+    public void stopGif() {
+        Drawable drawable = imageView.getDrawable();
+        if (drawable instanceof GifDrawable) {
+            ((GifDrawable) drawable).stop();
+        }
+    }
+
     @SuppressLint("ClickableViewAccessibility")
     public void setSwipeToDismissCallback(SwipeToDismissTouchListener.Callback callback) {
         final OnTouchListener listener =

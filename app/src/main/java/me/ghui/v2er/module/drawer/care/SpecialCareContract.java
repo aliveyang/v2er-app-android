@@ -1,6 +1,7 @@
 package me.ghui.v2er.module.drawer.care;
 
 import me.ghui.v2er.module.base.BaseContract;
+import me.ghui.v2er.module.base.IListIView;
 import me.ghui.v2er.network.bean.CareInfo;
 
 /**
@@ -9,7 +10,7 @@ import me.ghui.v2er.network.bean.CareInfo;
 
 public class SpecialCareContract {
 
-    public interface IView extends BaseContract.IView {
+    public interface IView extends IListIView {
 
         void fillView(CareInfo careInfo, boolean isLoadMore);
     }

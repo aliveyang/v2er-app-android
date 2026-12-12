@@ -23,15 +23,19 @@ import me.ghui.v2er.injector.module.AppModule;
 import me.ghui.v2er.module.general.RouteActivity;
 import me.ghui.v2er.network.APIService;
 import me.ghui.v2er.util.L;
+import me.ghui.v2er.util.ThemeModeController;
 
 import java.util.Arrays;
 import java.util.List;
+
+import io.reactivex.schedulers.Schedulers;
 
 /**
  * Created by ghui on 05/03/2017.
  */
 
 public class App extends Application {
+    private static final String PREF_SHORTCUT_VERSION = "dynamic_shortcut_version";
     private static App sInstance;
     private AppComponent mAppComponent;
 
@@ -52,7 +56,8 @@ public class App extends Application {
         rxjava();
         initLogger();
         APIService.init();
-        initShortcuts();
+        ThemeModeController.apply();
+        Schedulers.io().scheduleDirect(this::initShortcuts);
     }
 
     private void rxjava() {
@@ -80,6 +85,10 @@ public class App extends Application {
         ShortcutManager manager = getSystemService(ShortcutManager.class);
         if (manager == null) return;
         try {
+            if (Pref.readInt(PREF_SHORTCUT_VERSION, -1) == BuildConfig.VERSION_CODE
+                    && hasAllShortcuts(manager)) {
+                return;
+            }
             List<ShortcutInfo> shortcuts = Arrays.asList(
                     buildShortcut("dailyHot", R.string.shortcuts_daily_hot,
                             R.drawable.ic_shortcuts_hot,
@@ -92,8 +101,28 @@ public class App extends Application {
                             "v2er://me.ghui.v2er/create_topic", 2)
             );
             manager.setDynamicShortcuts(shortcuts);
+            Pref.save(PREF_SHORTCUT_VERSION, BuildConfig.VERSION_CODE);
         } catch (RuntimeException e) {
             L.w("Failed to install dynamic shortcuts");
+        }
+    }
+
+    private boolean hasAllShortcuts(ShortcutManager manager) {
+        try {
+            List<ShortcutInfo> current = manager.getDynamicShortcuts();
+            if (current == null || current.size() < 3) return false;
+            boolean dailyHot = false;
+            boolean myStar = false;
+            boolean newPost = false;
+            for (ShortcutInfo info : current) {
+                String id = info.getId();
+                dailyHot |= "dailyHot".equals(id);
+                myStar |= "myStar".equals(id);
+                newPost |= "newPost".equals(id);
+            }
+            return dailyHot && myStar && newPost;
+        } catch (RuntimeException e) {
+            return false;
         }
     }
 

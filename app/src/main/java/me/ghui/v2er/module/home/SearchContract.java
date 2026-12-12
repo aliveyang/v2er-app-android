@@ -1,7 +1,7 @@
 package me.ghui.v2er.module.home;
 
 import me.ghui.v2er.module.base.BaseContract;
-import me.ghui.v2er.network.bean.BingSearchResultInfo;
+import me.ghui.v2er.module.base.IBaseView;
 import me.ghui.v2er.network.bean.SoV2EXSearchResultInfo;
 
 /**
@@ -10,7 +10,7 @@ import me.ghui.v2er.network.bean.SoV2EXSearchResultInfo;
 
 public class SearchContract {
 
-    public interface IView extends BaseContract.IView {
+    public interface IView extends IBaseView {
         String getQueryStr();
 
         void fillView(SoV2EXSearchResultInfo resultInfo, boolean isLoadMore);

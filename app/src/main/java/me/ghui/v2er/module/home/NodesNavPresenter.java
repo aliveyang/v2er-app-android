@@ -15,7 +15,7 @@ import java.util.List;
 
 import io.reactivex.Observable;
 import me.ghui.v2er.general.App;
-import me.ghui.v2er.network.APIService;
+import me.ghui.v2er.network.APIs;
 import me.ghui.v2er.network.GeneralConsumer;
 import me.ghui.v2er.network.bean.NodesNavInfo;
 import me.ghui.v2er.util.Check;
@@ -29,9 +29,11 @@ public class NodesNavPresenter implements NodesNavConstract.IPresenter {
     private static final String CACHE_FILE_NAME = "nodes_nav_planes.html";
 
     private NodesNavConstract.IView mView;
+    private final APIs mApis;
 
-    public NodesNavPresenter(NodesNavConstract.IView view) {
+    public NodesNavPresenter(NodesNavConstract.IView view, APIs apis) {
         mView = view;
+        mApis = apis;
     }
 
     @Override
@@ -48,7 +50,7 @@ public class NodesNavPresenter implements NodesNavConstract.IPresenter {
         Observable<NodesNavInfo> observable;
         String cachedHtml = forceRefresh ? null : readCachedHtml();
         if (Check.isEmpty(cachedHtml)) {
-            observable = APIService.get().nodesNavHtml()
+            observable = mApis.nodesNavHtml()
                     .map(response -> {
                         String html = response.string();
                         cacheHtml(html);

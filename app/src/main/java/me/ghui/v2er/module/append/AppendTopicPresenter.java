@@ -2,7 +2,7 @@ package me.ghui.v2er.module.append;
 
 import android.text.TextUtils;
 
-import me.ghui.v2er.network.APIService;
+import me.ghui.v2er.network.APIs;
 import me.ghui.v2er.network.GeneralConsumer;
 import me.ghui.v2er.network.bean.AppendTopicPageInfo;
 import me.ghui.v2er.network.bean.TopicInfo;
@@ -13,11 +13,13 @@ import me.ghui.v2er.util.Voast;
 public class AppendTopicPresenter implements AppendTopicContract.IPresenter {
 
     private AppendTopicContract.IView mView;
+    private final APIs mApis;
     private String topicID;
     private AppendTopicPageInfo pageInfo;
 
-    public AppendTopicPresenter(AppendTopicContract.IView view) {
+    public AppendTopicPresenter(AppendTopicContract.IView view, APIs apis) {
         mView = view;
+        mApis = apis;
     }
 
     @Override
@@ -37,7 +39,7 @@ public class AppendTopicPresenter implements AppendTopicContract.IPresenter {
             Voast.show("无法获得有效的帖子id");
             return;
         }
-        APIService.get()
+        mApis
                 .appendPageInfo(RefererUtils.topicReferer(topicID), topicID)
                 .compose(mView.rx())
                 .subscribe(new GeneralConsumer<AppendTopicPageInfo>() {
@@ -53,7 +55,7 @@ public class AppendTopicPresenter implements AppendTopicContract.IPresenter {
 
     @Override
     public void sendAppend(String content) {
-        APIService.get()
+        mApis
                 .appendTopic(topicID, pageInfo.toPostMap(content))
                 .compose(mView.rx())
                 .subscribe(new GeneralConsumer<TopicInfo>(mView) {

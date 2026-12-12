@@ -1,14 +1,14 @@
 package me.ghui.v2er.injector.module;
 
 import android.widget.ImageView;
-import android.widget.TextView;
 
 import dagger.Module;
 import dagger.Provides;
+import me.ghui.v2er.network.APIs;
+import me.ghui.v2er.image.ImageLoaders;
 import me.ghui.v2er.R;
 import me.ghui.v2er.adapter.base.CommonLoadMoreAdapter;
 import me.ghui.v2er.adapter.base.ViewHolder;
-import me.ghui.v2er.general.GlideApp;
 import me.ghui.v2er.injector.scope.PerFragment;
 import me.ghui.v2er.module.home.NewsContract;
 import me.ghui.v2er.module.home.NewsFragment;
@@ -17,7 +17,6 @@ import me.ghui.v2er.module.node.NodeTopicActivity;
 import me.ghui.v2er.module.user.UserHomeActivity;
 import me.ghui.v2er.network.bean.NewsInfo;
 import me.ghui.v2er.util.L;
-import me.ghui.v2er.util.ViewUtils;
 import me.ghui.v2er.util.ViewHolderFontHelper;
 import me.ghui.v2er.widget.LoadMoreRecyclerView;
 
@@ -49,7 +48,7 @@ public class NewsModule {
 //                        .load(item.getAvatar())
 //                        .placeholder(R.drawable.avatar_placeholder_drawable)
 //                        .into((ImageView) holder.getView(R.id.avatar_img));
-                GlideApp.with(mContext)
+                ImageLoaders.with(mContext)
                         .load(item.getAvatar())
                         .placeholder(R.drawable.avatar_placeholder_drawable)
                         .into(holder.getImgView(R.id.avatar_img));
@@ -85,8 +84,8 @@ public class NewsModule {
 
     @PerFragment
     @Provides
-    public NewsContract.IPresenter provideNewsPresenter() {
-        return new NewsPresenter(mView);
+    public NewsContract.IPresenter provideNewsPresenter(APIs apis) {
+        return new NewsPresenter(mView, apis);
     }
 
 }

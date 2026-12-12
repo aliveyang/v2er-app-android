@@ -2,6 +2,7 @@ package me.ghui.v2er.injector.module;
 
 import dagger.Module;
 import dagger.Provides;
+import me.ghui.v2er.network.APIs;
 import me.ghui.v2er.R;
 import me.ghui.v2er.adapter.base.CommonAdapter;
 import me.ghui.v2er.adapter.base.ViewHolder;
@@ -42,8 +43,8 @@ public class NodesNavModule {
     }
 
     @Provides
-    public NodesNavConstract.IPresenter providePresenter() {
-        return new NodesNavPresenter(mNavFragment);
+    public NodesNavConstract.IPresenter providePresenter(APIs apis) {
+        return new NodesNavPresenter(mNavFragment, apis);
     }
 
 }

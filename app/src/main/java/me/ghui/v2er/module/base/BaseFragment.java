@@ -2,7 +2,6 @@ package me.ghui.v2er.module.base;
 
 
 import android.app.Activity;
-import android.content.Intent;
 import android.os.Bundle;
 import androidx.annotation.CallSuper;
 import androidx.annotation.LayoutRes;
@@ -14,29 +13,22 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
 
-import com.trello.rxlifecycle2.LifecycleTransformer;
+import com.trello.rxlifecycle3.LifecycleTransformer;
 
 import javax.inject.Inject;
 
-import butterknife.ButterKnife;
 import io.reactivex.ObservableTransformer;
 import me.ghui.v2er.R;
 import me.ghui.v2er.general.App;
 import me.ghui.v2er.general.Navigator;
+import me.ghui.v2er.bus.Bus;
 import me.ghui.v2er.injector.component.AppComponent;
-import me.ghui.v2er.module.home.MainActivity;
 import me.ghui.v2er.module.login.LoginActivity;
-import me.ghui.v2er.module.login.TwoStepLoginActivity;
-import me.ghui.v2er.module.settings.UserManualActivity;
-import me.ghui.v2er.network.APIService;
 import me.ghui.v2er.network.GeneralError;
-import me.ghui.v2er.network.ResultCode;
-import me.ghui.v2er.network.bean.TwoStepLoginInfo;
 import me.ghui.v2er.util.L;
 import me.ghui.v2er.util.RxUtils;
 import me.ghui.v2er.util.UserUtils;
 import me.ghui.v2er.util.Voast;
-import me.ghui.v2er.widget.dialog.ConfirmDialog;
 
 /**
  * Created by ghui on 05/03/2017.
@@ -45,13 +37,16 @@ import me.ghui.v2er.widget.dialog.ConfirmDialog;
 public abstract class BaseFragment<T extends BaseContract.IPresenter> extends RxFragment implements BaseContract.IView, IBindToLife {
 
     protected FrameLayout mRootView;
+    protected View mContentRoot;
     @Inject
     protected T mPresenter;
     protected Activity mActivity;
-    private View mLoadingView;
     private boolean mHasAutoLoaded = false;
     private boolean isPageShow;
     private boolean mForceLoad;
+    private LoadingController mLoadingController;
+    private StateViewDelegate mStateViewDelegate;
+    private ErrorUiDelegate mErrorUiDelegate;
 
     /**
      * if you want to support ptr, then attach a PtrHandler to it
@@ -80,13 +75,89 @@ public abstract class BaseFragment<T extends BaseContract.IPresenter> extends Rx
      */
     protected abstract void init();
 
+    /**
+     * Bind child views through generated ViewBinding classes.
+     */
+    protected void bindViews() {
+    }
+
 
     @Nullable
     @Override
     @CallSuper
     public View onCreateView(LayoutInflater inflater, @Nullable ViewGroup container, @Nullable Bundle savedInstanceState) {
         onCreateRootView(inflater, container);
-        ButterKnife.bind(this, mRootView);
+        mStateViewDelegate = new StateViewDelegate(mRootView);
+        mLoadingController = new LoadingController(new LoadingController.Host() {
+            @Override
+            public ViewGroup root() {
+                return mRootView;
+            }
+
+            @Override
+            public SwipeRefreshLayout ptrLayout() {
+                return getPtrLayout();
+            }
+
+            @Override
+            public View createLoadingView() {
+                return onCreateLoadingView();
+            }
+
+            @Override
+            public void onLoadingViewCreated(View view) {
+                BaseFragment.this.onLoadingViewCreated(view);
+            }
+        });
+        mErrorUiDelegate = new ErrorUiDelegate(new ErrorUiDelegate.Host() {
+            @Override
+            public android.content.Context getContext() {
+                return BaseFragment.this.getContext();
+            }
+
+            @Override
+            public Activity getActivity() {
+                return mActivity;
+            }
+
+            @Override
+            public void toast(String message) {
+                BaseFragment.this.toast(message);
+            }
+
+            @Override
+            public void hideLoading() {
+                BaseFragment.this.hideLoading();
+            }
+
+            @Override
+            public void showErrorState(String message, Runnable retryAction) {
+                BaseFragment.this.showErrorState(message, retryAction);
+            }
+
+            @Override
+            public void retry() {
+                if (mPresenter != null) {
+                    mPresenter.start();
+                }
+            }
+
+            @Override
+            public boolean supportShareElement() {
+                return BaseFragment.this.supportShareElement();
+            }
+
+            @Override
+            public void startPostponedTransition() {
+                BaseFragment.this.startPostponedEnterTransition();
+            }
+
+            @Override
+            public void onLoginExpired(String message) {
+                handleNotLoginError(0, message);
+            }
+        });
+        bindViews();
         startInject();
         if (supportShareElement()) {
             postponeEnterTransition();
@@ -129,8 +200,28 @@ public abstract class BaseFragment<T extends BaseContract.IPresenter> extends Rx
     }
 
     @Override
+    public void onDetach() {
+        super.onDetach();
+        mActivity = null;
+    }
+
+    @Override
+    public void onDestroyView() {
+        if (mLoadingController != null) {
+            mLoadingController.hide();
+        }
+        super.onDestroyView();
+        mRootView = null;
+        mContentRoot = null;
+        mLoadingController = null;
+        mStateViewDelegate = null;
+        mErrorUiDelegate = null;
+    }
+
+    @Override
     public void onStart() {
         super.onStart();
+        Bus.registerIfNeeded(this);
         if (this instanceof IBackable && getActivity() instanceof IBackHandler) {
             IBackHandler handler = (IBackHandler) getActivity();
             handler.handleBackable((IBackable) this);
@@ -140,6 +231,7 @@ public abstract class BaseFragment<T extends BaseContract.IPresenter> extends Rx
     @Override
     public void onStop() {
         super.onStop();
+        Bus.unregisterIfNeeded(this);
         if (this instanceof IBackable && getActivity() instanceof IBackHandler) {
             IBackHandler handler = (IBackHandler) getActivity();
             handler.popBackable((IBackable) this);
@@ -156,9 +248,11 @@ public abstract class BaseFragment<T extends BaseContract.IPresenter> extends Rx
                 View content = inflater.inflate(attachLayoutRes(), refreshLayout, false);
                 refreshLayout.addView(content);
                 refreshLayout.setOnRefreshListener(attachOnRefreshListener());
+                mContentRoot = content;
                 contentView = refreshLayout;
             } else {
                 contentView = inflater.inflate(attachLayoutRes(), container, false);
+                mContentRoot = contentView;
             }
             mRootView = new FrameLayout(getActivity());
             mRootView.setId(R.id.frag_root_view_framelayout);
@@ -192,6 +286,18 @@ public abstract class BaseFragment<T extends BaseContract.IPresenter> extends Rx
             mPresenter.start();
             mHasAutoLoaded = true;
         }
+    }
+
+    protected void showEmptyState(String message) {
+        mStateViewDelegate.showEmpty("暂无内容", message);
+    }
+
+    protected void showErrorState(String message, Runnable retryAction) {
+        mStateViewDelegate.showError(message, retryAction);
+    }
+
+    protected void hideStateView() {
+        mStateViewDelegate.hide();
     }
 
     public void loadWhenReady() {
@@ -241,13 +347,14 @@ public abstract class BaseFragment<T extends BaseContract.IPresenter> extends Rx
 
 
     protected View onCreateLoadingView() {
-        if (mLoadingView == null) {
-            mLoadingView = LayoutInflater.from(getActivity()).inflate(R.layout.base_loading_view, mRootView, false);
-            mRootView.addView(mLoadingView, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
-            mLoadingView.bringToFront();
-            onLoadingViewCreated(mLoadingView);
-        }
-        return mLoadingView;
+        View loadingView = LayoutInflater.from(getActivity())
+                .inflate(R.layout.base_loading_view, mRootView, false);
+        mRootView.addView(loadingView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER));
+        loadingView.bringToFront();
+        return loadingView;
     }
 
     protected void onLoadingViewCreated(View loadingView) {
@@ -256,19 +363,12 @@ public abstract class BaseFragment<T extends BaseContract.IPresenter> extends Rx
 
     @Override
     public void showLoading() {
-//        if (attachOnRefreshListener() != null) return;
-        if (mLoadingView != null && mLoadingView.getVisibility() == View.VISIBLE) return;
-        if (getPtrLayout() != null && getPtrLayout().isRefreshing()) return;
-        onCreateLoadingView();
-        mLoadingView.setVisibility(View.VISIBLE);
+        mLoadingController.show();
     }
 
     @Override
     public void hideLoading() {
-        if (getPtrLayout() != null) getPtrLayout().setRefreshing(false);
-        if (mLoadingView != null) {
-            mLoadingView.setVisibility(View.INVISIBLE);
-        }
+        mLoadingController.hide();
     }
 
     @Override
@@ -293,33 +393,7 @@ public abstract class BaseFragment<T extends BaseContract.IPresenter> extends Rx
 
     @Override
     public void handleError(GeneralError generalError) {
-        if (supportShareElement()) {
-            startPostponedEnterTransition();
-        }
-        if (generalError.getErrorCode() == ResultCode.LOGIN_EXPIRED || generalError.getErrorCode() == ResultCode.LOGIN_NEEDED) {
-            handleNotLoginError(generalError.getErrorCode(), generalError.getMessage());
-        } else if (generalError.getErrorCode() == ResultCode.REDIRECT_TO_HOME) {
-            new ConfirmDialog.Builder(getActivity())
-                    .title("遇到错误")
-                    .msg("可能的原因：\n" +
-                            "1. 新注册用户无回复及发帖权限\n" +
-                            "2. 查看的帖子已被删除\n" +
-                            "3. 查看的帖子需要登录或你无查看权限\n" +
-                            "4. 其它可能的账户权限问题")
-                    .positiveText("回到首页", dialog -> {
-                        Navigator.from(getActivity()).setFlag(Intent.FLAG_ACTIVITY_CLEAR_TOP).to(MainActivity.class).start();
-                        getActivity().finish();
-                    }).negativeText("查看详情", dialog -> {
-                Navigator.from(getActivity()).to(UserManualActivity.class).start();
-                getActivity().finish();
-            }).build().show();
-        } else if (generalError.getErrorCode() == ResultCode.LOGIN_TWO_STEP) {
-            String once = APIService.fruit().fromHtml(generalError.getResponse(), TwoStepLoginInfo.class).getOnce();
-            TwoStepLoginActivity.open(once, getActivity());
-        } else {
-            hideLoading();
-            toast(generalError.toast());
-        }
+        mErrorUiDelegate.handle(generalError);
     }
 
     protected void handleNotLoginError(int errCode, String errorMsg) {

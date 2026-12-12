@@ -2,11 +2,11 @@ package me.ghui.v2er.module.home;
 
 import me.ghui.v2er.R;
 import me.ghui.v2er.general.Pref;
-import me.ghui.v2er.network.APIService;
+import me.ghui.v2er.network.APIs;
 import me.ghui.v2er.network.GeneralConsumer;
 import me.ghui.v2er.network.bean.DailyInfo;
 import me.ghui.v2er.util.UserUtils;
-import me.ghui.v2er.util.Utils;
+import me.ghui.v2er.util.StringUtils;
 
 import static me.ghui.v2er.widget.FollowProgressBtn.FINISHED;
 import static me.ghui.v2er.widget.FollowProgressBtn.NORMAL;
@@ -17,10 +17,12 @@ import static me.ghui.v2er.widget.FollowProgressBtn.NORMAL;
 
 public class CheckInPresenter implements CheckInContract.IPresenter {
     private CheckInContract.IView mView;
+    private final APIs mApis;
     private String checkInDaysStr;
 
-    public CheckInPresenter(CheckInContract.IView view) {
+    public CheckInPresenter(CheckInContract.IView view, APIs apis) {
         mView = view;
+        mApis = apis;
     }
 
     @Override
@@ -32,7 +34,7 @@ public class CheckInPresenter implements CheckInContract.IPresenter {
     public void checkIn(boolean needAutoCheckIn) {
         if (!UserUtils.isLogin()) return;
         mView.checkInBtn().startUpdate();
-        APIService.get().dailyInfo()
+        mApis.dailyInfo()
                 .compose(mView.rx(null))
                 .subscribe(new GeneralConsumer<DailyInfo>(mView) {
                     @Override
@@ -59,13 +61,13 @@ public class CheckInPresenter implements CheckInContract.IPresenter {
 
     @Override
     public int checkInDays() {
-        return Utils.getIntFromString(checkInDaysStr);
+        return StringUtils.getIntFromString(checkInDaysStr);
     }
 
 
     private void checkIn(String once) {
         mView.checkInBtn().startUpdate();
-        APIService.get()
+        mApis
                 .checkIn(once)
                 .compose(mView.rx(null))
                 .subscribe(new GeneralConsumer<DailyInfo>(mView) {

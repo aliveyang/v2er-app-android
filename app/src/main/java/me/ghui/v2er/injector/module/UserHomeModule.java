@@ -1,10 +1,10 @@
 package me.ghui.v2er.injector.module;
 
 import androidx.annotation.Nullable;
-import android.widget.TextView;
 
 import dagger.Module;
 import dagger.Provides;
+import me.ghui.v2er.network.APIs;
 import me.ghui.v2er.R;
 import me.ghui.v2er.adapter.base.ItemViewDelegate;
 import me.ghui.v2er.adapter.base.MultiItemTypeAdapter;
@@ -14,7 +14,6 @@ import me.ghui.v2er.module.user.UserHomeActivity;
 import me.ghui.v2er.module.user.UserHomeContract;
 import me.ghui.v2er.module.user.UserHomePresenter;
 import me.ghui.v2er.network.bean.UserPageInfo;
-import me.ghui.v2er.util.ViewUtils;
 import me.ghui.v2er.util.ViewHolderFontHelper;
 import me.ghui.v2er.util.FontSizeUtil;
 import me.ghui.v2er.widget.richtext.RichText;
@@ -33,8 +32,8 @@ public class UserHomeModule {
     }
 
     @Provides
-    public UserHomeContract.IPresenter providePresenter() {
-        return new UserHomePresenter(mActivity);
+    public UserHomeContract.IPresenter providePresenter(APIs apis) {
+        return new UserHomePresenter(mActivity, apis);
     }
 
     @Provides

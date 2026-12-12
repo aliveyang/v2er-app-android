@@ -22,10 +22,9 @@ import android.widget.Toast;
 import java.util.ArrayList;
 import java.util.List;
 
-import butterknife.BindView;
-import butterknife.ButterKnife;
 import me.ghui.v2er.util.Check;
 import me.ghui.v2er.R;
+import me.ghui.v2er.databinding.NodeSelectBinding;
 import me.ghui.v2er.adapter.base.CommonAdapter;
 import me.ghui.v2er.adapter.base.MultiItemTypeAdapter;
 import me.ghui.v2er.adapter.base.ViewHolder;
@@ -43,9 +42,7 @@ import static me.ghui.v2er.util.Utils.KEY;
 public class NodeSelectFragment extends DialogFragment implements MultiItemTypeAdapter.OnItemClickListener {
     private static final String NODE_ALL = KEY("node_all");
 
-    @BindView(R.id.node_select_toolbar)
     Toolbar mToolbar;
-    @BindView(R.id.base_recyclerview)
     BaseRecyclerView mBaseRecyclerView;
 
     private FilterAdapter mAdapter;
@@ -75,9 +72,10 @@ public class NodeSelectFragment extends DialogFragment implements MultiItemTypeA
         Window window = getDialog().getWindow();
         window.setDimAmount(0.45f);
         window.setBackgroundDrawableResource(R.drawable.confirm_dialog_bg);
-        View view = inflater.inflate(R.layout.node_select, container);
-        ButterKnife.bind(this, view);
-        return view;
+        NodeSelectBinding binding = NodeSelectBinding.inflate(inflater, container, false);
+        mToolbar = binding.nodeSelectToolbar;
+        mBaseRecyclerView = binding.getRoot().findViewById(R.id.base_recyclerview);
+        return binding.getRoot();
     }
 
     @Override

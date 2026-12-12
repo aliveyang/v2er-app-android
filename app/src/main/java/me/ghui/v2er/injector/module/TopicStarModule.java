@@ -1,14 +1,14 @@
 package me.ghui.v2er.injector.module;
 
 import android.widget.ImageView;
-import android.widget.TextView;
 
 import dagger.Module;
 import dagger.Provides;
+import me.ghui.v2er.network.APIs;
+import me.ghui.v2er.image.ImageLoaders;
 import me.ghui.v2er.R;
 import me.ghui.v2er.adapter.base.CommonLoadMoreAdapter;
 import me.ghui.v2er.adapter.base.ViewHolder;
-import me.ghui.v2er.general.GlideApp;
 import me.ghui.v2er.injector.scope.PerFragment;
 import me.ghui.v2er.module.drawer.star.TopicStarContract;
 import me.ghui.v2er.module.drawer.star.TopicStarFragment;
@@ -16,7 +16,6 @@ import me.ghui.v2er.module.drawer.star.TopicStarPresenter;
 import me.ghui.v2er.module.node.NodeTopicActivity;
 import me.ghui.v2er.module.user.UserHomeActivity;
 import me.ghui.v2er.network.bean.TopicStarInfo;
-import me.ghui.v2er.util.ViewUtils;
 import me.ghui.v2er.util.ViewHolderFontHelper;
 import me.ghui.v2er.widget.LoadMoreRecyclerView;
 
@@ -37,7 +36,7 @@ public class TopicStarModule {
         return new CommonLoadMoreAdapter<TopicStarInfo.Item>(mView.getContext(), R.layout.common_list_item) {
             @Override
             protected void convert(ViewHolder holder, TopicStarInfo.Item item, int position) {
-                GlideApp.with(mContext)
+                ImageLoaders.with(mContext)
                         .load(item.getAvatar())
                         .placeholder(R.drawable.avatar_placeholder_drawable)
                         .into((ImageView) holder.getView(R.id.avatar_img));
@@ -67,8 +66,8 @@ public class TopicStarModule {
 
     @PerFragment
     @Provides
-    public TopicStarContract.IPresenter providePresenter() {
-        return new TopicStarPresenter(mView);
+    public TopicStarContract.IPresenter providePresenter(APIs apis) {
+        return new TopicStarPresenter(mView, apis);
     }
 
 }

@@ -9,8 +9,8 @@ import java.io.Serializable;
 
 import javax.inject.Inject;
 
-import butterknife.BindView;
 import me.ghui.v2er.R;
+import me.ghui.v2er.databinding.CommonLoadMoreRecyclerviewBinding;
 import me.ghui.v2er.adapter.base.MultiItemTypeAdapter;
 import me.ghui.v2er.adapter.base.ViewHolder;
 import me.ghui.v2er.injector.component.DaggerTopicStarComponent;
@@ -20,6 +20,10 @@ import me.ghui.v2er.module.topic.TopicActivity;
 import me.ghui.v2er.network.bean.TopicBasicInfo;
 import me.ghui.v2er.network.bean.TopicStarInfo;
 import me.ghui.v2er.widget.LoadMoreRecyclerView;
+import me.ghui.v2er.bus.event.TopicStatusChangedEvent;
+
+import org.greenrobot.eventbus.Subscribe;
+import org.greenrobot.eventbus.ThreadMode;
 
 import static me.ghui.v2er.util.Utils.KEY;
 
@@ -30,8 +34,8 @@ import static me.ghui.v2er.util.Utils.KEY;
 public class TopicStarFragment extends BaseFragment<TopicStarContract.IPresenter> implements TopicStarContract.IView,
         LoadMoreRecyclerView.OnLoadMoreListener, MultiItemTypeAdapter.OnItemClickListener {
 
-    @BindView(R.id.base_recyclerview)
     LoadMoreRecyclerView mLoadMoreRecyclerView;
+    private CommonLoadMoreRecyclerviewBinding mBinding;
     @Inject
     LoadMoreRecyclerView.Adapter<TopicStarInfo.Item> mAdapter;
     private static final String KEY_DATA = KEY("page_data");
@@ -67,6 +71,12 @@ public class TopicStarFragment extends BaseFragment<TopicStarContract.IPresenter
     }
 
     @Override
+    protected void bindViews() {
+        mBinding = CommonLoadMoreRecyclerviewBinding.bind(mContentRoot);
+        mLoadMoreRecyclerView = mBinding.getRoot();
+    }
+
+    @Override
     protected void startInject() {
         DaggerTopicStarComponent.builder()
                 .appComponent(getAppComponent())
@@ -98,10 +108,25 @@ public class TopicStarFragment extends BaseFragment<TopicStarContract.IPresenter
         mTopicStarInfo = starInfo;
         if (starInfo == null) {
             mAdapter.setData(null);
+            showEmptyState("还没有收藏的主题");
             return;
         }
         mAdapter.setData(starInfo.getItems(), isLoadMore);
+        if (!isLoadMore) {
+            if (starInfo.getItems() == null || starInfo.getItems().isEmpty()) {
+                showEmptyState("还没有收藏的主题");
+            } else {
+                hideStateView();
+            }
+        }
         mLoadMoreRecyclerView.setHasMore(starInfo.getTotal() > mAdapter.getContentItemCount());
+    }
+
+    @Subscribe(threadMode = ThreadMode.MAIN)
+    public void onTopicStatusChanged(TopicStatusChangedEvent event) {
+        if (isAdded() && mPresenter != null) {
+            mPresenter.start();
+        }
     }
 
     @Override
@@ -115,6 +140,11 @@ public class TopicStarFragment extends BaseFragment<TopicStarContract.IPresenter
     @Override
     public void onLoadMore(int willLoadPage) {
         mPresenter.loadMore(willLoadPage);
+    }
+
+    @Override
+    public void onLoadMoreFailed() {
+        if (mLoadMoreRecyclerView != null) mLoadMoreRecyclerView.setLoadMoreFailed();
     }
 
     @Override

@@ -8,8 +8,8 @@ import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
 
 import javax.inject.Inject;
 
-import butterknife.BindView;
 import me.ghui.v2er.R;
+import me.ghui.v2er.databinding.CommonLoadMoreRecyclerviewBinding;
 import me.ghui.v2er.adapter.base.MultiItemTypeAdapter;
 import me.ghui.v2er.adapter.base.ViewHolder;
 import me.ghui.v2er.injector.component.DaggerXnaComponent;
@@ -18,14 +18,14 @@ import me.ghui.v2er.network.UrlInterceptor;
 import me.ghui.v2er.network.bean.XnaInfo;
 import me.ghui.v2er.util.Check;
 import me.ghui.v2er.util.L;
-import me.ghui.v2er.util.Utils;
+import me.ghui.v2er.util.WebUtils;
 import me.ghui.v2er.widget.LoadMoreRecyclerView;
 
 public class XnaFragment extends BaseHomeFragment<XnaContract.IPresenter>
         implements XnaContract.IView, MultiItemTypeAdapter.OnItemClickListener {
 
-    @BindView(R.id.base_recyclerview)
     LoadMoreRecyclerView mRecyclerView;
+    private CommonLoadMoreRecyclerviewBinding mBinding;
     @Inject
     LoadMoreRecyclerView.Adapter<XnaInfo.Item> mAdapter;
     private XnaInfo mXnaInfo;
@@ -58,6 +58,12 @@ public class XnaFragment extends BaseHomeFragment<XnaContract.IPresenter>
     @Override
     protected int attachLayoutRes() {
         return R.layout.common_load_more_recyclerview;
+    }
+
+    @Override
+    protected void bindViews() {
+        mBinding = CommonLoadMoreRecyclerviewBinding.bind(mContentRoot);
+        mRecyclerView = mBinding.getRoot();
     }
 
     @Override
@@ -112,6 +118,11 @@ public class XnaFragment extends BaseHomeFragment<XnaContract.IPresenter>
         mAdapter.setData(info.getItems(), isLoadMore);
         mRecyclerView.setHasMore(info.hasMore());
         if (!isLoadMore) {
+            if (info.getItems() == null || info.getItems().isEmpty()) {
+                showEmptyState("暂时没有内容");
+            } else {
+                hideStateView();
+            }
             mRecyclerView.scrollToPosition(0);
         }
     }
@@ -126,6 +137,11 @@ public class XnaFragment extends BaseHomeFragment<XnaContract.IPresenter>
             toast("链接无效");
             return;
         }
-        Utils.openWap(link, getContext());
+        WebUtils.openWap(link, getContext());
+    }
+
+    @Override
+    public void onLoadMoreFailed() {
+        if (mRecyclerView != null) mRecyclerView.setLoadMoreFailed();
     }
 }

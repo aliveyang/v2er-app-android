@@ -11,9 +11,8 @@ import android.widget.TextView;
 
 import java.util.List;
 
-import butterknife.BindView;
-import butterknife.ButterKnife;
 import me.ghui.v2er.R;
+import me.ghui.v2er.databinding.TopicMentionReplyLayoutBinding;
 import me.ghui.v2er.adapter.base.CommonAdapter;
 import me.ghui.v2er.adapter.base.ViewHolder;
 import me.ghui.v2er.network.bean.TopicInfo;
@@ -25,9 +24,7 @@ import me.ghui.v2er.widget.richtext.RichText;
 
 public class MentionedReplySheetDialog extends BottomSheetDialog {
 
-    @BindView(R.id.mention_title_tv)
     TextView mTitleTv;
-    @BindView(R.id.base_recyclerview)
     BaseRecyclerView mRecyclerView;
 
 
@@ -48,8 +45,11 @@ public class MentionedReplySheetDialog extends BottomSheetDialog {
 
     private void init() {
 //        setCanceledOnTouchOutside(false);
-        setContentView(R.layout.topic_mention_reply_layout);
-        ButterKnife.bind(this);
+        TopicMentionReplyLayoutBinding binding =
+                TopicMentionReplyLayoutBinding.inflate(getLayoutInflater());
+        setContentView(binding.getRoot());
+        mTitleTv = binding.mentionTitleTv;
+        mRecyclerView = binding.baseRecyclerview;
 //        mRecyclerView.addDivider();
         mRecyclerView.setLayoutManager(new LinearLayoutManager(getContext()));
         mRecyclerView.setAdapter(new MentionAdapter(getContext(), R.layout.topic_mention_reply_item));

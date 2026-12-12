@@ -2,15 +2,15 @@ package me.ghui.v2er.injector.module;
 
 import android.view.View;
 import android.widget.ImageView;
-import android.widget.TextView;
 
 import dagger.Module;
 import dagger.Provides;
+import me.ghui.v2er.network.APIs;
+import me.ghui.v2er.image.ImageLoaders;
 import me.ghui.v2er.util.Check;
 import me.ghui.v2er.R;
 import me.ghui.v2er.adapter.base.CommonLoadMoreAdapter;
 import me.ghui.v2er.adapter.base.ViewHolder;
-import me.ghui.v2er.general.GlideApp;
 import me.ghui.v2er.injector.scope.PerActivity;
 import me.ghui.v2er.module.drawer.care.SpecialCareActivity;
 import me.ghui.v2er.module.drawer.care.SpecialCareContract;
@@ -18,7 +18,6 @@ import me.ghui.v2er.module.drawer.care.SpecialCarePresenter;
 import me.ghui.v2er.module.node.NodeTopicActivity;
 import me.ghui.v2er.module.user.UserHomeActivity;
 import me.ghui.v2er.network.bean.CareInfo;
-import me.ghui.v2er.util.ViewUtils;
 import me.ghui.v2er.util.ViewHolderFontHelper;
 import me.ghui.v2er.widget.LoadMoreRecyclerView;
 
@@ -40,7 +39,7 @@ public class SpecialCareModule {
         return new CommonLoadMoreAdapter<CareInfo.Item>(mView, R.layout.common_list_item) {
             @Override
             protected void convert(ViewHolder holder, CareInfo.Item item, int position) {
-                GlideApp.with(mContext)
+                ImageLoaders.with(mContext)
                         .load(item.getAvatar())
                         .placeholder(R.drawable.avatar_placeholder_drawable)
                         .into((ImageView) holder.getView(R.id.avatar_img));
@@ -78,8 +77,8 @@ public class SpecialCareModule {
 
     @Provides
     @PerActivity
-    public SpecialCareContract.IPresenter providePresenter() {
-        return new SpecialCarePresenter(mView);
+    public SpecialCareContract.IPresenter providePresenter(APIs apis) {
+        return new SpecialCarePresenter(mView, apis);
     }
 
 }

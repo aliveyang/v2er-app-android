@@ -3,7 +3,7 @@ package me.ghui.v2er.network.bean;
 import me.ghui.fruit.annotations.Pick;
 import me.ghui.v2er.util.Check;
 import me.ghui.v2er.util.UriUtils;
-import me.ghui.v2er.util.Utils;
+import me.ghui.v2er.util.StringUtils;
 
 /**
  * Created by ghui on 07/08/2017.
@@ -42,7 +42,7 @@ public class DailyInfo extends BaseInfo {
         }
 
         // Fallback to extracting all digits if pattern not found
-        return Utils.extractDigits(continuousLoginDayStr);
+        return StringUtils.extractDigits(continuousLoginDayStr);
     }
 
 

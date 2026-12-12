@@ -1,6 +1,6 @@
 package me.ghui.v2er.module.drawer.dailyhot;
 
-import me.ghui.v2er.network.APIService;
+import me.ghui.v2er.network.APIs;
 import me.ghui.v2er.network.GeneralConsumer;
 import me.ghui.v2er.network.bean.DailyHotInfo;
 
@@ -11,14 +11,16 @@ import me.ghui.v2er.network.bean.DailyHotInfo;
 public class DailyHotPresenter implements DailyHotContract.IPresenter {
 
     private DailyHotContract.IView mView;
+    private final APIs mApis;
 
-    public DailyHotPresenter(DailyHotContract.IView dailyHotView) {
+    public DailyHotPresenter(DailyHotContract.IView dailyHotView, APIs apis) {
         this.mView = dailyHotView;
+        this.mApis = apis;
     }
 
     @Override
     public void start() {
-        APIService.get()
+        mApis
                 .dailyHot()
                 .compose(mView.rx())
                 .subscribe(new GeneralConsumer<DailyHotInfo>(mView) {

@@ -2,6 +2,7 @@ package me.ghui.v2er.injector.module;
 
 import dagger.Module;
 import dagger.Provides;
+import me.ghui.v2er.network.APIs;
 import me.ghui.v2er.module.create.CreateTopicActivity;
 import me.ghui.v2er.module.create.CreateTopicContract;
 import me.ghui.v2er.module.create.CreateTopicPresenter;
@@ -19,8 +20,8 @@ public class CreateTopicModule {
     }
 
     @Provides
-    public CreateTopicContract.IPresenter providePresenter() {
-        return new CreateTopicPresenter(mTopicActivity);
+    public CreateTopicContract.IPresenter providePresenter(APIs apis) {
+        return new CreateTopicPresenter(mTopicActivity, apis);
     }
 
 }

@@ -29,6 +29,15 @@ public class TopicContentItemDelegate extends ItemViewDelegate<TopicInfo.Item> {
         L.e("TopicContentItemDelegate init------");
     }
 
+    public void destroy() {
+        if (mHtmlView != null) {
+            mHtmlView.destroyView();
+            mHtmlView = null;
+        }
+        mWebviewContainer = null;
+        mLastContent = null;
+    }
+
     @Override
     public int getItemViewLayoutId() {
         // 加载中的占位图

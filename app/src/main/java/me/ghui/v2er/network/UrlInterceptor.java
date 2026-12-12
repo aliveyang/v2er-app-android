@@ -20,7 +20,7 @@ import me.ghui.v2er.module.user.UserHomeActivity;
 import me.ghui.v2er.util.L;
 import me.ghui.v2er.util.UriUtils;
 import me.ghui.v2er.util.UserUtils;
-import me.ghui.v2er.util.Utils;
+import me.ghui.v2er.util.IntentUtils;
 import me.ghui.v2er.util.Voast;
 
 /**
@@ -45,7 +45,7 @@ public class UrlInterceptor {
         if (url.startsWith("mailto:")) {
             //send email
             String title = UserUtils.isPro() ? "【From V2er Pro】" : "【From V2er】";
-            Utils.sendEmail(context, url, title);
+            IntentUtils.sendEmail(context, url, title);
             return true;
         }
 

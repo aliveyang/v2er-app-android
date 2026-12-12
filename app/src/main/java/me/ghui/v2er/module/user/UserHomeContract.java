@@ -1,6 +1,7 @@
 package me.ghui.v2er.module.user;
 
 import me.ghui.v2er.module.base.BaseContract;
+import me.ghui.v2er.module.base.IBaseView;
 import me.ghui.v2er.network.bean.UserPageInfo;
 
 /**
@@ -8,7 +9,7 @@ import me.ghui.v2er.network.bean.UserPageInfo;
  */
 
 public class UserHomeContract {
-    public interface IView extends BaseContract.IView {
+    public interface IView extends IBaseView {
         String getUsername();
 
         void fillView(UserPageInfo userPageInfo);

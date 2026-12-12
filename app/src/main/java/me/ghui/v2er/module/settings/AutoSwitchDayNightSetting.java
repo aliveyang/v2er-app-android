@@ -1,22 +1,22 @@
 package me.ghui.v2er.module.settings;
 
 import android.os.Bundle;
-import android.preference.ListPreference;
-import android.preference.Preference;
-import android.preference.PreferenceFragment;
-import android.preference.SwitchPreference;
 
 import androidx.annotation.Nullable;
+import androidx.preference.ListPreference;
+import androidx.preference.Preference;
+import androidx.preference.PreferenceFragmentCompat;
+import androidx.preference.SwitchPreferenceCompat;
 
 import me.ghui.v2er.R;
-import me.ghui.v2er.general.PageHost;
 import me.ghui.v2er.util.DarkModelUtils;
+import me.ghui.v2er.util.ThemeModeController;
 import me.ghui.v2er.util.UserUtils;
 import me.ghui.v2er.util.Voast;
 
-public class AutoSwitchDayNightSetting extends PreferenceFragment implements Preference.OnPreferenceChangeListener {
+public class AutoSwitchDayNightSetting extends PreferenceFragmentCompat implements Preference.OnPreferenceChangeListener {
 
-    private SwitchPreference mAutoDarkModeSwitcher;
+    private SwitchPreferenceCompat mAutoDarkModeSwitcher;
     private ListPreference mAutoSwitchModePref;
     private TimePreference mDayStartTimePref;
     private TimePreference mNightStartTimePref;
@@ -31,13 +31,12 @@ public class AutoSwitchDayNightSetting extends PreferenceFragment implements Pre
     }
 
     @Override
-    public void onCreate(@Nullable Bundle savedInstanceState) {
-        super.onCreate(savedInstanceState);
-        addPreferencesFromResource(R.xml.auto_switch_daynight);
+    public void onCreatePreferences(@Nullable Bundle savedInstanceState, String rootKey) {
+        setPreferencesFromResource(R.xml.auto_switch_daynight, rootKey);
         modeWhenEnter = DarkModelUtils.getMode();
 
 
-        mAutoDarkModeSwitcher = (SwitchPreference) findPreference(getString(R.string.pref_key_auto_dark_mode_switch));
+        mAutoDarkModeSwitcher = findPreference(getString(R.string.pref_key_auto_dark_mode_switch));
         mAutoSwitchModePref = (ListPreference) findPreference(getString(R.string.pref_key_auto_dark_mode_way));
         mDayStartTimePref = (TimePreference) findPreference(getString(R.string.pref_key_day_mode_start_time));
         mNightStartTimePref = (TimePreference) findPreference(getString(R.string.pref_key_night_mode_start_time));
@@ -66,11 +65,7 @@ public class AutoSwitchDayNightSetting extends PreferenceFragment implements Pre
         mNightStartTimePref.setEnabled(DarkModelUtils.isAutoChangeByTimeEnabled());
 
         if (refreshMode) {
-            int mode = DarkModelUtils.getMode();
-            if (modeWhenEnter != mode && getActivity() instanceof PageHost) {
-                PageHost pageHost = (PageHost) getActivity();
-                pageHost.reloadMode(mode);
-            }
+            ThemeModeController.refreshNow();
         }
     }
 

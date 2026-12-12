@@ -3,7 +3,8 @@ package me.ghui.v2er.module.topic;
 import java.util.Map;
 
 import io.reactivex.Observable;
-import me.ghui.v2er.network.APIService;
+import io.reactivex.schedulers.Schedulers;
+import me.ghui.v2er.network.APIs;
 import me.ghui.v2er.network.GeneralConsumer;
 import me.ghui.v2er.network.bean.DailyInfo;
 import me.ghui.v2er.network.bean.IgnoreResultInfo;
@@ -12,6 +13,7 @@ import me.ghui.v2er.network.bean.ThxResponseInfo;
 import me.ghui.v2er.network.bean.TopicInfo;
 import me.ghui.v2er.util.RefererUtils;
 import me.ghui.v2er.util.UserUtils;
+import me.ghui.v2er.widget.richtext.RichTextParseCache;
 
 /**
  * Created by ghui on 04/05/2017.
@@ -20,6 +22,7 @@ import me.ghui.v2er.util.UserUtils;
 public class TopicPresenter implements TopicContract.IPresenter {
 
     private TopicContract.IView mView;
+    private final APIs mApis;
     private TopicInfo mTopicInfo;
     // 当前加载的页面
     private int mPage;
@@ -33,8 +36,9 @@ public class TopicPresenter implements TopicContract.IPresenter {
         return mPage;
     }
 
-    public TopicPresenter(TopicContract.IView view) {
+    public TopicPresenter(TopicContract.IView view, APIs apis) {
         mView = view;
+        mApis = apis;
     }
 
     @Override
@@ -45,22 +49,37 @@ public class TopicPresenter implements TopicContract.IPresenter {
 
     @Override
     public void loadData(String topicId, int page) {
-        APIService.get().topicDetails(topicId, page)
+        mApis.topicDetails(topicId, page)
                 .compose(mView.rx(null))
                 .subscribe(new GeneralConsumer<TopicInfo>(mView) {
                     @Override
                     public void onConsume(TopicInfo topicInfo) {
                         mPage = page;
                         mTopicInfo = topicInfo;
-                        mView.fillView(topicInfo, page);
+                        prewarmRichText(topicInfo, page);
                     }
                 });
     }
 
+    private void prewarmRichText(TopicInfo topicInfo, int page) {
+        Observable.fromCallable(() -> {
+            if (topicInfo.getReplies() != null) {
+                for (TopicInfo.Reply reply : topicInfo.getReplies()) {
+                    RichTextParseCache.prewarm(reply.getReplyContent());
+                }
+            }
+            return true;
+        })
+                .subscribeOn(Schedulers.computation())
+                .observeOn(io.reactivex.android.schedulers.AndroidSchedulers.mainThread())
+                .subscribe(ignored -> mView.fillView(topicInfo, page),
+                        ignored -> mView.fillView(topicInfo, page));
+    }
+
     @Override
     public Observable<ThxResponseInfo> thxReplier(String replyId, String once) {
-        return APIService.get().thxReplier(replyId, once)
-                .flatMap(simpleInfo -> APIService.get().thxMoney())
+        return mApis.thxReplier(replyId, once)
+                .flatMap(simpleInfo -> mApis.thxMoney())
                 .compose(mView.rx());
     }
 
@@ -68,8 +87,8 @@ public class TopicPresenter implements TopicContract.IPresenter {
     public void thxCreator(String id, String once) {
         if (UserUtils.notLoginAndProcessToLogin(false, mView.getContext())) return;
 
-        APIService.get().thxCreator(id, once)
-                .flatMap(simpleInfo -> APIService.get().thxMoney())
+        mApis.thxCreator(id, once)
+                .flatMap(simpleInfo -> mApis.thxMoney())
                 .compose(mView.rx())
                 .subscribe(new GeneralConsumer<ThxResponseInfo>(mView) {
                     @Override
@@ -83,7 +102,7 @@ public class TopicPresenter implements TopicContract.IPresenter {
     @Override
     public void starTopic(String topicId, String once) {
         if (UserUtils.notLoginAndProcessToLogin(false, mView.getContext())) return;
-        APIService.get().starTopic(RefererUtils.topicReferer(topicId), topicId, once)
+        mApis.starTopic(RefererUtils.topicReferer(topicId), topicId, once)
                 .compose(mView.rx())
                 .subscribe(new GeneralConsumer<TopicInfo>(mView) {
                     @Override
@@ -96,7 +115,7 @@ public class TopicPresenter implements TopicContract.IPresenter {
     @Override
     public void unStarTopic(String topicId, String once) {
         if (UserUtils.notLoginAndProcessToLogin(false, mView.getContext())) return;
-        APIService.get().unStarTopic(RefererUtils.topicReferer(topicId), topicId, once)
+        mApis.unStarTopic(RefererUtils.topicReferer(topicId), topicId, once)
                 .compose(mView.rx())
                 .subscribe(new GeneralConsumer<TopicInfo>(mView) {
                     @Override
@@ -109,7 +128,7 @@ public class TopicPresenter implements TopicContract.IPresenter {
     @Override
     public void ignoreTopic(String topicId, String once) {
         if (UserUtils.notLoginAndProcessToLogin(false, mView.getContext())) return;
-        APIService.get().ignoreTopic(topicId, once)
+        mApis.ignoreTopic(topicId, once)
                 .compose(mView.rx())
                 .subscribe(new GeneralConsumer<NewsInfo>(mView) {
                     @Override
@@ -123,7 +142,7 @@ public class TopicPresenter implements TopicContract.IPresenter {
     @Override
     public void ignoreReply(int position, String replyId, String once) {
         if (UserUtils.notLoginAndProcessToLogin(false, mView.getContext())) return;
-        APIService.get().ignoreReply(replyId, once)
+        mApis.ignoreReply(replyId, once)
                 .compose(mView.rx())
                 .subscribe(new GeneralConsumer<IgnoreResultInfo>(mView) {
                     @Override
@@ -136,7 +155,7 @@ public class TopicPresenter implements TopicContract.IPresenter {
     @Override
     public void replyTopic(String topicId, Map<String, String> replyMap) {
         if (UserUtils.notLoginAndProcessToLogin(false, mView.getContext())) return;
-        APIService.get().replyTopic(topicId, replyMap)
+        mApis.replyTopic(topicId, replyMap)
                 .compose(mView.rx())
                 .subscribe(new GeneralConsumer<TopicInfo>(mView) {
                     @Override
@@ -149,7 +168,7 @@ public class TopicPresenter implements TopicContract.IPresenter {
     @Override
     public void reportTopic() {
         String reportUrl = mTopicInfo.reportUrl();
-        APIService.get().requestByUrl(reportUrl)
+        mApis.requestByUrl(reportUrl)
                 .compose(mView.rx())
                 .subscribe(new GeneralConsumer<DailyInfo>() {
                     @Override
@@ -162,7 +181,7 @@ public class TopicPresenter implements TopicContract.IPresenter {
     @Override
     public void fadeTopic() {
         String fadeUrl = mTopicInfo.fadeUrl();
-        APIService.get().fadeTopic(fadeUrl)
+        mApis.fadeTopic(fadeUrl)
                 .compose(mView.rx())
                 .subscribe(new GeneralConsumer<TopicInfo>() {
                     @Override
@@ -175,7 +194,7 @@ public class TopicPresenter implements TopicContract.IPresenter {
     @Override
     public void stickyTopic() {
         String stickyStr = mTopicInfo.stickyStr();
-        APIService.get().stickyTopic(stickyStr)
+        mApis.stickyTopic(stickyStr)
                 .compose(mView.rx())
                 .subscribe(new GeneralConsumer<TopicInfo>() {
                     @Override

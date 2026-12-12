@@ -6,22 +6,23 @@ import com.google.android.material.appbar.AppBarLayout;
 import androidx.fragment.app.Fragment;
 import androidx.viewpager.widget.ViewPager;
 import androidx.recyclerview.widget.RecyclerView;
+import androidx.lifecycle.ViewModelProvider;
 import android.view.View;
 
 import java.util.ArrayList;
 
-import butterknife.BindView;
 import me.ghui.v2er.R;
-import me.ghui.v2er.general.ActivityReloader;
+import me.ghui.v2er.databinding.ActStarBinding;
 import me.ghui.v2er.general.Navigator;
 import me.ghui.v2er.module.base.BaseActivity;
+import me.ghui.v2er.module.base.TabStateViewModel;
 import me.ghui.v2er.util.IntentUtils;
 import me.ghui.v2er.util.ScaleUtils;
-import me.ghui.v2er.util.Utils;
 import me.ghui.v2er.util.ViewUtils;
 import me.ghui.v2er.widget.BaseToolBar;
 import me.ghui.v2er.widget.CSlidingTabLayout;
 import me.ghui.v2er.widget.listener.AppBarStateChangeListener;
+import com.flyco.tablayout.listener.OnTabSelectListener;
 
 /**
  * Created by ghui on 17/05/2017.
@@ -33,14 +34,12 @@ public class StarActivity extends BaseActivity {
     private static final String PAGE_TWO_DATA = KEY("page_two_data");
     private static final String TOPIC_IS_APPBAR_EXPANDED = KEY("topic_is_appbar_expanded");
 
-    @BindView(R.id.app_bar_layout)
     AppBarLayout mAppBarLayout;
-    @BindView(R.id.star_toolbar)
     BaseToolBar mToolbar;
-    @BindView(R.id.tablayout_main)
     CSlidingTabLayout mSlidingTabLayout;
-    @BindView(R.id.viewpager_main)
     ViewPager mViewPager;
+    private ActStarBinding mBinding;
+    private TabStateViewModel mTabState;
     private ArrayList<Fragment> mFragments = new ArrayList<>(2);
     TopicStarFragment mTopicStarFragment;
     NodeStarFragment mNodeStarFragment;
@@ -66,6 +65,15 @@ public class StarActivity extends BaseActivity {
         return R.layout.act_star;
     }
 
+    @Override
+    protected void bindViews() {
+        mBinding = ActStarBinding.bind(mContentRoot);
+        mAppBarLayout = mBinding.appBarLayout;
+        mToolbar = mBinding.starToolbar;
+        mSlidingTabLayout = mBinding.tablayoutMain;
+        mViewPager = mBinding.viewpagerMain;
+    }
+
     protected void configToolBar() {
         mToolbar.setTitle(getTitle());
         mToolbar.setElevation(0);
@@ -74,7 +82,6 @@ public class StarActivity extends BaseActivity {
             if (isTaskRoot()) finishToHome();
             else getOnBackPressedDispatcher().onBackPressed();
         });
-        Utils.setPaddingForStatusBar(mToolbar);
     }
 
     @Override
@@ -92,6 +99,7 @@ public class StarActivity extends BaseActivity {
 
     @Override
     protected void init() {
+        mTabState = new ViewModelProvider(this).get(TabStateViewModel.class);
         configToolBar();
         TopicStarFragment.RestoreData restoreData1 = IntentUtils.getSerializableExtra(
                 getIntent(), PAGE_ONE_DATA, TopicStarFragment.RestoreData.class);
@@ -120,9 +128,20 @@ public class StarActivity extends BaseActivity {
         int padding = ScaleUtils.dp(6f);
         mSlidingTabLayout.setTitleViewVerticalPadding(0, padding);
         mSlidingTabLayout.setTitleViewVerticalPadding(1, padding);
-        int index = Math.max(0, Math.min(getIntent().getIntExtra(TAB_INDEX, 0),
-                mFragments.size() - 1));
+        int requestedTab = mTabState.hasTab()
+                ? mTabState.getTab() : getIntent().getIntExtra(TAB_INDEX, 0);
+        int index = Math.max(0, Math.min(requestedTab, mFragments.size() - 1));
         mSlidingTabLayout.setCurrentTab(index);
+        mSlidingTabLayout.setOnTabSelectListener(new OnTabSelectListener() {
+            @Override
+            public void onTabSelect(int position) {
+                mTabState.setTab(position);
+            }
+
+            @Override
+            public void onTabReselect(int position) {
+            }
+        });
         isAppbarExpanted = getIntent().getBooleanExtra(TOPIC_IS_APPBAR_EXPANDED, true);
         mAppBarLayout.setExpanded(isAppbarExpanted);
     }
@@ -130,16 +149,6 @@ public class StarActivity extends BaseActivity {
     @Override
     protected void autoLoad() {
         super.autoLoad();
-    }
-
-    @Override
-    protected void reloadMode(int mode) {
-        ActivityReloader.target(this)
-                .putExtra(TAB_INDEX, mSlidingTabLayout.getCurrentTab())
-                .putExtra(PAGE_ONE_DATA, mTopicStarFragment.getRestoreData())
-                .putExtra(PAGE_TWO_DATA, mNodeStarFragment.getRestoreData())
-                .putExtra(TOPIC_IS_APPBAR_EXPANDED, isAppbarExpanted)
-                .reload();
     }
 
     @Override

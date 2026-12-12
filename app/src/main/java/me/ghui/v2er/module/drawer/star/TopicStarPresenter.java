@@ -1,7 +1,7 @@
 package me.ghui.v2er.module.drawer.star;
 
-import me.ghui.v2er.network.APIService;
-import me.ghui.v2er.network.GeneralConsumer;
+import me.ghui.v2er.network.APIs;
+import me.ghui.v2er.network.LoadMoreConsumer;
 import me.ghui.v2er.network.bean.TopicStarInfo;
 import me.ghui.v2er.util.UserUtils;
 
@@ -12,10 +12,12 @@ import me.ghui.v2er.util.UserUtils;
 public class TopicStarPresenter implements TopicStarContract.IPresenter {
 
     private TopicStarContract.IView mView;
+    private final APIs mApis;
     private int mPage = 1;
 
-    public TopicStarPresenter(TopicStarContract.IView view) {
+    public TopicStarPresenter(TopicStarContract.IView view, APIs apis) {
         mView = view;
+        mApis = apis;
     }
 
     @Override
@@ -26,10 +28,10 @@ public class TopicStarPresenter implements TopicStarContract.IPresenter {
     @Override
     public void loadMore(int page) {
         if (UserUtils.notLoginAndProcessToLogin(true, mView.getContext())) return;
-        APIService.get()
+        mApis
                 .topicStarInfo(page)
                 .compose(mView.rx(page))
-                .subscribe(new GeneralConsumer<TopicStarInfo>(mView) {
+                .subscribe(new LoadMoreConsumer<TopicStarInfo>(mView, mView::onLoadMoreFailed, page <= 1) {
                     @Override
                     public void onConsume(TopicStarInfo topicStarInfo) {
                         mPage = page;

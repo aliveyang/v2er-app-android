@@ -3,7 +3,7 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:layout="@layout/preference_item">
-    <SwitchPreference
+    <androidx.preference.SwitchPreferenceCompat
         android:defaultValue="true"
         android:key="@string/pref_key_auto_dark_mode_switch"
         android:layout="@layout/preference_item"

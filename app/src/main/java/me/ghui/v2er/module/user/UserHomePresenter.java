@@ -1,6 +1,6 @@
 package me.ghui.v2er.module.user;
 
-import me.ghui.v2er.network.APIService;
+import me.ghui.v2er.network.APIs;
 import me.ghui.v2er.network.GeneralConsumer;
 import me.ghui.v2er.network.bean.SimpleInfo;
 import me.ghui.v2er.network.bean.UserPageInfo;
@@ -14,14 +14,16 @@ import me.ghui.v2er.util.UserUtils;
 public class UserHomePresenter implements UserHomeContract.IPresenter {
 
     private UserHomeContract.IView mView;
+    private final APIs mApis;
 
-    public UserHomePresenter(UserHomeContract.IView view) {
+    public UserHomePresenter(UserHomeContract.IView view, APIs apis) {
         mView = view;
+        mApis = apis;
     }
 
     @Override
     public void start() {
-        APIService.get().userPageInfo(mView.getUsername())
+        mApis.userPageInfo(mView.getUsername())
                 .compose(mView.rx())
                 .subscribe(new GeneralConsumer<UserPageInfo>(mView) {
                     @Override
@@ -34,7 +36,7 @@ public class UserHomePresenter implements UserHomeContract.IPresenter {
     @Override
     public void blockUser(String url) {
         if (UserUtils.notLoginAndProcessToLogin(false, mView.getContext())) return;
-        APIService.get().blockUser(url)
+        mApis.blockUser(url)
                 .compose(mView.rx(null))
                 .subscribe(new GeneralConsumer<SimpleInfo>(mView) {
                     @Override
@@ -47,7 +49,7 @@ public class UserHomePresenter implements UserHomeContract.IPresenter {
     @Override
     public void followUser(String userName, String url) {
         if (UserUtils.notLoginAndProcessToLogin(false, mView.getContext())) return;
-        APIService.get().followUser(RefererUtils.userReferer(userName), url)
+        mApis.followUser(RefererUtils.userReferer(userName), url)
                 .compose(mView.rx(null))
                 .subscribe(new GeneralConsumer<UserPageInfo>(mView) {
                     @Override

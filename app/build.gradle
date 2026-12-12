@@ -5,6 +5,7 @@ android {
     buildToolsVersion "36.0.0"
     buildFeatures {
         buildConfig true
+        viewBinding true
     }
     defaultConfig {
         applicationId "me.ghui.v2er"
@@ -39,15 +40,6 @@ android {
             shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
             signingConfig signingConfigs.release
-        }
-    }
-
-    splits {
-        abi {
-            enable true
-            reset()
-            include 'armeabi-v7a', 'arm64-v8a', 'x86', 'x86_64'
-            universalApk false
         }
     }
 
@@ -88,6 +80,7 @@ dependencies {
     implementation 'androidx.recyclerview:recyclerview:1.4.0'
     implementation 'androidx.cardview:cardview:1.0.0'
     implementation 'androidx.browser:browser:1.10.0'
+    implementation 'androidx.preference:preference:1.2.1'
     implementation 'androidx.palette:palette:1.1.0'
     implementation 'androidx.constraintlayout:constraintlayout:2.2.2'
     implementation 'com.google.android.flexbox:flexbox:3.0.0'
@@ -99,9 +92,7 @@ dependencies {
     implementation 'com.squareup.retrofit2:converter-gson:3.0.0'
     implementation 'com.squareup.retrofit2:adapter-rxjava2:3.0.0'
     //noinspection GradleDependency,NewerVersionAvailable
-    implementation 'com.squareup.okhttp3:logging-interceptor:5.3.2'
-    implementation "com.jakewharton:butterknife:10.2.3"
-    annotationProcessor "com.jakewharton:butterknife-compiler:10.2.3"
+    debugImplementation 'com.squareup.okhttp3:logging-interceptor:5.3.2'
     implementation 'com.google.dagger:dagger:2.61'
     annotationProcessor "com.google.dagger:dagger-compiler:2.61"
     //noinspection GradleDependency,NewerVersionAvailable
@@ -113,10 +104,12 @@ dependencies {
     // Using Maven Central version of FlycoTabLayout (AndroidX version)
     implementation 'io.github.h07000223:flycoTabLayout:3.0.0'
     implementation 'com.orhanobut:logger:2.2.0'
-    implementation 'com.trello.rxlifecycle2:rxlifecycle:2.2.2'
-    implementation 'com.trello.rxlifecycle2:rxlifecycle-android:2.2.2'
-    implementation 'com.trello.rxlifecycle2:rxlifecycle-components:2.2.2'
-    implementation 'com.github.GrenderG:Prefs:1.3'
+    implementation 'com.trello.rxlifecycle3:rxlifecycle:3.1.0'
+    implementation 'com.trello.rxlifecycle3:rxlifecycle-android:3.1.0'
+    implementation 'com.trello.rxlifecycle3:rxlifecycle-components:3.1.0'
+    implementation('com.github.GrenderG:Prefs:1.3') {
+        exclude group: 'com.android.support'
+    }
     implementation 'me.ghui:Fruit:1.0.4'
     implementation 'me.ghui:fruit-converter-retrofit:1.0.5'
     implementation 'me.ghui:global-retrofit-converter:1.0.2'

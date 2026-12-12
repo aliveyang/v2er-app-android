@@ -12,9 +12,9 @@ import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
-import butterknife.BindView;
 import me.ghui.v2er.util.Check;
 import me.ghui.v2er.R;
+import me.ghui.v2er.databinding.ConfirmDialogContentLayoutBinding;
 import me.ghui.v2er.util.ScaleUtils;
 import me.ghui.v2er.widget.MaxHeightScrollView;
 
@@ -24,19 +24,12 @@ import me.ghui.v2er.widget.MaxHeightScrollView;
 
 public class ConfirmDialog extends BaseDialog {
 
-    @BindView(R.id.dialog_root)
     LinearLayout mDialogRootView;
-    @BindView(R.id.dialog_title)
     TextView mTitleTV;
-    @BindView(R.id.dialog_msg_text)
     TextView mMsgTV;
-    @BindView(R.id.negative_btn)
     Button mNegativeBtn;
-    @BindView(R.id.positive_btn)
     Button mPositiveBtn;
-    @BindView(R.id.dialog_msg_container_scrollview)
     MaxHeightScrollView scrollView;
-    @BindView(R.id.dialog_btn_wrapper)
     LinearLayout mBtnWrapper;
     private boolean mOnlyOneBtn;
 
@@ -74,6 +67,14 @@ public class ConfirmDialog extends BaseDialog {
     @Override
     public void onViewCreated(View view, @Nullable Bundle savedInstanceState) {
         super.onViewCreated(view, savedInstanceState);
+        ConfirmDialogContentLayoutBinding binding = ConfirmDialogContentLayoutBinding.bind(view);
+        mDialogRootView = binding.dialogRoot;
+        mTitleTV = binding.dialogTitle;
+        mMsgTV = binding.dialogMsgText;
+        mNegativeBtn = binding.negativeBtn;
+        mPositiveBtn = binding.positiveBtn;
+        scrollView = binding.dialogMsgContainerScrollview;
+        mBtnWrapper = binding.dialogBtnWrapper;
         init();
     }
 
