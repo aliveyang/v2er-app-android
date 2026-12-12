@@ -46,15 +46,6 @@ When a real Android device is connected and available through `adb devices`, pre
 # Note: Lint is configured with abortOnError false, so errors won't fail builds
 ```
 
-### Installation
-```bash
-# Install debug build on connected device
-./gradlew installDebug
-
-# Install release build
-./gradlew installRelease
-```
-
 ## Architecture Overview
 
 ### Project Structure
@@ -100,7 +91,7 @@ The app follows MVP (Model-View-Presenter) architecture with dependency injectio
 - **Language**: Java 8
 - **DI**: Dagger 2
 - **Networking**: Retrofit 3 + OkHttp 5 + RxJava 2
-- **View Binding**: ButterKnife
+- **View Binding**: Android ViewBinding
 - **Image Loading**: Glide 5
 - **HTML Parsing**: Fruit library
 - **Event Bus**: EventBus
@@ -157,25 +148,24 @@ This fork uses a committed signing key at `app/keystore.jks` so GitHub Releases 
 ## Project Configuration
 
 ### Version Management
-Versions are centralized in `config.gradle`:
-- compileSdkVersion: 36
-- minSdkVersion: 27
-- targetSdkVersion: 36
+The app version (`versionCode` and `versionName`) lives in `config.gradle`.
+SDK and build-tools versions live in `app/build.gradle`:
+- compileSdk: 36
+- minSdk: 27
+- targetSdk: 36
 - buildToolsVersion: "36.0.0"
 
 ### Gradle Properties
 Key settings in `gradle.properties`:
 - AndroidX enabled
-- Jetifier enabled for legacy library support
+- Jetifier disabled; the project is fully AndroidX
 - JVM args: `-Xmx2048m -XX:MaxMetaspaceSize=512m`
 - Parallel builds enabled
 - Configuration cache enabled
 
 ### JDK Compatibility
-For JDK 17+, add to `gradle.properties`:
-```
-org.gradle.jvmargs=--add-exports=java.base/sun.nio.ch=ALL-UNNAMED
-```
+The JDK 17 module-access flags required by the build are already configured in
+`gradle.properties` under `org.gradle.jvmargs`.
 
 ## Third-Party Services
 

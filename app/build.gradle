@@ -17,10 +17,6 @@ android {
         vectorDrawables.useSupportLibrary = true
     }
     signingConfigs {
-        debug {
-            // Use default debug keystore
-        }
-
         release {
             // Committed fork signing key. Credentials are pinned here for reproducible releases.
             storeFile file("keystore.jks")
@@ -31,10 +27,6 @@ android {
     }
 
     buildTypes {
-        debug {
-            // Debug build type uses default debug signing
-        }
-
         release {
             minifyEnabled true
             shrinkResources true
@@ -47,7 +39,7 @@ android {
         sourceCompatibility JavaVersion.VERSION_1_8
         targetCompatibility JavaVersion.VERSION_1_8
     }
-    packagingOptions {
+    packaging {
         resources {
             excludes += ['META-INF/rxjava.properties']
         }
@@ -116,7 +108,6 @@ dependencies {
     implementation 'org.jsoup:jsoup:1.24.1'
     // Using JitPack version of RecyclerView-FlexibleDivider (maintained fork)
     implementation 'com.github.mazenrashed:RecyclerView-FlexibleDivider:1.5.0'
-    //noinspection GradleDynamicVersion
     implementation 'com.r0adkll:slidableactivity:2.1.0'
     //noinspection GradleDependency,NewerVersionAvailable
     implementation 'com.github.bumptech.glide:okhttp3-integration:5.0.5'

@@ -10,13 +10,9 @@
 *.icloud
 *.jks
 *.keystore
-*.base64.txt
 keystore.jks
 !app/keystore.jks
 
 # Service credentials
 sentry.properties
 flurry.config
-
-# Documentation
-.doc/
