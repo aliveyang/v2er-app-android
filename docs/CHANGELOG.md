@@ -2,6 +2,13 @@
 
 All notable changes to V2er Android app will be documented in this file.
 
+## v2.3.23 (Build 253)
+1. Improvement: Add stale-while-revalidate feed cache (memory + disk), tab freshness throttling, anchor preservation on background refresh, and graceful weak-network fallback.
+2. Improvement: Speed up topic opening with click-time in-flight prefetching, LRU topic cache, idle async WebView warmup, skeleton placeholders, and flash-free HTML re-rendering.
+3. Feature: Add optional in-app HTTP/SOCKS proxy, custom HTTPS mirror endpoint, and DNS-over-HTTPS (DoH) settings with isolated cookie syncing and connection health eviction.
+4. Improvement: Add bounded idempotent GET retries, classified network error messages, and per-account/per-config cache epoch isolation.
+5. Security: Migrate WebView local assets/cache to WebViewAssetLoader, disable cleartext traffic globally, enforce image SSRF/redirect guards, and redact debug sign-in logs.
+
 ## v2.3.22 (Build 252)
 1. Fix: Follow the system light/dark mode again when automatic theme switching is enabled.
 2. Fix: Keep toolbars, search fields, and node headers usable when empty or error states are shown.
