@@ -8,6 +8,7 @@ import me.ghui.v2er.module.base.PageHostViewModel;
 import me.ghui.v2er.module.settings.AutoSwitchDayNightSetting;
 import me.ghui.v2er.module.settings.ContactFragment;
 import me.ghui.v2er.module.settings.SettingFragment;
+import me.ghui.v2er.module.settings.NetworkSettingsFragment;
 import me.ghui.v2er.widget.BaseToolBar;
 
 import androidx.lifecycle.ViewModelProvider;
@@ -38,10 +39,15 @@ public class PageHost extends BaseActivity {
                 mViewModel.setPageId(mPage.name());
             }
         } else {
-            mPage = Page.valueOf(pageId);
+            try {
+                mPage = Page.valueOf(pageId);
+            } catch (IllegalArgumentException ignored) {
+                mPage = null;
+            }
         }
         if (mPage == null) {
-            throw new RuntimeException("wrong page id");
+            finish();
+            return;
         }
         setTitle(titleForPage(mPage));
         if (getSupportFragmentManager().findFragmentById(R.id.fragment_container) == null) {
@@ -63,6 +69,9 @@ public class PageHost extends BaseActivity {
             case AUTO_SWITCH_DARK_MODE:
                 fragment = AutoSwitchDayNightSetting.newInstance();
                 break;
+            case NETWORK_SETTINGS:
+                fragment = NetworkSettingsFragment.newInstance();
+                break;
             default:
                 throw new RuntimeException("wrong page id: " + pageID);
         }
@@ -77,6 +86,8 @@ public class PageHost extends BaseActivity {
                 return "联系";
             case AUTO_SWITCH_DARK_MODE:
                 return "深色模式";
+            case NETWORK_SETTINGS:
+                return "网络出口";
             default:
                 throw new RuntimeException("wrong page id: " + pageID);
         }

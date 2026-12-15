@@ -25,6 +25,7 @@ public abstract class BaseHomeFragment<T extends BaseContract.IPresenter> extend
         public int scrollPos;
         public int scrollOffset;
         public T info;
+        public long generation = -1;
 
         public RestoreData(int page, int scrollPos, int scrollOffset, T t) {
             this.page = page;

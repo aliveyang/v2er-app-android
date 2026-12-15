@@ -43,6 +43,8 @@ public class NewsFragment extends BaseHomeFragment<NewsContract.IPresenter> impl
     private UpdateUnReadMsgDelegate mUpdateUnReadMsgDelegate;
     private NewsInfo mNewsInfo;
     private LinearLayoutManager mLayoutManager;
+    private long mLoadedGeneration = -1;
+    private boolean mGenerationRefreshPending;
 
     public static NewsFragment newInstance(NewsFragment.RestoreData restoreData) {
         Bundle args = new Bundle();
@@ -69,7 +71,10 @@ public class NewsFragment extends BaseHomeFragment<NewsContract.IPresenter> impl
             offset = firstChild.getTop();
         }
         mNewsInfo.setItems(mAdapter.getDatas());
-        return new RestoreData<>(mPresenter.getPage(), pos, offset, mNewsInfo);
+        RestoreData<NewsInfo> data =
+                new RestoreData<>(mPresenter.getPage(), pos, offset, mNewsInfo);
+        data.generation = mLoadedGeneration;
+        return data;
     }
 
     public void setUpdateUnReadMsgDelegate(UpdateUnReadMsgDelegate updateUnReadMsgDelegate) {
@@ -126,6 +131,9 @@ public class NewsFragment extends BaseHomeFragment<NewsContract.IPresenter> impl
             mNewsInfo = restoreData.info;
             mRecyclerView.setWillLoadPage(restoreData.page);
             fillView(mNewsInfo, false);
+            mLoadedGeneration = restoreData.generation;
+            mGenerationRefreshPending =
+                    mLoadedGeneration != NewsCache.generation();
             post(() -> mLayoutManager.scrollToPositionWithOffset(restoreData.scrollPos, restoreData.scrollOffset));
             hideLoading();
         }
@@ -139,16 +147,59 @@ public class NewsFragment extends BaseHomeFragment<NewsContract.IPresenter> impl
     }
 
     @Override
+    public void onResume() {
+        super.onResume();
+        if (mPresenter != null
+                && (mGenerationRefreshPending
+                || (mNewsInfo != null
+                && mLoadedGeneration != NewsCache.generation()))) {
+            mGenerationRefreshPending = true;
+            mRecyclerView.resetWillLoadPage();
+            if (mNewsInfo != null) {
+                mNewsInfo = null;
+                mAdapter.setData(null, false);
+            }
+            showLoading();
+            mPresenter.start(true, false);
+        }
+    }
+
+    @Override
     protected SwipeRefreshLayout.OnRefreshListener attachOnRefreshListener() {
         return () -> {
             mRecyclerView.resetWillLoadPage();
-            mPresenter.start();
+            mPresenter.start(true);
         };
     }
 
     @Override
     public void fillView(NewsInfo newsInfo, boolean isLoadMore) {
+        fillView(newsInfo, isLoadMore, false);
+    }
+
+    @Override
+    public void fillView(NewsInfo newsInfo, boolean isLoadMore, boolean backgroundRefresh) {
+        int firstVisible = -1;
+        int firstOffset = 0;
+        String anchorId = null;
+        String nextAnchorId = null;
+        if (backgroundRefresh && mLayoutManager != null) {
+            firstVisible = mLayoutManager.findFirstVisibleItemPosition();
+            View firstChild = mLayoutManager.findViewByPosition(firstVisible);
+            firstOffset = firstChild == null ? 0 : firstChild.getTop();
+            List<NewsInfo.Item> current = mAdapter.getDatas();
+            if (current != null && firstVisible >= 0 && firstVisible < current.size()) {
+                anchorId = current.get(firstVisible).getId();
+                if (firstVisible + 1 < current.size()) {
+                    nextAnchorId = current.get(firstVisible + 1).getId();
+                }
+            }
+        }
         mNewsInfo = newsInfo;
+        if (!isLoadMore) {
+            mLoadedGeneration = NewsCache.generation();
+            mGenerationRefreshPending = false;
+        }
         if (mUpdateUnReadMsgDelegate != null) {
             mUpdateUnReadMsgDelegate.updateUnReadMsg(1, newsInfo.getUnReadCount());
         }
@@ -157,13 +208,41 @@ public class NewsFragment extends BaseHomeFragment<NewsContract.IPresenter> impl
         mAdapter.setData(items, isLoadMore);
         mRecyclerView.setHasMore(mCurrentTab.isDefaultTab());
         if (!isLoadMore) {
-            if (items == null || items.isEmpty()) {
+            boolean empty = items == null || items.isEmpty();
+            if (empty) {
                 showEmptyState("暂时没有内容");
             } else {
                 hideStateView();
             }
-            mRecyclerView.scrollToPosition(0);
+            if (empty || !backgroundRefresh || firstVisible < 0
+                    || (firstVisible == 0 && firstOffset == 0)) {
+                mRecyclerView.scrollToPosition(0);
+            } else {
+                restoreAnchor(anchorId, nextAnchorId, firstOffset);
+            }
         }
+    }
+
+    private void restoreAnchor(String anchorId, String nextAnchorId, int offset) {
+        List<NewsInfo.Item> items = mAdapter.getDatas();
+        if (anchorId != null && items != null) {
+            for (int i = 0; i < items.size(); i++) {
+                if (anchorId.equals(items.get(i).getId())) {
+                    mLayoutManager.scrollToPositionWithOffset(i, offset);
+                    return;
+                }
+            }
+        }
+        if (nextAnchorId != null && items != null) {
+            for (int i = 0; i < items.size(); i++) {
+                if (nextAnchorId.equals(items.get(i).getId())) {
+                    mLayoutManager.scrollToPositionWithOffset(Math.max(0, i - 1), offset);
+                    toast("列表已更新");
+                    return;
+                }
+            }
+        }
+        toast("列表已更新");
     }
 
     @Subscribe(threadMode = ThreadMode.MAIN)
@@ -179,6 +258,11 @@ public class NewsFragment extends BaseHomeFragment<NewsContract.IPresenter> impl
         if (mNewsInfo != null) {
             mNewsInfo.setItems(data);
         }
+        if (data.isEmpty()) {
+            showEmptyState("暂时没有内容");
+        }
+        NewsCache.clearAll(getContext());
+        mLoadedGeneration = NewsCache.generation();
     }
 
     @Override
@@ -193,11 +277,12 @@ public class NewsFragment extends BaseHomeFragment<NewsContract.IPresenter> impl
 
     @Override
     public void onItemClick(View view, ViewHolder holder, int position) {
-        if (position < 0) {
+        List<NewsInfo.Item> items = mAdapter.getDatas();
+        if (position < 0 || items == null || position >= items.size()) {
             return;
         }
         View shareView = holder.getView(R.id.avatar_img);
-        NewsInfo.Item item = mAdapter.getDatas().get(position);
+        NewsInfo.Item item = items.get(position);
         TopicBasicInfo basicInfo = new TopicBasicInfo.Builder(item.getTitle(), item.getAvatar())
                 .author(item.getUserName())
                 .tag(item.getTagName())
@@ -213,7 +298,7 @@ public class NewsFragment extends BaseHomeFragment<NewsContract.IPresenter> impl
     public void changeTabType(TabInfo tabInfo) {
         mCurrentTab = tabInfo;
         mRecyclerView.resetWillLoadPage();
-        mPresenter.start();
+        mPresenter.start(false, false);
     }
 
     @Override

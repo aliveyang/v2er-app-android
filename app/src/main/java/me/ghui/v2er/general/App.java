@@ -22,8 +22,14 @@ import me.ghui.v2er.injector.component.DaggerAppComponent;
 import me.ghui.v2er.injector.module.AppModule;
 import me.ghui.v2er.module.general.RouteActivity;
 import me.ghui.v2er.network.APIService;
+import me.ghui.v2er.network.ConnectionHealthMonitor;
+import me.ghui.v2er.network.NetworkConfig;
+import me.ghui.v2er.network.NetworkConfigStore;
 import me.ghui.v2er.util.L;
 import me.ghui.v2er.util.ThemeModeController;
+import me.ghui.v2er.util.CacheEpochStore;
+import me.ghui.v2er.module.home.NewsCache;
+import me.ghui.v2er.module.topic.TopicCache;
 
 import java.util.Arrays;
 import java.util.List;
@@ -38,6 +44,7 @@ public class App extends Application {
     private static final String PREF_SHORTCUT_VERSION = "dynamic_shortcut_version";
     private static App sInstance;
     private AppComponent mAppComponent;
+    private int mCookieTransition = -1;
 
     public static App get() {
         return sInstance;
@@ -55,7 +62,53 @@ public class App extends Application {
                 .build();
         rxjava();
         initLogger();
+        CacheEpochStore.init(this);
+        NetworkConfigStore.init(this);
+        NetworkConfigStore.addListener(new NetworkConfigStore.Listener() {
+            @Override
+            public void beforeNetworkConfigChanged(NetworkConfig oldConfig,
+                                                   NetworkConfig newConfig) {
+                boolean mirrorChanged =
+                        !oldConfig.mirrorOrigin.equals(newConfig.mirrorOrigin);
+                mCookieTransition = APIService.cookieJar()
+                        .beginNetworkConfigChange(mirrorChanged);
+            }
+
+            @Override
+            public void onNetworkConfigChanged(NetworkConfig oldConfig,
+                                               NetworkConfig newConfig) {
+                CacheEpochStore.advanceAll(App.this);
+                NewsCache.clearAllWithoutAdvance(App.this);
+                TopicCache.clearAllWithoutAdvance(App.this);
+                boolean mirrorChanged =
+                        !oldConfig.mirrorOrigin.equals(newConfig.mirrorOrigin);
+                if (mirrorChanged) {
+                    final int transition = mCookieTransition;
+                    Schedulers.single().scheduleDirect(() -> {
+                        try {
+                            okhttp3.HttpUrl oldMirror = oldConfig.mirrorUrl();
+                            if (oldMirror != null) {
+                                APIService.cookieJar().expireCookies(oldMirror);
+                            }
+                            okhttp3.HttpUrl newMirror = newConfig.mirrorUrl();
+                            if (newMirror != null) {
+                                APIService.cookieJar().syncCookiesToMirror(newMirror);
+                            }
+                        } finally {
+                            APIService.cookieJar()
+                                    .finishNetworkConfigChange(transition);
+                        }
+                    });
+                }
+            }
+        });
         APIService.init();
+        okhttp3.HttpUrl initialMirror = NetworkConfigStore.get().mirrorUrl();
+        if (initialMirror != null) {
+            Schedulers.single().scheduleDirect(() ->
+                    APIService.cookieJar().syncCookiesToMirror(initialMirror));
+        }
+        ConnectionHealthMonitor.install(this);
         ThemeModeController.apply();
         Schedulers.io().scheduleDirect(this::initShortcuts);
     }

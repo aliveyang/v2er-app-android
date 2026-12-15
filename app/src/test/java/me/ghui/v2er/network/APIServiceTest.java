@@ -3,6 +3,7 @@ package me.ghui.v2er.network;
 import org.junit.Test;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 
 public class APIServiceTest {
 
@@ -35,5 +36,23 @@ public class APIServiceTest {
         assertEquals("<input name=\"csrf_token\" value=\"<REDACTED>\">",
                 APIService.redactSensitiveLog(
                         "<input name=\"csrf_token\" value=\"abc\">"));
+    }
+
+    @Test
+    public void redactsRandomSignInPasswordField() {
+        String body = "POST https://edge.v2ex.com/signin\n"
+                + "f0123456789abcdef0123456789abcde=plain-password&next=/mission/daily";
+        String redacted = APIService.redactSignInBody(body);
+        assertFalse(redacted.contains("plain-password"));
+        assertEquals(body.replace("plain-password", "<REDACTED>").replace(
+                "/mission/daily", "<REDACTED>"), redacted);
+    }
+
+    @Test
+    public void redactsSignInBodyLinesWithoutUrlContext() {
+        String line = "f0123456789=plain-password&next=/mission/daily";
+        assertEquals("f0123456789=<REDACTED>&next=<REDACTED>",
+                APIService.redactLogLine(line, true));
+        assertEquals(line, APIService.redactLogLine(line, false));
     }
 }

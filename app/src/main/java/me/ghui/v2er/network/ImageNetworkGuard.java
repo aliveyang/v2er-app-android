@@ -22,16 +22,21 @@ public final class ImageNetworkGuard implements Dns, Interceptor {
     }
 
     public static boolean isSafeUrl(String value) {
-        return isSafeUrl(HttpUrl.parse(value));
+        return isSafeUrl(HttpUrl.parse(value), NetworkConfigStore.get());
     }
 
     public static boolean isSafeUrl(HttpUrl url) {
+        return isSafeUrl(url, NetworkConfigStore.get());
+    }
+
+    static boolean isSafeUrl(HttpUrl url, NetworkConfig config) {
         if (url == null) return false;
         String scheme = url.scheme();
-        if (!"http".equals(scheme) && !"https".equals(scheme)) return false;
+        if (!"https".equals(scheme)) return false;
         if (!url.username().isEmpty() || !url.password().isEmpty()) return false;
         int port = url.port();
-        if (port != -1 && port != 80 && port != 443) return false;
+        boolean standardPort = port == 443;
+        if (!standardPort && !SiteEndpoint.isMirrorOrigin(url, config)) return false;
         String host = normalizeHost(url.host());
         if (isBlockedHostName(host)) return false;
         return !isBlockedLiteral(host);
@@ -57,7 +62,7 @@ public final class ImageNetworkGuard implements Dns, Interceptor {
 
     @Override
     public Response intercept(Chain chain) throws IOException {
-        if (!isSafeUrl(chain.request().url())) {
+        if (!isSafeUrl(chain.request().url(), NetworkCallContext.currentConfig())) {
             throw new IOException("Blocked unsafe image URL");
         }
         return chain.proceed(chain.request());
@@ -94,7 +99,7 @@ public final class ImageNetworkGuard implements Dns, Interceptor {
                 || host.matches("^0[0-9.]+$");
     }
 
-    private static boolean isBlockedAddress(InetAddress address) {
+    public static boolean isBlockedAddress(InetAddress address) {
         if (address.isAnyLocalAddress() || address.isLoopbackAddress()
                 || address.isLinkLocalAddress() || address.isSiteLocalAddress()
                 || address.isMulticastAddress()) {
@@ -104,7 +109,11 @@ public final class ImageNetworkGuard implements Dns, Interceptor {
         if (raw.length == 4) {
             int first = raw[0] & 0xff;
             int second = raw[1] & 0xff;
-            if (first == 0 || (first == 100 && second >= 64 && second <= 127)) {
+            int third = raw[2] & 0xff;
+            if (first == 0 || first >= 224
+                    || (first == 100 && second >= 64 && second <= 127)
+                    || (first == 192 && second == 0 && third == 0)
+                    || (first == 198 && (second == 18 || second == 19))) {
                 return true;
             }
         }
@@ -132,4 +141,5 @@ public final class ImageNetworkGuard implements Dns, Interceptor {
         }
         return false;
     }
+
 }

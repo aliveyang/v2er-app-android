@@ -36,6 +36,7 @@ public class XnaSubTabMenu implements MultiItemTypeAdapter.OnItemClickListener {
     private ViewGroup mTabsWrapper;
     private BaseRecyclerView mTabsRecyclerView;
     private OnSubTabSelectedListener mListener;
+    private Runnable mOnVisibilityChanged;
 
     public XnaSubTabMenu(ViewGroup container, TextView tabView, ImageView tabArrowView) {
         mContext = container.getContext();
@@ -46,6 +47,10 @@ public class XnaSubTabMenu implements MultiItemTypeAdapter.OnItemClickListener {
 
     public void setOnSubTabSelectedListener(OnSubTabSelectedListener listener) {
         mListener = listener;
+    }
+
+    public void setOnVisibilityChangedListener(Runnable listener) {
+        mOnVisibilityChanged = listener;
     }
 
     public boolean isShowing() {
@@ -70,6 +75,7 @@ public class XnaSubTabMenu implements MultiItemTypeAdapter.OnItemClickListener {
         mTabsRecyclerView.startAnimation(AnimationUtils.loadAnimation(mContext,
                 R.anim.news_tabs_menu_slide_down));
         mTabsRecyclerView.setVisibility(View.VISIBLE);
+        notifyVisibilityChanged();
     }
 
     public void hide() {
@@ -82,6 +88,7 @@ public class XnaSubTabMenu implements MultiItemTypeAdapter.OnItemClickListener {
         mTabsWrapper.startAnimation(fadeout);
         mTabsRecyclerView.setVisibility(View.GONE);
         mTabsWrapper.setVisibility(View.GONE);
+        notifyVisibilityChanged();
     }
 
     private void initView() {
@@ -121,6 +128,12 @@ public class XnaSubTabMenu implements MultiItemTypeAdapter.OnItemClickListener {
                 expanded ? R.drawable.vector_triangle_up : R.drawable.vector_triangle_down);
         mTabArrowView.setColorFilter(Theme.getColor(
                 R.attr.tablayout_selected_color, mContext));
+    }
+
+    private void notifyVisibilityChanged() {
+        if (mOnVisibilityChanged != null) {
+            mOnVisibilityChanged.run();
+        }
     }
 
     public interface OnSubTabSelectedListener {

@@ -7,6 +7,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.os.Bundle;
 import android.widget.ImageButton;
+import java.util.Collections;
 import androidx.annotation.Nullable;
 import me.ghui.v2er.module.imgur.ImageUploadHelper;
 import com.google.android.material.bottomsheet.BottomSheetDialog;
@@ -121,6 +122,8 @@ public class TopicActivity extends BaseActivity<TopicContract.IPresenter> implem
     private OnBottomDialogItemClickListener mBottomSheetDialogItemClickListener;
     private List<TopicInfo.Item> repliersInfo;
     private boolean mNeedWaitForTransitionEnd = true;
+    private int mPendingTopicPage;
+    private final Runnable mTransitionTimeout = this::releaseTransitionWait;
     private boolean mIsReturning;
     private final SharedElementCallback mCallback = new SharedElementCallback() {
         @Override
@@ -138,6 +141,13 @@ public class TopicActivity extends BaseActivity<TopicContract.IPresenter> implem
     private boolean mIsScanInOrder = !Pref.readBool(R.string.pref_key_is_scan_in_reverse, false);
     private TopicInfo.ReplySortType mReplySortType = TopicInfo.ReplySortType.BY_TIME;
     private boolean mReplySubmitting;
+    private boolean mTopicFresh;
+    private boolean mTopicErrorShown;
+    private boolean mPendingTopicFresh = true;
+    private long mTopicGeneration = -1;
+    private boolean mReplaceOnNextFill;
+    private boolean mPendingGenerationReload;
+    private boolean mScrollToReplyAfterFill;
     private boolean mReplyDraftCleared;
     private final Runnable mSaveReplyDraftRunnable = () -> {
         if (!mReplyDraftCleared && mReplyEt != null) {
@@ -158,6 +168,8 @@ public class TopicActivity extends BaseActivity<TopicContract.IPresenter> implem
             sourceView = null;
         }
 
+        boolean scanInOrder = !Pref.readBool(R.string.pref_key_is_scan_in_reverse, false);
+        TopicPrefetcher.prefetch(topicId, TopicPageResolver.firstPage(scanInOrder));
         Navigator.from(context)
                 .to(TopicActivity.class)
                 .putExtra(TopicActivity.TOPIC_ID_KEY, topicId)
@@ -186,7 +198,17 @@ public class TopicActivity extends BaseActivity<TopicContract.IPresenter> implem
     @Override
     protected void autoLoad() {
         if (mViewModel != null && mViewModel.hasCachedState()) {
+            if (mViewModel.getCachedGeneration() != TopicCache.generation()) {
+                reloadForGenerationChange();
+                return;
+            }
             renderCachedState();
+            if (!mTopicFresh) {
+                int page = mViewModel.getCachedPage() > 0
+                        ? mViewModel.getCachedPage()
+                        : TopicPageResolver.firstPage(mIsScanInOrder);
+                mPresenter.loadData(mTopicId, page);
+            }
             return;
         }
         if (mTopicInfo == null) {
@@ -201,9 +223,16 @@ public class TopicActivity extends BaseActivity<TopicContract.IPresenter> implem
     private void renderCachedState() {
         mTopicInfo = mViewModel.getCachedInfo();
         mTopicLoaded = mTopicInfo != null;
+        mReplaceOnNextFill = false;
+        mScrollToReplyAfterFill = false;
         isNeedAutoScroll = false;
         mAdapter.setData(mViewModel.getCachedItems(), false);
         mLoadMoreRecyclerView.setWillLoadPage(mViewModel.getCachedPage());
+        long savedGeneration = mViewModel.getCachedGeneration();
+        mTopicFresh = mViewModel.getCachedFresh()
+                && savedGeneration == TopicCache.generation();
+        mTopicGeneration = TopicCache.generation();
+        mPresenter.restoreState(mTopicInfo, mTopicFresh);
         applyTopicState(mTopicInfo, mViewModel.getCachedPage(),
                 mViewModel.getCachedHasMore());
         hideLoading();
@@ -391,13 +420,27 @@ public class TopicActivity extends BaseActivity<TopicContract.IPresenter> implem
 
             @Override
             public void onTransitionEnd(Transition transition) {
-                L.e("onTransitionEnd");
-                mNeedWaitForTransitionEnd = false;
-                if (mTopicInfo != null) {
-                    delay(30, () -> fillView(mTopicInfo, mIsScanInOrder ? 1 : mTopicInfo.getTotalPage()));
-                }
+                releaseTransitionWait();
+            }
+
+            @Override
+            public void onTransitionCancel(Transition transition) {
+                releaseTransitionWait();
             }
         });
+        getWindow().getDecorView().postDelayed(mTransitionTimeout, 450);
+    }
+
+    private void releaseTransitionWait() {
+        if (!mNeedWaitForTransitionEnd) {
+            return;
+        }
+        mNeedWaitForTransitionEnd = false;
+        getWindow().getDecorView().removeCallbacks(mTransitionTimeout);
+        if (mTopicInfo != null && mPendingTopicPage > 0
+                && !mTopicErrorShown && !isFinishing() && !isDestroyed()) {
+            fillView(mTopicInfo, mPendingTopicPage, mPendingTopicFresh);
+        }
     }
 
     @Override
@@ -412,6 +455,7 @@ public class TopicActivity extends BaseActivity<TopicContract.IPresenter> implem
     protected void init() {
         mViewModel = new ViewModelProvider(this).get(TopicViewModel.class);
         mViewModel.prepareRestore();
+        mReplySortType = mViewModel.getReplySortType();
         if (mReplyEt.getText().length() == 0) {
             DraftStore.Draft draft = DraftStore.get(this, replyDraftKey());
             if (draft != null && Check.notEmpty(draft.content)) {
@@ -463,6 +507,7 @@ public class TopicActivity extends BaseActivity<TopicContract.IPresenter> implem
         if (mTopicBasicInfo != null) {
             List<TopicInfo.Item> data = new ArrayList<>();
             data.add(TopicInfo.HeaderInfo.build(mTopicBasicInfo));
+            data.add(TopicSkeletonItem.INSTANCE);
             mAdapter.setData(data);
             post(() -> scheduleStartPostponedTransition($(R.id.topic_header_title_tv)));
         }
@@ -610,12 +655,44 @@ public class TopicActivity extends BaseActivity<TopicContract.IPresenter> implem
         super.onPause();
     }
 
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (mPresenter != null
+                && (mPendingGenerationReload
+                || (mTopicInfo != null && mTopicGeneration != TopicCache.generation()))) {
+            reloadForGenerationChange();
+        }
+    }
+
+    private void reloadForGenerationChange() {
+        int firstPage = TopicPageResolver.firstPage(mIsScanInOrder);
+        mTopicInfo = null;
+        mTopicLoaded = false;
+        mTopicFresh = false;
+        mTopicErrorShown = false;
+        mPendingTopicPage = 0;
+        mPendingTopicFresh = false;
+        mReplaceOnNextFill = true;
+        mScrollToReplyAfterFill = false;
+        mPendingGenerationReload = true;
+        mViewModel.clearCachedState();
+        mViewModel.clearScrollState();
+        mViewModel.setPage(firstPage);
+        mAdapter.setData(null, false);
+        mLoadMoreRecyclerView.setWillLoadPage(firstPage);
+        mPresenter.restoreState(null, false);
+        showLoading();
+        mPresenter.loadData(mTopicId, firstPage);
+    }
+
     private String replyDraftKey() {
         return "reply_" + (mTopicId == null ? "unknown" : mTopicId);
     }
 
     @Override
     protected void onDestroy() {
+        getWindow().getDecorView().removeCallbacks(mTransitionTimeout);
         mReplyEt.removeCallbacks(mSaveReplyDraftRunnable);
         super.onDestroy();
         if (mImageUploadHelper != null) {
@@ -658,6 +735,8 @@ public class TopicActivity extends BaseActivity<TopicContract.IPresenter> implem
         int willLoadPage = mIsScanInOrder ? 1 : 999;
         mLoadMoreRecyclerView.setWillLoadPage(willLoadPage);
         mNeedWaitForTransitionEnd = false;
+        mReplaceOnNextFill = true;
+        mScrollToReplyAfterFill = false;
         mPresenter.loadData(mTopicId, willLoadPage);
     }
 
@@ -669,7 +748,7 @@ public class TopicActivity extends BaseActivity<TopicContract.IPresenter> implem
 
     @Override
     public void onLoadMore(int willLoadPage) {
-        mPresenter.loadData(mTopicId, willLoadPage);
+        mPresenter.loadMore(mTopicId, willLoadPage);
     }
 
     @Override
@@ -697,12 +776,52 @@ public class TopicActivity extends BaseActivity<TopicContract.IPresenter> implem
 
     @Override
     public void fillView(TopicInfo topicInfo, int page) {
+        fillView(topicInfo, page, true);
+    }
+
+    @Override
+    public void fillView(TopicInfo topicInfo, int page, boolean fresh) {
+        fillViewInternal(topicInfo, page, fresh, false);
+    }
+
+    @Override
+    public void fillCachedView(TopicInfo topicInfo, int page, long savedAtMillis) {
+        fillViewInternal(topicInfo, page, false, false);
+    }
+
+    @Override
+    public void fillMoreView(TopicInfo topicInfo, int page, boolean fresh) {
+        fillViewInternal(topicInfo, page, fresh, true);
+    }
+
+    private void fillViewInternal(TopicInfo topicInfo, int page, boolean fresh,
+                                  boolean loadMore) {
+        long currentGeneration = TopicCache.generation();
+        boolean generationChanged = mTopicGeneration >= 0
+                && mTopicGeneration != currentGeneration;
+        if (loadMore && generationChanged) {
+            return;
+        }
+        boolean hadContent = mTopicLoaded
+                && TopicRefreshMerger.hasDisplayedContent(mAdapter.getDatas());
+        boolean manualReplace = !loadMore
+                && (mReplaceOnNextFill || generationChanged);
+        mTopicFresh = fresh;
+        mTopicGeneration = currentGeneration;
+        if (!loadMore) {
+            mPendingGenerationReload = false;
+        }
+        mTopicErrorShown = false;
         mTopicInfo = topicInfo;
         mTopicLoaded = topicInfo != null;
+        mPendingTopicPage = page;
+        mPendingTopicFresh = fresh;
         if (mNeedWaitForTransitionEnd) return;
         if (topicInfo == null) {
             mAdapter.setData(null);
             mViewModel.clearCachedState();
+            mReplaceOnNextFill = false;
+            mScrollToReplyAfterFill = false;
             return;
         }
         hideStateView();
@@ -717,21 +836,46 @@ public class TopicActivity extends BaseActivity<TopicContract.IPresenter> implem
         }
         mViewModel.setPage(page);
         boolean hasMore = mIsScanInOrder ? page < mTopicInfo.getTotalPage() : page > 1;
-        // TODO: 2019/4/17 reverse
-        boolean isLoadMore = mIsScanInOrder ? page > 1 : page != topicInfo.getTotalPage();
-        if (!mIsScanInOrder) {
-            // 逆序加载的话需要reverse reply序列
-
+        List<TopicInfo.Item> incoming = topicInfo.getItems(loadMore,
+                mIsScanInOrder, mReplySortType);
+        List<TopicInfo.Item> display;
+        RenderAnchor anchor = null;
+        if (loadMore) {
+            display = incoming;
+        } else {
+            boolean replace = manualReplace || !hadContent;
+            List<TopicInfo.Item> current = mAdapter.getDatas();
+            if (replace) {
+                display = incoming;
+            } else {
+                anchor = captureAnchor(current);
+                display = TopicRefreshMerger.merge(current, incoming,
+                        mIsScanInOrder, mReplySortType);
+            }
+            mReplaceOnNextFill = false;
         }
-        // TODO: 2019-06-23 save info from adapter
-        mAdapter.setData(topicInfo.getItems(isLoadMore, mIsScanInOrder, mReplySortType), isLoadMore);
+        mAdapter.setData(display, loadMore);
         applyTopicState(topicInfo, page, hasMore);
-        mViewModel.saveState(mAdapter.getDatas(), topicInfo, page, hasMore);
+        mViewModel.saveState(mAdapter.getDatas(), topicInfo, page, hasMore, fresh,
+                mTopicGeneration);
+        if (!loadMore) {
+            if (manualReplace) {
+                int replyIndex = mScrollToReplyAfterFill
+                        ? TopicRefreshMerger.indexOfNewestReply(display) : -1;
+                mLoadMoreRecyclerView.scrollToPosition(
+                        replyIndex >= 0 ? replyIndex : 0);
+            } else if (anchor != null) {
+                restoreAnchor(display, anchor);
+            }
+            mScrollToReplyAfterFill = false;
+        }
         if (topicInfo.getContentInfo() != null && !topicInfo.getContentInfo().isValid()) {
             onRenderCompleted();
         }
         autoScroll();
-        restoreScrollPosition();
+        if (!manualReplace) {
+            restoreScrollPosition();
+        }
     }
 
     private void applyTopicState(TopicInfo topicInfo, int page, boolean hasMore) {
@@ -759,6 +903,51 @@ public class TopicActivity extends BaseActivity<TopicContract.IPresenter> implem
             return;
         }
         ListScrollStateHelper.restore(mLoadMoreRecyclerView, mLinearLayoutManager, mViewModel);
+    }
+
+    private RenderAnchor captureAnchor(List<TopicInfo.Item> items) {
+        if (mLinearLayoutManager == null || items == null) {
+            return null;
+        }
+        int position = mLinearLayoutManager.findFirstVisibleItemPosition();
+        if (position < 0 || position >= items.size()) {
+            return null;
+        }
+        View firstChild = mLinearLayoutManager.findViewByPosition(position);
+        if (firstChild == null) {
+            return null;
+        }
+        String nextKey = position + 1 < items.size()
+                ? TopicRefreshMerger.itemKey(items.get(position + 1)) : null;
+        return new RenderAnchor(TopicRefreshMerger.itemKey(items.get(position)),
+                nextKey, firstChild.getTop());
+    }
+
+    private void restoreAnchor(List<TopicInfo.Item> items, RenderAnchor anchor) {
+        if (mLinearLayoutManager == null || anchor == null) {
+            return;
+        }
+        int index = TopicRefreshMerger.indexOfKey(items, anchor.itemKey);
+        if (index < 0) {
+            index = TopicRefreshMerger.indexOfKey(items, anchor.nextItemKey);
+        }
+        if (index >= 0) {
+            mLinearLayoutManager.scrollToPositionWithOffset(index, anchor.offset);
+        }
+    }
+
+    private void removeSkeletonItem() {
+        List<TopicInfo.Item> data = mAdapter.getDatas();
+        if (data == null) {
+            return;
+        }
+        for (int i = 0; i < data.size(); i++) {
+            if (data.get(i) instanceof TopicSkeletonItem) {
+                data.remove(i);
+                mAdapter.notifyItemRemoved(i);
+                return;
+            }
+        }
     }
 
     private void autoScroll() {
@@ -1003,7 +1192,8 @@ public class TopicActivity extends BaseActivity<TopicContract.IPresenter> implem
         if (mTopicInfo != null) {
             int page = mViewModel.getPage();
             boolean hasMore = mIsScanInOrder ? page < mTopicInfo.getTotalPage() : page > 1;
-            mViewModel.saveState(mAdapter.getDatas(), mTopicInfo, page, hasMore);
+            mViewModel.saveState(mAdapter.getDatas(), mTopicInfo, page, hasMore,
+                    mTopicFresh, mTopicGeneration);
         }
     }
 
@@ -1027,6 +1217,9 @@ public class TopicActivity extends BaseActivity<TopicContract.IPresenter> implem
             toast("回复成功");
             AppUtils.toggleKeyboard(false, mReplyEt);
             animateEditInnerWrapper(false);
+            mReplaceOnNextFill = true;
+            mScrollToReplyAfterFill = true;
+            mLoadMoreRecyclerView.setWillLoadPage(topicInfo.getTotalPage());
             fillView(topicInfo, topicInfo.getTotalPage());
             mReplyEt.setText(null);
         } else {
@@ -1037,6 +1230,9 @@ public class TopicActivity extends BaseActivity<TopicContract.IPresenter> implem
     @Override
     public void handleError(GeneralError generalError) {
         mReplySubmitting = false;
+        mTopicErrorShown = true;
+        mReplaceOnNextFill = false;
+        removeSkeletonItem();
         super.handleError(generalError);
     }
 
@@ -1063,7 +1259,9 @@ public class TopicActivity extends BaseActivity<TopicContract.IPresenter> implem
             return;
         }
         mReplySubmitting = true;
-        mPresenter.replyTopic(mTopicId, mTopicInfo.toReplyMap(text.toString()));
+        if (!mPresenter.replyTopic(mTopicId, mTopicInfo.toReplyMap(text.toString()))) {
+            mReplySubmitting = false;
+        }
     }
 
     public void onItemMoreMenuClick(int position) {
@@ -1102,9 +1300,42 @@ public class TopicActivity extends BaseActivity<TopicContract.IPresenter> implem
             return;
         }
         mReplySortType = sortType;
-        // Rebuild the items list with the new sort type
-        int currentPage = mIsScanInOrder ? 1 : mTopicInfo.getTotalPage();
-        fillView(mTopicInfo, currentPage);
+        mViewModel.setReplySortType(sortType);
+        List<TopicInfo.Item> current = mAdapter.getDatas();
+        if (current == null || current.isEmpty()) {
+            return;
+        }
+        List<TopicInfo.Item> sorted = new ArrayList<>(current);
+        List<TopicInfo.Reply> replies = new ArrayList<>();
+        for (TopicInfo.Item item : sorted) {
+            if (item instanceof TopicInfo.Reply) {
+                replies.add((TopicInfo.Reply) item);
+            } else if (item instanceof TopicInfo.ReplySortHeader) {
+                ((TopicInfo.ReplySortHeader) item).setSortType(sortType);
+            }
+        }
+        if (sortType == TopicInfo.ReplySortType.BY_POPULARITY) {
+            Collections.sort(replies, (first, second) -> {
+                if (first.getLove() != second.getLove()) {
+                    return second.getLove() - first.getLove();
+                }
+                return first.getFloorNumber() - second.getFloorNumber();
+            });
+        } else {
+            Collections.sort(replies, (first, second) -> mIsScanInOrder
+                    ? first.getFloorNumber() - second.getFloorNumber()
+                    : second.getFloorNumber() - first.getFloorNumber());
+        }
+        int replyIndex = 0;
+        for (int i = 0; i < sorted.size(); i++) {
+            if (sorted.get(i) instanceof TopicInfo.Reply) {
+                sorted.set(i, replies.get(replyIndex++));
+            }
+        }
+        mAdapter.setData(sorted, false);
+        mViewModel.saveState(mAdapter.getDatas(), mTopicInfo, mViewModel.getPage(),
+                mIsScanInOrder ? mViewModel.getPage() < mTopicInfo.getTotalPage()
+                        : mViewModel.getPage() > 1, mTopicFresh, mTopicGeneration);
     }
 
     @Override
@@ -1173,6 +1404,18 @@ public class TopicActivity extends BaseActivity<TopicContract.IPresenter> implem
                     break;
             }
             mMenuSheetDialog.dismiss();
+        }
+    }
+
+    private static final class RenderAnchor {
+        final String itemKey;
+        final String nextItemKey;
+        final int offset;
+
+        RenderAnchor(String itemKey, String nextItemKey, int offset) {
+            this.itemKey = itemKey;
+            this.nextItemKey = nextItemKey;
+            this.offset = offset;
         }
     }
 }

@@ -6,5 +6,6 @@ package me.ghui.v2er.general;
 public enum Page {
     SETTING,
     CONTACT,
-    AUTO_SWITCH_DARK_MODE
+    AUTO_SWITCH_DARK_MODE,
+    NETWORK_SETTINGS
 }

@@ -27,6 +27,18 @@ public class TopicContract {
 
         void fillView(TopicInfo topicInfo, int page);
 
+        default void fillView(TopicInfo topicInfo, int page, boolean fresh) {
+            fillView(topicInfo, page);
+        }
+
+        default void fillCachedView(TopicInfo topicInfo, int page, long savedAtMillis) {
+            fillView(topicInfo, page);
+        }
+
+        default void fillMoreView(TopicInfo topicInfo, int page, boolean fresh) {
+            fillView(topicInfo, page, fresh);
+        }
+
         void afterStarTopic(TopicInfo topicInfo);
 
         void afterUnStarTopic(TopicInfo topicInfo);
@@ -51,6 +63,12 @@ public class TopicContract {
     public interface IPresenter extends BaseContract.IPresenter {
         void loadData(String topicId, int page);
 
+        void loadMore(String topicId, int page);
+
+        boolean isShowingCachedTopic();
+
+        void restoreState(TopicInfo topicInfo, boolean fresh);
+
         Observable<ThxResponseInfo> thxReplier(String replyId, String t);
 
         void thxCreator(String id, String t);
@@ -63,7 +81,7 @@ public class TopicContract {
 
         void ignoreReply(int position, String replyId, String once);
 
-        void replyTopic(String topicId, Map<String, String> replyMap);
+        boolean replyTopic(String topicId, Map<String, String> replyMap);
 
         void reportTopic();
 

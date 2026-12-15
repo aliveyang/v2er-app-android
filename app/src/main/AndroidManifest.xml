@@ -215,7 +215,9 @@
             android:name=".module.imgur.MyUploadsActivity"
             android:exported="false"
             android:label="@string/my_uploads" />
-        <activity android:name=".general.PageHost" />
+        <activity
+            android:name=".general.PageHost"
+            android:exported="false" />
         <activity
             android:name=".module.vshare.VshareActivity"
             android:exported="false"

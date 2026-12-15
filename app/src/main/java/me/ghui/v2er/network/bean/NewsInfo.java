@@ -45,6 +45,21 @@ public class NewsInfo extends BaseInfo {
         this.items = items;
     }
 
+    public NewsInfo copyForCache() {
+        NewsInfo copy = new NewsInfo();
+        copy.unRead = unRead;
+        copy.twoStepStr = twoStepStr;
+        copy.rawResponse = rawResponse;
+        if (items != null) {
+            List<Item> copiedItems = new java.util.ArrayList<>(items.size());
+            for (Item item : items) {
+                copiedItems.add(item == null ? null : item.copyForCache());
+            }
+            copy.items = copiedItems;
+        }
+        return copy;
+    }
+
     @Override
     public String toString() {
         return "NewsInfo{" +
@@ -86,6 +101,21 @@ public class NewsInfo extends BaseInfo {
                 id = UriUtils.getLastSegment(linkPath);
             }
             return id;
+        }
+
+        Item copyForCache() {
+            Item copy = new Item();
+            copy.title = title;
+            copy.linkPath = linkPath;
+            copy.avatar = avatar;
+            copy.avatarLink = avatarLink;
+            copy.userName = userName;
+            copy.time = time;
+            copy.tagName = tagName;
+            copy.tagLink = tagLink;
+            copy.replies = replies;
+            copy.id = id;
+            return copy;
         }
 
         public int getReplies() {

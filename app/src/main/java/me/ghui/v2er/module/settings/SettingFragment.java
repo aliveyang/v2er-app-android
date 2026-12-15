@@ -53,6 +53,7 @@ public class SettingFragment extends PreferenceFragmentCompat implements Prefere
     private Preference cachePref;
     private Preference loginPreference;
     private Preference imgurClientIdPref;
+    private Preference mNetworkExitPreference;
     private ListPreference mFontItem;
     private SharedPreferences.OnSharedPreferenceChangeListener mFontSizeListener;
 
@@ -81,6 +82,14 @@ public class SettingFragment extends PreferenceFragmentCompat implements Prefere
         findPreference(getString(R.string.pref_key_is_scan_in_reverse)).setOnPreferenceClickListener(this::onPreferenceClick);
         findPreference(getString(R.string.pref_key_v2er_app)).setOnPreferenceClickListener(this::onPreferenceClick);
         findPreference(getString(R.string.pref_key_auto_dark_mode_settings)).setOnPreferenceClickListener(this);
+        mNetworkExitPreference = findPreference("pref_key_network_exit");
+        if (mNetworkExitPreference != null) {
+            updateNetworkExitSummary(mNetworkExitPreference);
+            mNetworkExitPreference.setOnPreferenceClickListener(preference -> {
+                Navigator.from(getContext()).to(Page.NETWORK_SETTINGS).start();
+                return true;
+            });
+        }
         findPreference(getString(R.string.pref_key_contact_me_tg)).setOnPreferenceClickListener(this);
         findPreference(getString(R.string.pref_key_contact_me_twitter)).setOnPreferenceClickListener(this);
 //        findPreference(getString(R.string.pref_key_open_source)).setOnPreferenceClickListener(this);
@@ -101,6 +110,24 @@ public class SettingFragment extends PreferenceFragmentCompat implements Prefere
         versionPref.setSummary(AppUtils.getVersionName());
     }
 
+    private void updateNetworkExitSummary(Preference preference) {
+        me.ghui.v2er.network.NetworkConfig config =
+                me.ghui.v2er.network.NetworkConfigStore.get();
+        StringBuilder summary = new StringBuilder();
+        if (config.proxyEnabled) {
+            summary.append(config.proxyType.name()).append(" 代理已开启");
+        } else {
+            summary.append("代理关闭");
+        }
+        if (config.hasMirror()) {
+            summary.append(" · 自定义镜像");
+        }
+        if (config.hasDoh()) {
+            summary.append(" · DoH");
+        }
+        preference.setSummary(summary.toString());
+    }
+
     @Override
     public void onStart() {
         super.onStart();
@@ -110,6 +137,9 @@ public class SettingFragment extends PreferenceFragmentCompat implements Prefere
     @Override
     public void onResume() {
         super.onResume();
+        if (mNetworkExitPreference != null) {
+            updateNetworkExitSummary(mNetworkExitPreference);
+        }
         if (mFontSizeListener == null) {
             mFontSizeListener = (sharedPreferences, key) -> {
                 if (key.equals(getString(R.string.pref_key_fontsize))) {

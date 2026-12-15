@@ -6,6 +6,8 @@ import me.ghui.v2er.network.APIs;
 import me.ghui.v2er.network.GeneralConsumer;
 import me.ghui.v2er.network.bean.AppendTopicPageInfo;
 import me.ghui.v2er.network.bean.TopicInfo;
+import me.ghui.v2er.module.topic.TopicCache;
+import me.ghui.v2er.util.Check;
 import me.ghui.v2er.util.L;
 import me.ghui.v2er.util.RefererUtils;
 import me.ghui.v2er.util.Voast;
@@ -65,9 +67,21 @@ public class AppendTopicPresenter implements AppendTopicContract.IPresenter {
                 .subscribe(new GeneralConsumer<TopicInfo>(mView) {
                     @Override
                     public void onConsume(TopicInfo topicInfo) {
+                        if (isSuccessfulTopicResponse(topicInfo)) {
+                            TopicCache.invalidateTopic(mView.getContext(), topicID);
+                        }
                         mView.onAfterAppendTopic(topicInfo);
                     }
                 });
+    }
+
+    static boolean isSuccessfulTopicResponse(TopicInfo topicInfo) {
+        if (topicInfo == null || !topicInfo.isValid()) {
+            return false;
+        }
+        TopicInfo.Problem problem = topicInfo.getProblem();
+        return (problem == null || problem.isEmpty())
+                && Check.notEmpty(topicInfo.getTopicLink());
     }
 
 }

@@ -56,6 +56,11 @@
             android:layout="@layout/preference_item"
             android:summary="设置自动切换(跟随系统/指定切换时间)"
             android:title="深色模式" />
+        <Preference
+            android:key="pref_key_network_exit"
+            android:layout="@layout/preference_item"
+            android:summary="独立代理、自定义 HTTPS 镜像与 DoH"
+            android:title="网络出口" />
     </PreferenceCategory>
     <PreferenceCategory
         android:layout="@layout/preference_category_widget"

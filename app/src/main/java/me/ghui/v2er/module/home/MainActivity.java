@@ -66,6 +66,7 @@ import me.ghui.v2er.widget.CSlidingTabLayout;
 import me.ghui.v2er.widget.FollowProgressBtn;
 import me.ghui.v2er.widget.dialog.ConfirmDialog;
 import me.ghui.v2er.widget.listener.AppBarStateChangeListener;
+import me.ghui.v2er.module.topic.WebViewWarmup;
 
 public class MainActivity extends BaseActivity implements View.OnClickListener,
         UpdateUnReadMsgDelegate, CheckInContract.IView, OnTabSelectListener,
@@ -636,11 +637,14 @@ public class MainActivity extends BaseActivity implements View.OnClickListener,
             return super.handleBackPressed();
         }
 
+        if (mXnaSubTabMenu != null && mXnaSubTabMenu.isShowing()) {
+            mXnaSubTabMenu.hide();
+            return true;
+        }
         if (getCurrentTab() != 0) {
             mSlidingTabLayout.setCurrentTab(0);
             return true;
         }
-
         if (mFilterMenu != null && mFilterMenu.isShowing()) {
             mFilterMenu.hide();
             return true;
@@ -653,7 +657,8 @@ public class MainActivity extends BaseActivity implements View.OnClickListener,
         return (mDrawerLayout != null
                 && mDrawerLayout.isDrawerOpen(GravityCompat.START))
                 || (mSlidingTabLayout != null && getCurrentTab() != 0)
-                || (mFilterMenu != null && mFilterMenu.isShowing());
+                || (mFilterMenu != null && mFilterMenu.isShowing())
+                || (mXnaSubTabMenu != null && mXnaSubTabMenu.isShowing());
     }
 
     @Override
@@ -679,6 +684,7 @@ public class MainActivity extends BaseActivity implements View.OnClickListener,
     protected void onResume() {
         super.onResume();
         ViewUtils.configToolbarScroll(mToolbar);
+        WebViewWarmup.warmWhenIdle();
     }
 
     @Override
@@ -720,17 +726,17 @@ public class MainActivity extends BaseActivity implements View.OnClickListener,
             mViewModel.setTab(position);
         }
         L.d("onTabSelect");
-        mTab1ArrowView.setColorFilter(Theme.getColor(position == 0
-                ? R.attr.tablayout_selected_color : R.attr.tablayout_unselected_color, this));
-        if (mXnaArrowView != null) {
-            mXnaArrowView.setColorFilter(Theme.getColor(position == 2
-                    ? R.attr.tablayout_selected_color : R.attr.tablayout_unselected_color, this));
-        }
         if (position != 0 && mFilterMenu != null && mFilterMenu.isShowing()) {
             mFilterMenu.hide();
         }
         if (position != 2 && mXnaSubTabMenu != null && mXnaSubTabMenu.isShowing()) {
             mXnaSubTabMenu.hide();
+        }
+        mTab1ArrowView.setColorFilter(Theme.getColor(position == 0
+                ? R.attr.tablayout_selected_color : R.attr.tablayout_unselected_color, this));
+        if (mXnaArrowView != null) {
+            mXnaArrowView.setColorFilter(Theme.getColor(position == 2
+                    ? R.attr.tablayout_selected_color : R.attr.tablayout_unselected_color, this));
         }
         refreshBackCallback();
     }
@@ -755,6 +761,7 @@ public class MainActivity extends BaseActivity implements View.OnClickListener,
             if (mXnaSubTabMenu == null) {
                 mXnaSubTabMenu = new XnaSubTabMenu(
                         mTabMenuContainer, mXnaTabView, mXnaArrowView);
+                mXnaSubTabMenu.setOnVisibilityChangedListener(this::refreshBackCallback);
                 mXnaSubTabMenu.setOnSubTabSelectedListener(value -> {
                     if (mXnaFragment != null) {
                         mXnaFragment.selectSubTab(value);

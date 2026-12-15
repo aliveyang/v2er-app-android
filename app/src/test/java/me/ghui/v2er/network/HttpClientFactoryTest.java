@@ -5,6 +5,7 @@ import org.junit.Test;
 import okhttp3.Request;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
@@ -28,6 +29,16 @@ public class HttpClientFactoryTest {
     public void exposesDistinctPresetTimeouts() {
         assertTrue(HttpClientFactory.API_TIMEOUT_SECONDS > 0);
         assertTrue(HttpClientFactory.IMAGE_TIMEOUT_SECONDS > 0);
+        assertEquals(10, HttpClientFactory.IMAGE_CONNECT_TIMEOUT_SECONDS);
+        assertEquals(15, HttpClientFactory.IMAGE_READ_TIMEOUT_SECONDS);
+        assertEquals(12, HttpClientFactory.API_READ_TIMEOUT_SECONDS);
+        assertEquals(25, HttpClientFactory.API_CALL_TIMEOUT_SECONDS);
         assertNotNull(HttpClientFactory.WEB_USER_AGENT);
+    }
+
+    @Test
+    public void routesImagesBeforeConnectWithoutNetworkInterceptors() {
+        assertFalse(HttpClientFactory.imageClient().followRedirects());
+        assertTrue(HttpClientFactory.imageClient().networkInterceptors().isEmpty());
     }
 }

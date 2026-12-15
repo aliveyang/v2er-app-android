@@ -9,6 +9,7 @@ import me.ghui.v2er.general.App;
 import me.ghui.v2er.general.Navigator;
 import me.ghui.v2er.general.Pref;
 import me.ghui.v2er.module.home.NewsCache;
+import me.ghui.v2er.module.topic.TopicCache;
 import me.ghui.v2er.module.login.LoginActivity;
 import me.ghui.v2er.network.APIService;
 import me.ghui.v2er.network.Constants;
@@ -59,15 +60,21 @@ public class UserUtils {
 
         String userName = userInfo.getUserName();
         if (!TextUtils.equals(previousName, userName)) {
-            NewsCache.clearAll(App.get());
+            CacheEpochStore.advanceAll(App.get());
+            NewsCache.clearAllWithoutAdvance(App.get());
+            TopicCache.clearAllWithoutAdvance(App.get());
         }
         if (TextUtils.isEmpty(userInfo.getId())) {
+            final String requestedUser = userInfo.getUserName();
             App.get().getAppComponent().apis().userInfo(userName)
                     .compose(RxUtils.io_main())
                     .subscribe(new GeneralConsumer<UserInfo>() {
                         @Override
                         public void onConsume(UserInfo userInfo) {
-                            if (userInfo != null && !TextUtils.isEmpty(userInfo.getId())) {
+                            UserInfo current = getUserInfo();
+                            if (userInfo != null && current != null
+                                    && TextUtils.equals(requestedUser, current.getUserName())
+                                    && !TextUtils.isEmpty(userInfo.getId())) {
                                 // update to use large avatar
                                 // https://cdn.v2ex.com/avatar/c6f7/ffa0/161290_mini.png?m=1506764621
                                 String largeAvatar = userInfo.getAvatar().replace("mini.png", "large.png");
@@ -87,7 +94,9 @@ public class UserUtils {
         APIService.cookieJar().clearCookie();
         //2. crear userInfo
         Pref.remove(USER_INFO_KEY);
-        NewsCache.clearAll(App.get());
+        CacheEpochStore.advanceAll(App.get());
+        NewsCache.clearAllWithoutAdvance(App.get());
+        TopicCache.clearAllWithoutAdvance(App.get());
     }
 
     public static boolean notLoginAndProcessToLogin(boolean finishCurrentPage, Context context) {

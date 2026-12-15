@@ -25,13 +25,13 @@ public class APIService {
     public static final String WEB_USER_AGENT = HttpClientFactory.WEB_USER_AGENT;
     public static final String UA_KEY = HttpClientFactory.UA_KEY;
     public static final long TIMEOUT_LENGTH = HttpClientFactory.API_TIMEOUT_SECONDS;
-    private static APIs mAPI_SERVICE;
-    private static Gson sGson;
-    private static Fruit sFruit;
-    private static WebkitCookieManagerProxy sCookieJar;
+    private static volatile APIs mAPI_SERVICE;
+    private static volatile Gson sGson;
+    private static volatile Fruit sFruit;
+    private static volatile WebkitCookieManagerProxy sCookieJar;
 
 
-    public static void init() {
+    public static synchronized void init() {
         if (mAPI_SERVICE == null) {
             Retrofit retrofit = new Retrofit.Builder()
                     .client(httpClient())
@@ -51,19 +51,33 @@ public class APIService {
     }
 
     public static Gson gson() {
-        if (sGson == null) {
-            sGson = new GsonBuilder()
-                    .setFieldNamingPolicy(FieldNamingPolicy.LOWER_CASE_WITH_UNDERSCORES)
-                    .create();
+        Gson gson = sGson;
+        if (gson == null) {
+            synchronized (APIService.class) {
+                gson = sGson;
+                if (gson == null) {
+                    gson = new GsonBuilder()
+                            .setFieldNamingPolicy(FieldNamingPolicy.LOWER_CASE_WITH_UNDERSCORES)
+                            .create();
+                    sGson = gson;
+                }
+            }
         }
-        return sGson;
+        return gson;
     }
 
     public static Fruit fruit() {
-        if (sFruit == null) {
-            sFruit = new Fruit();
+        Fruit fruit = sFruit;
+        if (fruit == null) {
+            synchronized (APIService.class) {
+                fruit = sFruit;
+                if (fruit == null) {
+                    fruit = new Fruit();
+                    sFruit = fruit;
+                }
+            }
         }
-        return sFruit;
+        return fruit;
     }
 
     public static OkHttpClient httpClient() {
@@ -98,12 +112,37 @@ public class APIService {
                 "$1<REDACTED>$2");
     }
 
-    public static WebkitCookieManagerProxy cookieJar() {
-        if (sCookieJar == null) {
-//            sCookieJar = new PersistentCookieJar(new SetCookieCache(), new SharedPrefsCookiePersistor(App.get()));
-            sCookieJar = new WebkitCookieManagerProxy();
+    static String redactSignInBody(String message) {
+        if (Check.isEmpty(message)) {
+            return message;
         }
-        return sCookieJar;
+        if (!message.toLowerCase(java.util.Locale.ROOT).contains("/signin")) {
+            return message;
+        }
+        return message.replaceAll("(?i)([^=&\\s]+)=([^&\\s]+)", "$1=<REDACTED>");
+    }
+
+    static String redactLogLine(String message, boolean signInRequest) {
+        String redacted = redactSensitiveLog(message);
+        if (Check.isEmpty(redacted) || !signInRequest) {
+            return redacted;
+        }
+        return redacted.replaceAll(
+                "(?i)([^=&\\s]+)=([^&\\s]+)", "$1=<REDACTED>");
+    }
+
+    public static WebkitCookieManagerProxy cookieJar() {
+        WebkitCookieManagerProxy cookieJar = sCookieJar;
+        if (cookieJar == null) {
+            synchronized (APIService.class) {
+                cookieJar = sCookieJar;
+                if (cookieJar == null) {
+                    cookieJar = new WebkitCookieManagerProxy();
+                    sCookieJar = cookieJar;
+                }
+            }
+        }
+        return cookieJar;
     }
 
 }

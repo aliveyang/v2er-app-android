@@ -17,6 +17,7 @@ import me.ghui.v2er.injector.component.DaggerAppendTopicComponnet;
 import me.ghui.v2er.injector.module.AppendTopicModule;
 import me.ghui.v2er.module.base.BaseActivity;
 import me.ghui.v2er.module.topic.TopicActivity;
+import me.ghui.v2er.module.topic.TopicCache;
 import me.ghui.v2er.network.APIService;
 import me.ghui.v2er.network.GeneralConsumer;
 import me.ghui.v2er.network.GeneralError;
@@ -268,7 +269,7 @@ public class AppendTopicActivity extends BaseActivity<AppendTopicContract.IPrese
                     // First, check if this is actually a successful append
                     // (V2EX may return the topic page on success, which triggers error handler due to redirects)
                     TopicInfo topicInfo = APIService.fruit().fromHtml(s, TopicInfo.class);
-                    if (isSuccessfulTopicResponse(topicInfo)) {
+                    if (AppendTopicPresenter.isSuccessfulTopicResponse(topicInfo)) {
                         return topicInfo;
                     }
                     // If not a valid topic, try parsing as error page
@@ -279,6 +280,7 @@ public class AppendTopicActivity extends BaseActivity<AppendTopicContract.IPrese
                     public void onConsume(BaseInfo baseInfo) {
                         if (baseInfo instanceof TopicInfo) {
                             // Actually a success! Treat it as such
+                            TopicCache.invalidateTopic(getContext(), mTopicId);
                             onAfterAppendTopic((TopicInfo) baseInfo);
                         } else if (baseInfo instanceof AppendTopicPageInfo) {
                             AppendTopicPageInfo pageInfo = (AppendTopicPageInfo) baseInfo;
@@ -305,17 +307,13 @@ public class AppendTopicActivity extends BaseActivity<AppendTopicContract.IPrese
                 });
     }
 
-    private boolean isSuccessfulTopicResponse(TopicInfo topicInfo) {
-        if (topicInfo == null || !topicInfo.isValid()) {
-            return false;
-        }
-        TopicInfo.Problem problem = topicInfo.getProblem();
-        return (problem == null || problem.isEmpty()) && Check.notEmpty(topicInfo.getTopicLink());
-    }
-
     @Override
     public void onAfterAppendTopic(TopicInfo topicInfo) {
         mSubmitting = false;
+        if (!AppendTopicPresenter.isSuccessfulTopicResponse(topicInfo)) {
+            toast("附言失败，请稍后重试");
+            return;
+        }
         mDraftCleared = true;
         mContentET.removeCallbacks(mSaveDraftRunnable);
         DraftStore.clear(this, draftKey());

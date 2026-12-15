@@ -57,8 +57,6 @@ android {
         disable 'RtlEnabled'
         // Launcher assets are adaptive/vector only.
         disable 'IconMissingDensityFolder'
-        // Cleartext compatibility is tracked as C1 in docs/修复计划.md.
-        disable 'InsecureBaseConfiguration'
     }
 }
 
@@ -82,6 +80,8 @@ dependencies {
     implementation 'com.squareup.retrofit2:retrofit:3.0.0'
     implementation 'com.squareup.retrofit2:converter-gson:3.0.0'
     implementation 'com.squareup.retrofit2:adapter-rxjava2:3.0.0'
+    //noinspection NewerVersionAvailable
+    implementation 'com.squareup.okhttp3:okhttp-dnsoverhttps:5.3.2'
     //noinspection GradleDependency,NewerVersionAvailable
     debugImplementation 'com.squareup.okhttp3:logging-interceptor:5.3.2'
     implementation 'com.google.dagger:dagger:2.61'

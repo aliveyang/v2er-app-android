@@ -28,6 +28,7 @@ import me.ghui.v2er.module.topic.TopicHeaderItemDelegate;
 import me.ghui.v2er.module.topic.TopicPresenter;
 import me.ghui.v2er.module.topic.TopicReplyItemDelegate;
 import me.ghui.v2er.module.topic.TopicReplySortHeaderDelegate;
+import me.ghui.v2er.module.topic.TopicSkeletonItemDelegate;
 import me.ghui.v2er.module.user.UserHomeActivity;
 import me.ghui.v2er.network.GeneralConsumer;
 import me.ghui.v2er.network.bean.ThxResponseInfo;
@@ -57,8 +58,15 @@ public class TopicModule {
     }
 
     @Provides
+    @PerActivity
+    public TopicSkeletonItemDelegate provideSkeletonItemDelegate() {
+        return new TopicSkeletonItemDelegate(mView);
+    }
+
+    @Provides
     public LoadMoreRecyclerView.Adapter<TopicInfo.Item> provideAdapter(
-            TopicContentItemDelegate contentItemDelegate) {
+            TopicContentItemDelegate contentItemDelegate,
+            TopicSkeletonItemDelegate skeletonItemDelegate) {
         LoadMoreRecyclerView.Adapter<TopicInfo.Item> adapter = new LoadMoreRecyclerView.Adapter<TopicInfo.Item>(mView) {
             @Override
             protected void bindListener(ViewHolder holder, int viewType) {
@@ -125,6 +133,7 @@ public class TopicModule {
         };
         adapter.addItemViewDelegate(new TopicHeaderItemDelegate(mView));
         adapter.addItemViewDelegate(contentItemDelegate);
+        adapter.addItemViewDelegate(skeletonItemDelegate);
         TopicReplySortHeaderDelegate sortHeaderDelegate = new TopicReplySortHeaderDelegate(mView);
         sortHeaderDelegate.setSortTypeChangeListener(mView);
         adapter.addItemViewDelegate(sortHeaderDelegate);

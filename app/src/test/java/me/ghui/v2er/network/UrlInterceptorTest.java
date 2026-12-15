@@ -29,11 +29,37 @@ public class UrlInterceptorTest {
     }
 
     @Test
+    public void recognizesDeepLinksOnlyInsideCurrentMirrorPath() {
+        NetworkConfig config = new NetworkConfig(false, NetworkConfig.ProxyType.HTTP,
+                "", 0, "https://mirror.example.com/proxy", "");
+        assertTrue(UrlInterceptor.isAllowedDeepLink(
+                "mirror.example.com", "/proxy/t/1", config));
+        assertFalse(UrlInterceptor.isAllowedDeepLink(
+                "mirror.example.com", "/t/1", config));
+        assertFalse(UrlInterceptor.isAllowedDeepLink(
+                "mirror.example.com.evil.test", "/proxy/t/1", config));
+    }
+
+    @Test
     public void recognizesWebSchemesCaseInsensitively() {
         assertTrue(UrlInterceptor.hasWebScheme("https://v2ex.com/t/1"));
         assertTrue(UrlInterceptor.hasWebScheme("HTTPS://v2ex.com/t/1"));
         assertTrue(UrlInterceptor.hasWebScheme("HTTP://v2ex.com/t/1"));
         assertFalse(UrlInterceptor.hasWebScheme("/t/1"));
         assertFalse(UrlInterceptor.hasWebScheme(null));
+    }
+
+    @Test
+    public void foreignHostsNeverBecomeInternalRoutes() {
+        assertTrue(UrlInterceptor.isTrustedInternalUrl(
+                "https://www.v2ex.com/t/1", "https"));
+        assertFalse(UrlInterceptor.isTrustedInternalUrl(
+                "https://evil.example.com/t/1", "https"));
+        assertFalse(UrlInterceptor.isTrustedInternalUrl(
+                "https://v2ex.com.evil.example/t/1", "https"));
+        assertFalse(UrlInterceptor.isTrustedInternalUrl(
+                "http://www.v2ex.com/t/1", "http"));
+        assertFalse(UrlInterceptor.isTrustedInternalUrl(
+                "https://www.v2ex.com:8443/t/1", "https"));
     }
 }

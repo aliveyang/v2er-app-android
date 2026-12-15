@@ -82,10 +82,8 @@
 -keep class me.ghui.fruit.** { *; }
 -dontwarn me.ghui.fruit.**
 -keep @me.ghui.fruit.annotations.* class * { *; }
--keepclasseswithmembernames class * {
-    @me.ghui.fruit.annotations.* <methods>;
-}
--keepclasseswithmembernames class * {
+-keepclassmembers class * {
+    <init>();
     @me.ghui.fruit.annotations.* <fields>;
 }
 

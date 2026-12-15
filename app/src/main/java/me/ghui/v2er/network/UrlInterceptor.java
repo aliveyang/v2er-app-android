@@ -52,9 +52,9 @@ public class UrlInterceptor {
         if (!hasWebScheme(url)) {
             //url is path
             if (url.startsWith("/")) {
-                url = Constants.BASE_URL + url;
+                url = SiteEndpoint.baseUrl() + url;
             } else {
-                url = Constants.BASE_URL + "/" + url;
+                url = SiteEndpoint.baseUrl() + "/" + url;
             }
         }
 
@@ -72,7 +72,11 @@ public class UrlInterceptor {
         }
         String host = uri.getHost();
         if (Check.isEmpty(host)) return false;
-        if (!forchOpenedInWebview && !isV2exHost(host)) {
+        boolean trustedInternal = isTrustedInternalUrl(url, uri.getScheme());
+        if (!trustedInternal) {
+            if (forchOpenedInWebview) {
+                return false;
+            }
             // 1. 外站
             boolean useBuiltinBrowser = Pref.readBool(R.string.pref_key_use_builtin_browser);
             if (useBuiltinBrowser) {
@@ -92,7 +96,10 @@ public class UrlInterceptor {
         }
 
         // 2. 内站（严格 host 白名单 + path 前缀判断，子串匹配会放过 v2ex.com.evil.com 之类域名）
-        String path = uri.getPath() == null ? "" : uri.getPath();
+        okhttp3.HttpUrl parsedUrl = okhttp3.HttpUrl.parse(url);
+        String path = parsedUrl == null
+                ? (uri.getPath() == null ? "" : uri.getPath())
+                : SiteEndpoint.logicalPath(parsedUrl);
         if (path.startsWith("/t/")) {
             //topic link
             TopicActivity.open(url, context);
@@ -120,7 +127,10 @@ public class UrlInterceptor {
         } else {
             //open url in a default webview
             if (!onlyCheck) {
-                WapActivity.open(url, context, forchOpenedInWebview);
+                okhttp3.HttpUrl parsed = okhttp3.HttpUrl.parse(url);
+                String routed = parsed == null ? url
+                        : SiteEndpoint.route(parsed).toString();
+                WapActivity.open(routed, context, forchOpenedInWebview);
             }
             result = false;
         }
@@ -129,21 +139,45 @@ public class UrlInterceptor {
 
 
     public static boolean isV2exHost(String host) {
-        if (Check.isEmpty(host)) return false;
-        String normalized = host.toLowerCase(Locale.ROOT);
-        return normalized.equals(Constants.HOST_NAME)
-                || normalized.endsWith("." + Constants.HOST_NAME);
+        return !Check.isEmpty(host) && SiteEndpoint.isTrustedHost(host);
+    }
+
+    static boolean isTrustedInternalUrl(String url, String scheme) {
+        okhttp3.HttpUrl httpUrl = okhttp3.HttpUrl.parse(url);
+        return "https".equalsIgnoreCase(scheme)
+                && httpUrl != null && SiteEndpoint.isAllowedInternalUrl(httpUrl);
     }
 
     public static boolean isAllowedDeepLink(String host, String path) {
+        return isAllowedDeepLink(host, path, NetworkConfigStore.get());
+    }
+
+    static boolean isAllowedDeepLink(String host, String path, NetworkConfig config) {
         if (Check.isEmpty(host) || Check.isEmpty(path)) return false;
         String normalized = host.toLowerCase(Locale.ROOT);
-        if (!normalized.equals(Constants.HOST_NAME)
-                && !normalized.equals("www." + Constants.HOST_NAME)) {
+        boolean official = normalized.equals(Constants.HOST_NAME)
+                || normalized.equals(Constants.MAIN_HOST_NAME);
+        okhttp3.HttpUrl mirror = config.mirrorUrl();
+        boolean isMirror = mirror != null
+                && mirror.host().equalsIgnoreCase(normalized);
+        if (!official && !isMirror) {
             return false;
         }
-        return path.startsWith("/t/") || path.startsWith("/go/")
-                || path.startsWith("/member/");
+        String logicalPath = path;
+        if (isMirror) {
+            String prefix = mirror.encodedPath();
+            if (!SiteEndpoint.isPathWithin(path, prefix)) {
+                return false;
+            }
+            if (!"/".equals(prefix) && !prefix.isEmpty()) {
+                logicalPath = path.substring(prefix.length());
+                if (logicalPath.isEmpty()) {
+                    logicalPath = "/";
+                }
+            }
+        }
+        return logicalPath.startsWith("/t/") || logicalPath.startsWith("/go/")
+                || logicalPath.startsWith("/member/");
     }
 
     public static boolean hasWebScheme(String url) {

@@ -201,6 +201,94 @@ public class TopicInfo extends BaseInfo {
         this.headerInfo = headerInfo;
     }
 
+    public TopicInfo copyForCache() {
+        TopicInfo copy = new TopicInfo();
+        copy.rawResponse = rawResponse;
+        copy.headerInfo = copyHeader(headerInfo);
+        copy.contentInfo = copyContent(contentInfo);
+        copy.problem = copyProblem(problem);
+        copy.replies = copyReplies(replies);
+        copy.once = once;
+        copy.topicLink = topicLink;
+        copy.reportLink = reportLink;
+        copy.hasRePortStr = hasRePortStr;
+        copy.fadeStr = fadeStr;
+        copy.stickyStr = stickyStr;
+        copy.items = null;
+        return copy;
+    }
+
+    private static HeaderInfo copyHeader(HeaderInfo source) {
+        if (source == null) {
+            return null;
+        }
+        HeaderInfo copy = new HeaderInfo();
+        copy.rawResponse = source.rawResponse;
+        copy.avatar = source.avatar;
+        copy.userName = source.userName;
+        copy.time = source.time;
+        copy.tag = source.tag;
+        copy.tagLink = source.tagLink;
+        copy.comment = source.comment;
+        copy.page = source.page;
+        copy.currentPage = source.currentPage;
+        copy.title = source.title;
+        copy.favoriteLink = source.favoriteLink;
+        copy.thankedText = source.thankedText;
+        copy.canSendThanksText = source.canSendThanksText;
+        copy.computedTime = source.computedTime;
+        copy.appendTxt = source.appendTxt;
+        return copy;
+    }
+
+    private static ContentInfo copyContent(ContentInfo source) {
+        if (source == null) {
+            return null;
+        }
+        ContentInfo copy = new ContentInfo();
+        copy.rawResponse = source.rawResponse;
+        copy.html = source.html;
+        copy.formatedHtml = source.formatedHtml;
+        return copy;
+    }
+
+    private static Problem copyProblem(Problem source) {
+        if (source == null) {
+            return null;
+        }
+        Problem copy = new Problem();
+        copy.title = source.title;
+        if (source.tips != null) {
+            copy.tips = new ArrayList<>(source.tips);
+        }
+        return copy;
+    }
+
+    private static List<Reply> copyReplies(List<Reply> source) {
+        if (source == null) {
+            return null;
+        }
+        List<Reply> copy = new ArrayList<>(source.size());
+        for (Reply reply : source) {
+            if (reply == null) {
+                copy.add(null);
+                continue;
+            }
+            Reply replyCopy = new Reply();
+            replyCopy.replyContent = reply.replyContent;
+            replyCopy.userName = reply.userName;
+            replyCopy.avatar = reply.avatar;
+            replyCopy.time = reply.time;
+            replyCopy.love = reply.love;
+            replyCopy.floor = reply.floor;
+            replyCopy.alreadyThanked = reply.alreadyThanked;
+            replyCopy.replyId = reply.replyId;
+            replyCopy.isOwner = reply.isOwner;
+            copy.add(replyCopy);
+        }
+        return copy;
+    }
+
     public int getTotalPage() {
         return headerInfo.getTotalPage();
     }
@@ -676,6 +764,10 @@ public class TopicInfo extends BaseInfo {
                 loveCount = 0;
             }
             return loveCount;
+        }
+
+        public int getFloorNumber() {
+            return floor;
         }
 
         public void updateThanks(boolean isSuccess) {

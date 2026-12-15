@@ -15,6 +15,7 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
 import androidx.webkit.WebMessageCompat;
+import androidx.webkit.WebViewAssetLoader;
 import androidx.webkit.WebViewCompat;
 import androidx.webkit.WebViewFeature;
 
@@ -33,6 +34,8 @@ import org.jsoup.safety.Safelist;
 import org.jsoup.select.Elements;
 
 import java.io.File;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -52,6 +55,7 @@ import me.ghui.v2er.image.ImageLoaders;
 import me.ghui.v2er.module.gallery.GalleryActivity;
 import me.ghui.v2er.module.imgviewer.ImagesInfo;
 import me.ghui.v2er.network.ImageNetworkGuard;
+import me.ghui.v2er.network.SiteEndpoint;
 import me.ghui.v2er.network.UrlInterceptor;
 import me.ghui.v2er.util.DarkModelUtils;
 import me.ghui.v2er.util.FontSizeUtil;
@@ -61,7 +65,14 @@ import me.ghui.v2er.util.WebUtils;
 import me.ghui.v2er.util.Voast;
 
 public class HtmlView extends WebView {
-    private static final String BASE_URL = "https://www.v2ex.com";
+    private static final String LOCAL_RESOURCE_BASE =
+            "https://appassets.androidplatform.net";
+    private static final String ASSET_BASE = LOCAL_RESOURCE_BASE + "/assets/";
+    private static final String IMAGE_FAILED =
+            ASSET_BASE + "html/image_holder_failed.png";
+    private static final String IMAGE_LOADING =
+            ASSET_BASE + "html/image_holder_loading.gif";
+    private static final String CACHED_IMAGE_BASE = LOCAL_RESOURCE_BASE + "/cache/";
     private static final String[] ALLOWED_IFRAME_HOSTS = {
             "youtube.com", "youtube-nocookie.com", "youtu.be", "vimeo.com",
             "bilibili.com", "v.qq.com", "youku.com", "acfun.cn", "douyin.com",
@@ -70,6 +81,10 @@ public class HtmlView extends WebView {
     private static final Safelist CONTENT_SAFELIST = buildContentSafelist();
 
     private List<String> mImgs = new ArrayList<>();
+    private String mLastRenderSignature;
+    private String mLastContent;
+    private HtmlView mReplacement;
+    private WebViewAssetLoader mAssetLoader;
     private final List<FutureTarget<File>> mImageTargets = new ArrayList<>();
     private final CompositeDisposable mDisposables = new CompositeDisposable();
     private OnHtmlRenderListener onHtmlRenderListener;
@@ -94,18 +109,47 @@ public class HtmlView extends WebView {
         this.onHtmlRenderListener = onHtmlRenderListener;
     }
 
+    public boolean isDestroyed() {
+        return mDestroyed;
+    }
+
     public void destroyView() {
-        if (mDestroyed) return;
+        if (mDestroyed) {
+            if (mReplacement != null) {
+                mReplacement.destroyView();
+            }
+            return;
+        }
+        releaseViewResources();
+        stopLoading();
+        loadUrl("about:blank");
+        removeFromParent();
+        removeAllViews();
+        destroy();
+    }
+
+    private void releaseViewResources() {
         mDestroyed = true;
         mDisposables.dispose();
         mImgs.clear();
+        mLastContent = null;
+        mLastRenderSignature = null;
         removeCallbacks(mClearMinHeightRunnable);
-        for (FutureTarget<File> target : mImageTargets) {
-            ImageLoaders.clear(App.get(), target);
+        clearImageTasks();
+        onHtmlRenderListener = null;
+    }
+
+    private void removeFromParent() {
+        if (getParent() instanceof ViewGroup) {
+            ((ViewGroup) getParent()).removeView(this);
         }
-        mImageTargets.clear();
-        stopLoading();
-        loadUrl("about:blank");
+    }
+
+    private void destroyAfterRendererLoss() {
+        if (!mDestroyed) {
+            releaseViewResources();
+        }
+        removeFromParent();
         removeAllViews();
         destroy();
     }
@@ -121,15 +165,25 @@ public class HtmlView extends WebView {
         settings.setLayoutAlgorithm(WebSettings.LayoutAlgorithm.SINGLE_COLUMN);
         settings.setLoadWithOverviewMode(true);
         settings.setUseWideViewPort(true);
-        // 离线图片机制依赖 file 访问：占位图指向 file:///android_asset/...，
-        // 下载完成后经 reloadImg 回填 file:///data/... 本地路径
-        settings.setAllowFileAccess(true);
+        settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
         settings.setAllowFileAccessFromFileURLs(false);
         settings.setAllowUniversalAccessFromFileURLs(false);
         settings.setTextZoom(100);
         // 兼容模式保留历史 HTTP 图片，但拦截脚本/iframe 等主动混合内容
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
+        File imageCache = new File(getContext().getCacheDir(), "html_images");
+        if (!imageCache.exists()) {
+            //noinspection ResultOfMethodCallIgnored
+            imageCache.mkdirs();
+        }
+        mAssetLoader = new WebViewAssetLoader.Builder()
+                .addPathHandler("/assets/",
+                        new WebViewAssetLoader.AssetsPathHandler(getContext()))
+                .addPathHandler("/cache/",
+                        new WebViewAssetLoader.InternalStoragePathHandler(
+                                getContext(), imageCache))
+                .build();
         setWebViewClient(new V2exWebViewClient());
         setVerticalScrollBarEnabled(false);
         setupImageBridge();
@@ -139,12 +193,46 @@ public class HtmlView extends WebView {
     }
 
     public void loadContentView(String contentStr) {
+        if (mDestroyed) {
+            if (mReplacement != null) {
+                mReplacement.loadContentView(contentStr);
+            }
+            return;
+        }
+        mLastContent = contentStr;
+        String baseUrl = SiteEndpoint.baseUrlForWebView();
+        String signature = baseUrl + "\n" + DarkModelUtils.isDarkMode()
+                + "\n" + FontSizeUtil.getHtmlFontSize() + "\n" + sha256(contentStr);
+        if (signature.equals(mLastRenderSignature) && getUrl() != null) {
+            notifyRenderCompleted();
+            return;
+        }
+        clearImageTasks();
+        mLastRenderSignature = signature;
         // add css style to contentView
         String formattedHtml = replaceImageSrc(contentStr);
         String container = Assets.getString("html/v2er.html", getContext());
         container = injectParams(container);
         formattedHtml = container.replace("{injecttedContent}", formattedHtml);
-        loadDataWithBaseURL(BASE_URL, formattedHtml, "text/html", "UTF-8", BASE_URL);
+        loadDataWithBaseURL(baseUrl, formattedHtml, "text/html", "UTF-8", baseUrl);
+    }
+
+    private void clearImageTasks() {
+        mDisposables.clear();
+        for (FutureTarget<File> target : mImageTargets) {
+            ImageLoaders.clear(App.get(), target);
+        }
+        mImageTargets.clear();
+    }
+
+    private void notifyRenderCompleted() {
+        if (onHtmlRenderListener != null) {
+            post(() -> {
+                if (!mDestroyed && onHtmlRenderListener != null) {
+                    onHtmlRenderListener.onRenderCompleted();
+                }
+            });
+        }
     }
 
     private String injectParams(String html) {
@@ -171,8 +259,9 @@ public class HtmlView extends WebView {
      */
     private String replaceImageSrc(String html) {
         mImgs.clear();
-        String sanitized = Jsoup.clean(html, BASE_URL, CONTENT_SAFELIST);
-        Document doc = Jsoup.parseBodyFragment(sanitized, BASE_URL);
+        String baseUrl = SiteEndpoint.baseUrlForWebView();
+        String sanitized = Jsoup.clean(html, baseUrl, CONTENT_SAFELIST);
+        Document doc = Jsoup.parseBodyFragment(sanitized, baseUrl);
         doc.outputSettings().prettyPrint(false);
         filterIframes(doc);
         sanitizeMediaUrls(doc);
@@ -180,15 +269,30 @@ public class HtmlView extends WebView {
         for (Element e : es) {
             String imgUrl = UriUtils.checkSchema(e.absUrl("src"));
             if (Check.isEmpty(imgUrl) || !ImageNetworkGuard.isSafeUrl(imgUrl)) {
-                e.attr("src", "file:///android_asset/html/image_holder_failed.png");
+                e.attr("src", IMAGE_FAILED);
                 e.removeAttr("original_src");
                 continue;
             }
             mImgs.add(imgUrl);
             e.attr("original_src", imgUrl);
-            e.attr("src", "file:///android_asset/html/image_holder_loading.gif");
+            e.attr("src", IMAGE_LOADING);
         }
         return doc.body().html();
+    }
+
+    private static String sha256(String value) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256")
+                    .digest(String.valueOf(value).getBytes(StandardCharsets.UTF_8));
+            StringBuilder result = new StringBuilder(digest.length * 2);
+            for (byte item : digest) {
+                result.append(Character.forDigit((item >>> 4) & 0x0f, 16));
+                result.append(Character.forDigit(item & 0x0f, 16));
+            }
+            return result.toString();
+        } catch (Exception ignored) {
+            return String.valueOf(value);
+        }
     }
 
     private static void sanitizeMediaUrls(Document doc) {
@@ -286,6 +390,7 @@ public class HtmlView extends WebView {
         @Override
         public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
             L.e("WebView render process gone, didCrash=" + detail.didCrash());
+            recreateAfterRendererLoss();
             return true;
         }
 
@@ -296,7 +401,8 @@ public class HtmlView extends WebView {
 
         @Override
         public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
-            return super.shouldInterceptRequest(view, request);
+            WebResourceResponse local = mAssetLoader.shouldInterceptRequest(request.getUrl());
+            return local != null ? local : super.shouldInterceptRequest(view, request);
         }
 
         @Override
@@ -349,7 +455,7 @@ public class HtmlView extends WebView {
                                 // TODO: 2018/12/23 click load again
                                 HtmlView.this.post(() -> {
                                     if (mDestroyed) return;
-                                    String localPath = "file:///android_asset/html/image_holder_failed.png";
+                                    String localPath = IMAGE_FAILED;
                                     HtmlView.this.evaluateJavascript("reloadImg(" + jsArg(url) + "," + jsArg(localPath) + ");", null);
                                     Voast.debug("load image failed");
                                 });
@@ -366,13 +472,14 @@ public class HtmlView extends WebView {
                                         .observeOn(AndroidSchedulers.mainThread())
                                         .subscribe(localFile -> {
                                             if (mDestroyed) return;
-                                            String localPath = "file://" + localFile.getAbsolutePath();
+                                            String localPath = CACHED_IMAGE_BASE
+                                                    + localFile.getName();
                                             L.d("reload image: " + localPath);
                                             HtmlView.this.evaluateJavascript("reloadImg(" + jsArg(url) + "," + jsArg(localPath) + ");", null);
                                         }, error -> {
                                             if (mDestroyed) return;
                                             L.w("copy image failed: " + error.getMessage());
-                                            String localPath = "file:///android_asset/html/image_holder_failed.png";
+                                            String localPath = IMAGE_FAILED;
                                             HtmlView.this.evaluateJavascript("reloadImg(" + jsArg(url) + "," + jsArg(localPath) + ");", null);
                                         }, () -> {
                                         }, disposable -> mDisposables.add(disposable));
@@ -404,7 +511,7 @@ public class HtmlView extends WebView {
     private void setupImageBridge() {
         if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
             WebViewCompat.addWebMessageListener(this, "imagelistener",
-                    Collections.singleton(BASE_URL),
+                    Collections.singleton("*"),
                     (view, message, sourceOrigin, isMainFrame, replyProxy) ->
                             handleImageMessage(message, sourceOrigin, isMainFrame));
             return;
@@ -443,15 +550,41 @@ public class HtmlView extends WebView {
     }
 
     private static boolean isBaseOrigin(Uri origin) {
-        if (origin == null || !"https".equalsIgnoreCase(origin.getScheme())
-                || !"www.v2ex.com".equalsIgnoreCase(origin.getHost())
-                || origin.getUserInfo() != null) {
+        if (origin == null || origin.getUserInfo() != null) {
             return false;
         }
-        int port = origin.getPort();
-        if (port != -1 && port != 443) return false;
-        String path = origin.getPath();
-        return path == null || path.isEmpty() || "/".equals(path);
+        HttpUrl originUrl = HttpUrl.parse(origin.toString());
+        HttpUrl allowed = HttpUrl.parse(SiteEndpoint.origin());
+        return originUrl != null && allowed != null
+                && originUrl.isHttps() && allowed.isHttps()
+                && originUrl.host().equalsIgnoreCase(allowed.host())
+                && originUrl.port() == allowed.port();
+    }
+
+    private void recreateAfterRendererLoss() {
+        if (mDestroyed) {
+            return;
+        }
+        final String content = mLastContent;
+        final OnHtmlRenderListener listener = onHtmlRenderListener;
+        final ViewGroup parent = getParent() instanceof ViewGroup
+                ? (ViewGroup) getParent() : null;
+        if (parent == null) {
+            destroyAfterRendererLoss();
+            return;
+        }
+        int index = parent.indexOfChild(this);
+        ViewGroup.LayoutParams params = getLayoutParams();
+        HtmlView replacement = new HtmlView(getContext());
+        replacement.setId(getId());
+        replacement.setOnHtmlRenderListener(listener);
+        mReplacement = replacement;
+        parent.addView(replacement, index, params);
+        parent.removeView(this);
+        destroyAfterRendererLoss();
+        if (content != null) {
+            replacement.loadContentView(content);
+        }
     }
 
     private void openImages(int index, String[] imgs) {

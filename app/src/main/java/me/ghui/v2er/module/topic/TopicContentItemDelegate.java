@@ -58,9 +58,8 @@ public class TopicContentItemDelegate extends ItemViewDelegate<TopicInfo.Item> {
             mWebviewContainer = holder.getView(R.id.htmlview_container);
             mWebviewContainer.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
             mWebviewContainer.setMinimumHeight(ScaleUtils.getScreenContentH());
-            mHtmlView = mWebviewContainer.findViewById(R.id.topic_htmlview);
-            mHtmlView.setOnHtmlRenderListener(renderListener);
         }
+        ensureHtmlView(renderListener);
         String content = contentInfo.getFormattedHtml();
         if (Check.notEmpty(content)) {
             mWebviewContainer.setVisibility(View.VISIBLE);
@@ -76,6 +75,27 @@ public class TopicContentItemDelegate extends ItemViewDelegate<TopicInfo.Item> {
         } else {
             renderListener.onRenderCompleted();
             mWebviewContainer.setVisibility(View.GONE);
+        }
+    }
+
+    private void ensureHtmlView(HtmlView.OnHtmlRenderListener renderListener) {
+        HtmlView current = mWebviewContainer.findViewById(R.id.topic_htmlview);
+        if (current != null && current.isDestroyed()) {
+            mWebviewContainer.removeView(current);
+            current = null;
+        }
+        if (current == null) {
+            current = new HtmlView(mContext);
+            current.setId(R.id.topic_htmlview);
+            mWebviewContainer.addView(current, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT));
+            mHtmlView = current;
+            mHtmlView.setOnHtmlRenderListener(renderListener);
+            mLastContent = null;
+        } else if (current != mHtmlView || mHtmlView == null) {
+            mHtmlView = current;
+            mHtmlView.setOnHtmlRenderListener(renderListener);
         }
     }
 

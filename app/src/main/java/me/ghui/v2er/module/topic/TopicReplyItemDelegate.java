@@ -46,7 +46,7 @@ public class TopicReplyItemDelegate extends ItemViewDelegate<TopicInfo.Item> {
 
     @Override
     public boolean isForViewType(@Nullable TopicInfo.Item item, int position) {
-        return item != null && !item.isHeaderItem() && !item.isContentItem() && !(item instanceof TopicInfo.ReplySortHeader);
+        return item instanceof TopicInfo.Reply;
     }
 
     @Override
