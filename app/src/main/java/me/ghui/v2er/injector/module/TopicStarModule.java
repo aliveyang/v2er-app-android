@@ -26,9 +26,15 @@ import me.ghui.v2er.widget.LoadMoreRecyclerView;
 @Module
 public class TopicStarModule {
     private TopicStarFragment mView;
+    private final boolean mPromptLogin;
 
     public TopicStarModule(TopicStarFragment view) {
+        this(view, true);
+    }
+
+    public TopicStarModule(TopicStarFragment view, boolean promptLogin) {
         mView = view;
+        mPromptLogin = promptLogin;
     }
 
     @Provides
@@ -67,7 +73,7 @@ public class TopicStarModule {
     @PerFragment
     @Provides
     public TopicStarContract.IPresenter providePresenter(APIs apis) {
-        return new TopicStarPresenter(mView, apis);
+        return new TopicStarPresenter(mView, apis, mPromptLogin);
     }
 
 }

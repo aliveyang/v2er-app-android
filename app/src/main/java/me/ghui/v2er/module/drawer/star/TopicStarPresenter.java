@@ -13,11 +13,18 @@ public class TopicStarPresenter implements TopicStarContract.IPresenter {
 
     private TopicStarContract.IView mView;
     private final APIs mApis;
+    private final boolean mPromptLogin;
     private int mPage = 1;
 
     public TopicStarPresenter(TopicStarContract.IView view, APIs apis) {
+        this(view, apis, true);
+    }
+
+    public TopicStarPresenter(TopicStarContract.IView view, APIs apis,
+                              boolean promptLogin) {
         mView = view;
         mApis = apis;
+        mPromptLogin = promptLogin;
     }
 
     @Override
@@ -27,7 +34,14 @@ public class TopicStarPresenter implements TopicStarContract.IPresenter {
 
     @Override
     public void loadMore(int page) {
-        if (UserUtils.notLoginAndProcessToLogin(true, mView.getContext())) return;
+        if (!UserUtils.isLogin()) {
+            if (mPromptLogin) {
+                UserUtils.notLoginAndProcessToLogin(true, mView.getContext());
+            } else {
+                mView.onLoginRequired();
+            }
+            return;
+        }
         mApis
                 .topicStarInfo(page)
                 .compose(mView.rx(page))

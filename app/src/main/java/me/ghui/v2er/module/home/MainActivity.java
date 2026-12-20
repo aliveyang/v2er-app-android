@@ -34,6 +34,8 @@ import com.google.android.material.navigation.NavigationView;
 import org.greenrobot.eventbus.Subscribe;
 import org.greenrobot.eventbus.ThreadMode;
 
+import java.io.Serializable;
+
 import io.reactivex.disposables.Disposable;
 import me.ghui.v2er.R;
 import me.ghui.v2er.databinding.ActMainBinding;
@@ -46,7 +48,6 @@ import me.ghui.v2er.module.base.BaseActivity;
 import me.ghui.v2er.module.create.CreateTopicActivity;
 import me.ghui.v2er.module.drawer.care.SpecialCareActivity;
 import me.ghui.v2er.module.drawer.dailyhot.DailyHotActivity;
-import me.ghui.v2er.module.drawer.star.NodeStarFragment;
 import me.ghui.v2er.module.drawer.star.StarActivity;
 import me.ghui.v2er.module.login.LoginActivity;
 import me.ghui.v2er.module.settings.UserManualActivity;
@@ -93,7 +94,7 @@ public class MainActivity extends BaseActivity implements View.OnClickListener,
     private NewsFragment mNewsFragment;
     private MsgFragment mMsgFragment;
     private XnaTabFragment mXnaFragment;
-    private NodeStarFragment mNodeStarFragment;
+    private StarTabFragment mStarFragment;
     private View mNavHeaderView;
     private ImageView mAvatarImg;
     private TextView mUserNameTv;
@@ -104,6 +105,9 @@ public class MainActivity extends BaseActivity implements View.OnClickListener,
     private TextView mXnaTabView;
     private ImageView mXnaArrowView;
     private XnaSubTabMenu mXnaSubTabMenu;
+    private TextView mStarTabView;
+    private ImageView mStarArrowView;
+    private StarSubTabMenu mStarSubTabMenu;
     private MenuItem mNightMenuItem;
     private SwitchCompat mNightSwitch;
     private HomeFilterMenu mFilterMenu;
@@ -384,6 +388,7 @@ public class MainActivity extends BaseActivity implements View.OnClickListener,
         mSlidingTabLayout.setOnTabSelectListener(this);
         configNewsTabTitle();
         configXnaTabTitle();
+        configStarTabTitle();
         mDeferredStartupRunnable = () -> {
             if (!isFinishing() && !isDestroyed()) {
                 initCheckIn();
@@ -455,6 +460,25 @@ public class MainActivity extends BaseActivity implements View.OnClickListener,
         lp.addRule(RelativeLayout.CENTER_VERTICAL);
         lp.leftMargin = ScaleUtils.dp(6);
         tabContainer.addView(mXnaArrowView, lp);
+    }
+
+    private void configStarTabTitle() {
+        int padding = ScaleUtils.dp(6f);
+        mSlidingTabLayout.setTitleViewVerticalPadding(3, padding);
+        mStarTabView = mSlidingTabLayout.getTitleView(3);
+        mStarTabView.setCompoundDrawables(null, null, null, null);
+        mStarTabView.setText("收藏");
+        ViewGroup tabContainer = (ViewGroup) mStarTabView.getParent();
+        mStarArrowView = new ImageView(this);
+        mStarArrowView.setImageResource(R.drawable.vector_triangle_down);
+        mStarArrowView.setColorFilter(Theme.getColor(
+                R.attr.tablayout_unselected_color, this));
+        RelativeLayout.LayoutParams lp = new RelativeLayout.LayoutParams(
+                ScaleUtils.dp(7), ScaleUtils.dp(7));
+        lp.addRule(RelativeLayout.RIGHT_OF, R.id.tv_tab_title);
+        lp.addRule(RelativeLayout.CENTER_VERTICAL);
+        lp.leftMargin = ScaleUtils.dp(6);
+        tabContainer.addView(mStarArrowView, lp);
     }
 
     private void initCheckIn() {
@@ -641,6 +665,10 @@ public class MainActivity extends BaseActivity implements View.OnClickListener,
             mXnaSubTabMenu.hide();
             return true;
         }
+        if (mStarSubTabMenu != null && mStarSubTabMenu.isShowing()) {
+            mStarSubTabMenu.hide();
+            return true;
+        }
         if (getCurrentTab() != 0) {
             mSlidingTabLayout.setCurrentTab(0);
             return true;
@@ -658,7 +686,8 @@ public class MainActivity extends BaseActivity implements View.OnClickListener,
                 && mDrawerLayout.isDrawerOpen(GravityCompat.START))
                 || (mSlidingTabLayout != null && getCurrentTab() != 0)
                 || (mFilterMenu != null && mFilterMenu.isShowing())
-                || (mXnaSubTabMenu != null && mXnaSubTabMenu.isShowing());
+                || (mXnaSubTabMenu != null && mXnaSubTabMenu.isShowing())
+                || (mStarSubTabMenu != null && mStarSubTabMenu.isShowing());
     }
 
     @Override
@@ -710,7 +739,7 @@ public class MainActivity extends BaseActivity implements View.OnClickListener,
             case 2:
                 return mXnaFragment;
             case 3:
-                return mNodeStarFragment;
+                return mStarFragment;
         }
         return null;
     }
@@ -732,10 +761,17 @@ public class MainActivity extends BaseActivity implements View.OnClickListener,
         if (position != 2 && mXnaSubTabMenu != null && mXnaSubTabMenu.isShowing()) {
             mXnaSubTabMenu.hide();
         }
+        if (position != 3 && mStarSubTabMenu != null && mStarSubTabMenu.isShowing()) {
+            mStarSubTabMenu.hide();
+        }
         mTab1ArrowView.setColorFilter(Theme.getColor(position == 0
                 ? R.attr.tablayout_selected_color : R.attr.tablayout_unselected_color, this));
         if (mXnaArrowView != null) {
             mXnaArrowView.setColorFilter(Theme.getColor(position == 2
+                    ? R.attr.tablayout_selected_color : R.attr.tablayout_unselected_color, this));
+        }
+        if (mStarArrowView != null) {
+            mStarArrowView.setColorFilter(Theme.getColor(position == 3
                     ? R.attr.tablayout_selected_color : R.attr.tablayout_unselected_color, this));
         }
         refreshBackCallback();
@@ -769,6 +805,23 @@ public class MainActivity extends BaseActivity implements View.OnClickListener,
                 });
             }
             mXnaSubTabMenu.toggle();
+        } else if (position == 3) {
+            if (mFilterMenu != null && mFilterMenu.isShowing()) {
+                mFilterMenu.hide();
+            }
+            if (mXnaSubTabMenu != null && mXnaSubTabMenu.isShowing()) {
+                mXnaSubTabMenu.hide();
+            }
+            if (mStarSubTabMenu == null) {
+                mStarSubTabMenu = new StarSubTabMenu(mTabMenuContainer, mStarArrowView);
+                mStarSubTabMenu.setOnVisibilityChangedListener(this::refreshBackCallback);
+                mStarSubTabMenu.setOnSubTabSelectedListener(value -> {
+                    if (mStarFragment != null) {
+                        mStarFragment.selectSubTab(value);
+                    }
+                });
+            }
+            mStarSubTabMenu.toggle();
         }
     }
 
@@ -823,9 +876,8 @@ public class MainActivity extends BaseActivity implements View.OnClickListener,
                     fragment = XnaTabFragment.newInstance(restoreData);
                     break;
                 case 3:
-                    NodeStarFragment.RestoreData nodeStarRestoreData = (NodeStarFragment.RestoreData) getIntent()
-                            .getSerializableExtra(PAGE_FOUR_DATA);
-                    fragment = NodeStarFragment.newInstance(nodeStarRestoreData);
+                    fragment = StarTabFragment.newInstance(
+                            getIntent().getSerializableExtra(PAGE_FOUR_DATA));
                     break;
             }
             return fragment;
@@ -845,7 +897,7 @@ public class MainActivity extends BaseActivity implements View.OnClickListener,
                     mXnaFragment = (XnaTabFragment) fragment;
                     break;
                 case 3:
-                    mNodeStarFragment = (NodeStarFragment) fragment;
+                    mStarFragment = (StarTabFragment) fragment;
                     break;
             }
             return fragment;

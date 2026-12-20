@@ -12,6 +12,8 @@ public class TopicStarContract {
 
     public interface IView extends IListIView {
         void fillView(TopicStarInfo starInfo, boolean isLoadMore);
+
+        void onLoginRequired();
     }
 
     public interface IPresenter extends BaseContract.IPresenter {

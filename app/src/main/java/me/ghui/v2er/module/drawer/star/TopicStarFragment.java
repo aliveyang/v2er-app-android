@@ -39,14 +39,21 @@ public class TopicStarFragment extends BaseFragment<TopicStarContract.IPresenter
     @Inject
     LoadMoreRecyclerView.Adapter<TopicStarInfo.Item> mAdapter;
     private static final String KEY_DATA = KEY("page_data");
+    private static final String KEY_PROMPT_LOGIN = KEY("prompt_login");
     private TopicStarInfo mTopicStarInfo;
     private LinearLayoutManager mLayoutManager;
 
     public static TopicStarFragment newInstance(RestoreData restoreData) {
+        return newInstance(restoreData, true);
+    }
+
+    public static TopicStarFragment newInstance(RestoreData restoreData,
+                                                boolean promptLogin) {
         Bundle args = new Bundle();
         if (restoreData != null) {
             args.putSerializable(KEY_DATA, restoreData);
         }
+        args.putBoolean(KEY_PROMPT_LOGIN, promptLogin);
         TopicStarFragment fragment = new TopicStarFragment();
         fragment.setArguments(args);
         return fragment;
@@ -80,8 +87,13 @@ public class TopicStarFragment extends BaseFragment<TopicStarContract.IPresenter
     protected void startInject() {
         DaggerTopicStarComponent.builder()
                 .appComponent(getAppComponent())
-                .topicStarModule(new TopicStarModule(this))
+                .topicStarModule(new TopicStarModule(this, shouldPromptLogin()))
                 .build().inject(this);
+    }
+
+    private boolean shouldPromptLogin() {
+        return getArguments() == null
+                || getArguments().getBoolean(KEY_PROMPT_LOGIN, true);
     }
 
     @Override
@@ -120,6 +132,12 @@ public class TopicStarFragment extends BaseFragment<TopicStarContract.IPresenter
             }
         }
         mLoadMoreRecyclerView.setHasMore(starInfo.getTotal() > mAdapter.getContentItemCount());
+    }
+
+    @Override
+    public void onLoginRequired() {
+        hideLoading();
+        toast("登录后才能查看收藏");
     }
 
     @Subscribe(threadMode = ThreadMode.MAIN)
