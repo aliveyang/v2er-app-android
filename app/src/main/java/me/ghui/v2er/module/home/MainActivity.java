@@ -80,7 +80,7 @@ public class MainActivity extends BaseActivity implements View.OnClickListener,
     private static final String PAGE_FOUR_DATA = KEY("page_four_data");
     private static final String TOPIC_IS_APPBAR_EXPANDED = KEY("toolbar_is_appbar_expanded");
 
-    public static boolean isAlive;
+    public static volatile boolean isAlive;
     private final String[] TAB_TITLES = {" 全部", "消息", "VXNA", "收藏"};
     DrawerLayout mDrawerLayout;
     NavigationView mNavigationView;
@@ -712,6 +712,7 @@ public class MainActivity extends BaseActivity implements View.OnClickListener,
     @Override
     protected void onResume() {
         super.onResume();
+        isAlive = true;
         ViewUtils.configToolbarScroll(mToolbar);
         WebViewWarmup.warmWhenIdle();
     }

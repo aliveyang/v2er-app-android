@@ -6,6 +6,7 @@ import android.content.Intent;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.Bundle;
+import android.os.Build;
 
 import androidx.annotation.CallSuper;
 import androidx.annotation.ColorInt;
@@ -357,7 +358,12 @@ public abstract class BaseActivity<T extends BaseContract.IPresenter> extends Rx
         applyWindowInsets();
         if (supportSlideBack()) {
             mRootView.post(() -> {
-                if (!SlideBackManager.isGestureNavigation(this)) {
+                if (isFinishing() || isDestroyed()) {
+                    return;
+                }
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU
+                        && !SlideBackManager.isGestureNavigation(this)
+                        && !SlideBackManager.isGestureNavigationEnabled(this)) {
                     mSlidrInterface = configSlideBack();
                 }
             });
@@ -399,7 +405,8 @@ public abstract class BaseActivity<T extends BaseContract.IPresenter> extends Rx
     }
 
     protected SlidrInterface configSlideBack() {
-        return SlideBackManager.attach(this);
+        return SlideBackManager.attach(this,
+                () -> getOnBackPressedDispatcher().onBackPressed());
     }
 
     protected boolean supportSlideBack() {
@@ -634,8 +641,6 @@ public abstract class BaseActivity<T extends BaseContract.IPresenter> extends Rx
             Navigator.from(getActivity())
                     .addFlag(Intent.FLAG_ACTIVITY_CLEAR_TOP)
                     .to(MainActivity.class).start();
-            super.finish();
-            return;
         }
         super.finish();
     }
