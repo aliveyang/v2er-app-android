@@ -2,6 +2,10 @@
 
 All notable changes to V2er Android app will be documented in this file.
 
+## v2.3.25 (Build 255)
+1. Fix: Prevent gesture back navigation from leaving the app on a black screen that required force-stopping it.
+2. Improvement: Disable legacy slide-back handling when the system gesture navigation is active and keep the window background aligned with the page theme.
+
 ## v2.3.24 (Build 254)
 1. Feature: Add topic favorites to the home Favorites tab with a dropdown to switch between Favorited Topics and Favorited Nodes; default to Favorited Topics while keeping the tab title "收藏".
 2. Improvement: Load the embedded Favorites page only when visible and preserve its state across configuration changes.

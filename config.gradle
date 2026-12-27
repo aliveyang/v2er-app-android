@@ -1,6 +1,6 @@
 ext {
     app = [
-            versionCode: 254,
-            versionName: "2.3.24"
+            versionCode: 255,
+            versionName: "2.3.25"
     ]
 }
