@@ -7,6 +7,7 @@ import android.net.Uri;
 import androidx.annotation.Nullable;
 import android.util.AttributeSet;
 import android.view.ViewGroup;
+import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.RenderProcessGoneDetail;
@@ -65,6 +66,7 @@ import me.ghui.v2er.util.WebUtils;
 import me.ghui.v2er.util.Voast;
 
 public class HtmlView extends WebView {
+    static final long RENDER_TIMEOUT_MS = 3000L;
     private static final String LOCAL_RESOURCE_BASE =
             "https://appassets.androidplatform.net";
     private static final String ASSET_BASE = LOCAL_RESOURCE_BASE + "/assets/";
@@ -89,6 +91,8 @@ public class HtmlView extends WebView {
     private final CompositeDisposable mDisposables = new CompositeDisposable();
     private OnHtmlRenderListener onHtmlRenderListener;
     private volatile boolean mDestroyed;
+    private final HtmlRenderGuard mRenderGuard = new HtmlRenderGuard();
+    private Runnable mRenderTimeoutRunnable;
     private final Runnable mClearMinHeightRunnable = () -> {
         if (getParent() instanceof ViewGroup) {
             ((ViewGroup) getParent()).setMinimumHeight(0);
@@ -130,10 +134,12 @@ public class HtmlView extends WebView {
 
     private void releaseViewResources() {
         mDestroyed = true;
+        mRenderGuard.destroy();
         mDisposables.dispose();
         mImgs.clear();
         mLastContent = null;
         mLastRenderSignature = null;
+        cancelRenderTimeout();
         removeCallbacks(mClearMinHeightRunnable);
         clearImageTasks();
         onHtmlRenderListener = null;
@@ -204,17 +210,59 @@ public class HtmlView extends WebView {
         String signature = baseUrl + "\n" + DarkModelUtils.isDarkMode()
                 + "\n" + FontSizeUtil.getHtmlFontSize() + "\n" + sha256(contentStr);
         if (signature.equals(mLastRenderSignature) && getUrl() != null) {
+            clearParentMinHeight();
             notifyRenderCompleted();
             return;
         }
         clearImageTasks();
         mLastRenderSignature = signature;
+        int generation = mRenderGuard.beginLoad();
+        scheduleRenderTimeout(generation);
         // add css style to contentView
         String formattedHtml = replaceImageSrc(contentStr);
         String container = Assets.getString("html/v2er.html", getContext());
         container = injectParams(container);
         formattedHtml = container.replace("{injecttedContent}", formattedHtml);
         loadDataWithBaseURL(baseUrl, formattedHtml, "text/html", "UTF-8", baseUrl);
+    }
+
+    private void scheduleRenderTimeout(int generation) {
+        cancelRenderTimeout();
+        if (generation <= 0) {
+            return;
+        }
+        mRenderTimeoutRunnable = () -> completeRenderOnce(generation, true);
+        postDelayed(mRenderTimeoutRunnable, RENDER_TIMEOUT_MS);
+    }
+
+    private void cancelRenderTimeout() {
+        if (mRenderTimeoutRunnable != null) {
+            removeCallbacks(mRenderTimeoutRunnable);
+            mRenderTimeoutRunnable = null;
+        }
+    }
+
+    private void clearParentMinHeight() {
+        removeCallbacks(mClearMinHeightRunnable);
+        if (getParent() instanceof ViewGroup) {
+            ((ViewGroup) getParent()).setMinimumHeight(0);
+        }
+    }
+
+    private void completeRenderOnce(int generation, boolean clearMinHeightImmediately) {
+        if (mDestroyed || !mRenderGuard.markCompleted(generation)) {
+            return;
+        }
+        cancelRenderTimeout();
+        if (clearMinHeightImmediately) {
+            clearParentMinHeight();
+        } else {
+            removeCallbacks(mClearMinHeightRunnable);
+            postDelayed(mClearMinHeightRunnable, 100);
+        }
+        if (onHtmlRenderListener != null) {
+            onHtmlRenderListener.onRenderCompleted();
+        }
     }
 
     private void clearImageTasks() {
@@ -426,6 +474,25 @@ public class HtmlView extends WebView {
         }
 
         @Override
+        public void onPageCommitVisible(WebView view, String url) {
+            super.onPageCommitVisible(view, url);
+            if (mDestroyed) {
+                return;
+            }
+            completeRenderOnce(mRenderGuard.currentGeneration(), false);
+        }
+
+        @Override
+        public void onReceivedError(WebView view, WebResourceRequest request,
+                                    WebResourceError error) {
+            super.onReceivedError(view, request, error);
+            if (mDestroyed || request == null || !request.isForMainFrame()) {
+                return;
+            }
+            completeRenderOnce(mRenderGuard.currentGeneration(), true);
+        }
+
+        @Override
         public void onPageFinished(WebView view, String url) {
             super.onPageFinished(view, url);
             if (mDestroyed) {
@@ -433,10 +500,7 @@ public class HtmlView extends WebView {
             }
             // download the imgs in mImgs list
             downloadImgs();
-            if (onHtmlRenderListener != null) {
-                HtmlView.this.postDelayed(mClearMinHeightRunnable, 100);
-                onHtmlRenderListener.onRenderCompleted();
-            }
+            completeRenderOnce(mRenderGuard.currentGeneration(), false);
             addIMGClickListener();
         }
 
@@ -571,6 +635,9 @@ public class HtmlView extends WebView {
                 ? (ViewGroup) getParent() : null;
         if (parent == null) {
             destroyAfterRendererLoss();
+            if (listener != null) {
+                listener.onRenderCompleted();
+            }
             return;
         }
         int index = parent.indexOfChild(this);

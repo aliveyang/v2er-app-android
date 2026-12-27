@@ -869,7 +869,7 @@ public class TopicActivity extends BaseActivity<TopicContract.IPresenter> implem
             }
             mScrollToReplyAfterFill = false;
         }
-        if (topicInfo.getContentInfo() != null && !topicInfo.getContentInfo().isValid()) {
+        if (topicInfo.getContentInfo() == null || !topicInfo.getContentInfo().isValid()) {
             onRenderCompleted();
         }
         autoScroll();

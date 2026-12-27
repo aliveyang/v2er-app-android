@@ -51,6 +51,7 @@ public final class ErrorUiDelegate {
         if (mHost.supportShareElement()) {
             mHost.startPostponedTransition();
         }
+        mHost.hideLoading();
         switch (ErrorActionResolver.resolve(error)) {
             case LOGIN_EXPIRED:
                 mHost.onLoginExpired(error == null ? "" : error.getMessage());
@@ -62,7 +63,6 @@ public final class ErrorUiDelegate {
                 openTwoStep(error);
                 break;
             case NETWORK:
-                mHost.hideLoading();
                 if (mHost.hasContent()) {
                     if (error != null) {
                         mHost.toast(error.toast());
@@ -73,7 +73,6 @@ public final class ErrorUiDelegate {
                 break;
             case MESSAGE:
             default:
-                mHost.hideLoading();
                 if (error != null) {
                     mHost.toast(error.toast());
                 }

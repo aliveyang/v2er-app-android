@@ -54,10 +54,13 @@ public class TopicContentItemDelegate extends ItemViewDelegate<TopicInfo.Item> {
         L.e("------------convert------");
         HtmlView.OnHtmlRenderListener renderListener = (HtmlView.OnHtmlRenderListener) mContext;
         TopicInfo.ContentInfo contentInfo = (TopicInfo.ContentInfo) item;
-        if (mWebviewContainer == null) {
-            mWebviewContainer = holder.getView(R.id.htmlview_container);
+        FrameLayout container = holder.getView(R.id.htmlview_container);
+        if (mWebviewContainer != container) {
+            mWebviewContainer = container;
             mWebviewContainer.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
             mWebviewContainer.setMinimumHeight(ScaleUtils.getScreenContentH());
+            mHtmlView = null;
+            mLastContent = null;
         }
         ensureHtmlView(renderListener);
         String content = contentInfo.getFormattedHtml();
@@ -67,12 +70,15 @@ public class TopicContentItemDelegate extends ItemViewDelegate<TopicInfo.Item> {
             L.e("----load content----");
             if (isContentChanged) {
                 L.e("----content changed----");
+                mWebviewContainer.setMinimumHeight(ScaleUtils.getScreenContentH());
                 mHtmlView.loadContentView(content);
                 mLastContent = content;
             } else {
+                mWebviewContainer.setMinimumHeight(0);
                 renderListener.onRenderCompleted();
             }
         } else {
+            mWebviewContainer.setMinimumHeight(0);
             renderListener.onRenderCompleted();
             mWebviewContainer.setVisibility(View.GONE);
         }
