@@ -2,6 +2,11 @@
 
 All notable changes to V2er Android app will be documented in this file.
 
+## v2.3.26 (Build 256)
+1. Fix: Prevent topic detail pages from staying stuck on a loading spinner with blank content on slow networks by completing render on first paint (`onPageCommitVisible`), main-frame errors, and a 3-second render timeout fallback.
+2. Fix: Rebind `TopicContentItemDelegate` when `RecyclerView` recycles or creates a new `ViewHolder` and clear full-screen placeholder height when content is unchanged or empty.
+3. Improvement: Ensure all error actions in `ErrorUiDelegate` and empty topic content states consistently dismiss the loading indicator.
+
 ## v2.3.25 (Build 255)
 1. Fix: Prevent gesture back navigation from leaving the app on a black screen that required force-stopping it.
 2. Improvement: Disable legacy slide-back handling when the system gesture navigation is active and keep the window background aligned with the page theme.
