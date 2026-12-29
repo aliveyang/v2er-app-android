@@ -10,8 +10,8 @@ android {
 
     defaultConfig {
         applicationId = "me.ghui.v2er.v3"
-        versionCode = 300
-        versionName = "3.0.0"
+        versionCode = 301
+        versionName = "3.0.1"
     }
 
     buildFeatures {

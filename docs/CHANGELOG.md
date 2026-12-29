@@ -2,6 +2,10 @@
 
 All notable changes to V2er Android app will be documented in this file.
 
+## v3.0.1 (Build 301)
+1. Fix: Render small emoji images in topics and replies at their natural size instead of upscaling them to full-width boxes, and support inline emoji mixing with surrounding text.
+2. Improvement: Optimize UX, caching, rich-text rendering, and async concurrency across v3 screens.
+
 ## v3.0.0 (Build 300)
 1. Architecture: Complete Android 14+ (`minSdk = 34`, `targetSdk = 36`) modernization rewrite in 100% Kotlin, Coroutines/Flow, Hilt (KSP), Jetpack Compose, Material 3, Coil 3, and 15-module Gradle Kotlin DSL + Version Catalog architecture.
 2. Package Coexistence: Uses independent `applicationId` (`me.ghui.v2er.v3`) so v3 can be installed side-by-side with v2.x without legacy data migration overhead.
