@@ -138,15 +138,15 @@ class LoginViewModel @Inject constructor(
     }
 
     fun onUsernameChange(value: String) {
-        _uiState.update { it.copy(username = value, errorMessage = null) }
+        _uiState.update { it.copy(username = value, errorMessage = null, problemHtml = null) }
     }
 
     fun onPasswordChange(value: String) {
-        _uiState.update { it.copy(password = value, errorMessage = null) }
+        _uiState.update { it.copy(password = value, errorMessage = null, problemHtml = null) }
     }
 
     fun onCaptchaChange(value: String) {
-        _uiState.update { it.copy(captcha = value, errorMessage = null) }
+        _uiState.update { it.copy(captcha = value, errorMessage = null, problemHtml = null) }
     }
 
     fun submit() {

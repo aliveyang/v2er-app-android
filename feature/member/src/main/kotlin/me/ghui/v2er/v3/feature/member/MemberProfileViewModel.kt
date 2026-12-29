@@ -4,18 +4,20 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import me.ghui.v2er.v3.core.data.repository.AuthRepository
 import me.ghui.v2er.v3.core.data.repository.MemberRepository
 import me.ghui.v2er.v3.core.model.UserProfile
+import me.ghui.v2er.v3.core.model.suspendRunCatching
 import javax.inject.Inject
 
 enum class MemberTab {
@@ -56,10 +58,11 @@ class MemberProfileViewModel @Inject constructor(
     private val _uiState = MutableStateFlow(MemberProfileUiState())
     val uiState: StateFlow<MemberProfileUiState> = _uiState.asStateFlow()
 
-    private val _events = MutableSharedFlow<MemberProfileEvent>(extraBufferCapacity = 4)
-    val events: SharedFlow<MemberProfileEvent> = _events.asSharedFlow()
+    private val _events = Channel<MemberProfileEvent>(Channel.BUFFERED)
+    val events: Flow<MemberProfileEvent> = _events.receiveAsFlow()
 
     private var loadedUsername: String? = null
+    private var loadJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -79,8 +82,9 @@ class MemberProfileViewModel @Inject constructor(
         if (normalized.isEmpty()) return
         if (!force && loadedUsername.equals(normalized, ignoreCase = true)) return
         loadedUsername = normalized
+        loadJob?.cancel()
 
-        viewModelScope.launch {
+        loadJob = viewModelScope.launch {
             _uiState.update {
                 it.copy(
                     username = normalized,
@@ -89,15 +93,16 @@ class MemberProfileViewModel @Inject constructor(
                     errorMessage = null,
                 )
             }
-            fetchProfile(username = normalized, isRefresh = false)
+            fetchProfile(username = normalized, isRefresh = force)
         }
     }
 
     fun refresh() {
         val username = _uiState.value.username
         if (username.isBlank() || _uiState.value.isRefreshing) return
+        loadJob?.cancel()
 
-        viewModelScope.launch {
+        loadJob = viewModelScope.launch {
             _uiState.update { it.copy(isRefreshing = true, errorMessage = null) }
             fetchProfile(username = username, isRefresh = true)
         }
@@ -110,14 +115,14 @@ class MemberProfileViewModel @Inject constructor(
     fun toggleFollow() {
         val current = _uiState.value
         if (!current.isLoggedIn) {
-            _events.tryEmit(MemberProfileEvent.RequireLogin)
+            _events.trySend(MemberProfileEvent.RequireLogin)
             return
         }
         if (current.isMutatingFollow) return
         val profile = current.profile ?: return
         val followUrl = profile.followUrl
         if (followUrl.isNullOrBlank()) {
-            _events.tryEmit(MemberProfileEvent.ShowMessage("当前无法操作关注，请下拉刷新重试"))
+            _events.trySend(MemberProfileEvent.ShowMessage("当前无法操作关注，请下拉刷新重试"))
             return
         }
 
@@ -135,14 +140,14 @@ class MemberProfileViewModel @Inject constructor(
                         isMutatingFollow = false,
                     )
                 }
-                _events.tryEmit(
+                _events.trySend(
                     MemberProfileEvent.ShowMessage(if (merged.isFollowed) "已特别关注" else "已取消关注"),
                 )
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 _uiState.update { it.copy(isMutatingFollow = false) }
-                _events.tryEmit(
+                _events.trySend(
                     MemberProfileEvent.ShowMessage(e.message?.ifBlank { null } ?: "关注操作失败"),
                 )
             }
@@ -152,14 +157,14 @@ class MemberProfileViewModel @Inject constructor(
     fun toggleBlock() {
         val current = _uiState.value
         if (!current.isLoggedIn) {
-            _events.tryEmit(MemberProfileEvent.RequireLogin)
+            _events.trySend(MemberProfileEvent.RequireLogin)
             return
         }
         if (current.isMutatingBlock) return
         val profile = current.profile ?: return
         val blockUrl = profile.blockUrl
         if (blockUrl.isNullOrBlank()) {
-            _events.tryEmit(MemberProfileEvent.ShowMessage("当前无法操作屏蔽，请下拉刷新重试"))
+            _events.trySend(MemberProfileEvent.ShowMessage("当前无法操作屏蔽，请下拉刷新重试"))
             return
         }
 
@@ -182,11 +187,11 @@ class MemberProfileViewModel @Inject constructor(
                             isMutatingBlock = false,
                         )
                     }
-                    _events.tryEmit(
+                    _events.trySend(
                         MemberProfileEvent.ShowMessage(if (!wasBlocked) "已屏蔽该用户" else "已取消屏蔽"),
                     )
                     // Quietly reload profile to synchronize latest blockUrl/state
-                    runCatching { memberRepository.getUserProfile(current.username) }
+                    suspendRunCatching { memberRepository.getUserProfile(current.username, forceRefresh = true) }
                         .onSuccess { fresh ->
                             _uiState.update { state ->
                                 state.copy(profile = mergeProfileMetadata(state.profile, fresh))
@@ -194,13 +199,13 @@ class MemberProfileViewModel @Inject constructor(
                         }
                 } else {
                     _uiState.update { it.copy(isMutatingBlock = false) }
-                    _events.tryEmit(MemberProfileEvent.ShowMessage("屏蔽操作失败，请稍后重试"))
+                    _events.trySend(MemberProfileEvent.ShowMessage("屏蔽操作失败，请稍后重试"))
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 _uiState.update { it.copy(isMutatingBlock = false) }
-                _events.tryEmit(
+                _events.trySend(
                     MemberProfileEvent.ShowMessage(e.message?.ifBlank { null } ?: "屏蔽操作失败"),
                 )
             }
@@ -209,7 +214,8 @@ class MemberProfileViewModel @Inject constructor(
 
     private suspend fun fetchProfile(username: String, isRefresh: Boolean) {
         try {
-            val profile = memberRepository.getUserProfile(username)
+            val profile = memberRepository.getUserProfile(username, forceRefresh = isRefresh)
+            if (!_uiState.value.username.equals(username, ignoreCase = true)) return
             _uiState.update {
                 it.copy(
                     username = profile.username.ifBlank { username },
@@ -222,6 +228,8 @@ class MemberProfileViewModel @Inject constructor(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            if (!_uiState.value.username.equals(username, ignoreCase = true)) return
+            loadedUsername = null
             val message = e.message?.ifBlank { null } ?: "加载用户资料失败，请稍后重试"
             val hasExisting = _uiState.value.profile != null
             _uiState.update {
@@ -232,7 +240,7 @@ class MemberProfileViewModel @Inject constructor(
                 )
             }
             if (isRefresh && hasExisting) {
-                _events.tryEmit(MemberProfileEvent.ShowMessage(message))
+                _events.trySend(MemberProfileEvent.ShowMessage(message))
             }
         }
     }

@@ -1,5 +1,6 @@
 package me.ghui.v2er.v3.feature.topic
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -33,9 +34,11 @@ fun MentionedReplyBottomSheet(
     username: String,
     replies: List<TopicReply>,
     isTopicAuthor: Boolean,
+    hasMorePages: Boolean = false,
     onDismiss: () -> Unit,
     onMemberProfileClick: (String) -> Unit,
     onNestedMemberClick: (String) -> Unit,
+    onLocateReply: (floor: Int) -> Unit = {},
     onLinkClick: (String) -> Unit,
     onImageClick: (List<String>, Int) -> Unit,
 ) {
@@ -67,7 +70,10 @@ fun MentionedReplyBottomSheet(
                         fontWeight = FontWeight.SemiBold,
                     )
                     Text(
-                        text = "本帖共 ${replies.size} 条回复",
+                        text = buildString {
+                            append("已加载楼层共 ${replies.size} 条回复")
+                            if (hasMorePages) append("（更多页未加载）")
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -109,6 +115,10 @@ fun MentionedReplyBottomSheet(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .clickable {
+                                    onDismiss()
+                                    onLocateReply(reply.floor)
+                                }
                                 .padding(horizontal = 16.dp, vertical = 10.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {

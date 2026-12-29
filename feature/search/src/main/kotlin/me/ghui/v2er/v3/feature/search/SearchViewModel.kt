@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import me.ghui.v2er.v3.core.data.repository.SearchRepository
 import me.ghui.v2er.v3.core.model.SoV2exHit
+import me.ghui.v2er.v3.core.model.suspendRunCatching
 import javax.inject.Inject
 
 enum class SearchSortOrder(val apiValue: String, val label: String) {
@@ -26,6 +27,7 @@ data class SearchUiState(
     val history: List<String> = emptyList(),
     val hits: List<SoV2exHit> = emptyList(),
     val total: Int = 0,
+    val nextFrom: Int = 0,
     val hasMore: Boolean = false,
     val isLoading: Boolean = false,
     val isLoadingMore: Boolean = false,
@@ -52,14 +54,18 @@ class SearchViewModel @Inject constructor(
     }
 
     fun onQueryChange(newQuery: String) {
+        val shouldClearSubmitted = newQuery.isEmpty() && _uiState.value.submittedQuery.isNotEmpty()
+        if (shouldClearSubmitted) {
+            searchJob?.cancel()
+        }
         _uiState.update { state ->
             if (newQuery.isEmpty() && state.submittedQuery.isNotEmpty()) {
-                searchJob?.cancel()
                 state.copy(
                     query = "",
                     submittedQuery = "",
                     hits = emptyList(),
                     total = 0,
+                    nextFrom = 0,
                     hasMore = false,
                     isLoading = false,
                     isLoadingMore = false,
@@ -82,6 +88,7 @@ class SearchViewModel @Inject constructor(
                 submittedQuery = trimmed,
                 hits = emptyList(),
                 total = 0,
+                nextFrom = 0,
                 hasMore = false,
                 errorMessage = null,
                 loadMoreError = null,
@@ -89,7 +96,7 @@ class SearchViewModel @Inject constructor(
         }
 
         viewModelScope.launch {
-            runCatching { searchRepository.addHistory(trimmed) }
+            suspendRunCatching { searchRepository.addHistory(trimmed) }
         }
         executeSearch(query = trimmed, from = 0, sort = _uiState.value.sortOrder)
     }
@@ -100,13 +107,13 @@ class SearchViewModel @Inject constructor(
 
     fun removeHistory(query: String) {
         viewModelScope.launch {
-            runCatching { searchRepository.removeHistory(query) }
+            suspendRunCatching { searchRepository.removeHistory(query) }
         }
     }
 
     fun clearHistory() {
         viewModelScope.launch {
-            runCatching { searchRepository.clearHistory() }
+            suspendRunCatching { searchRepository.clearHistory() }
         }
     }
 
@@ -119,6 +126,7 @@ class SearchViewModel @Inject constructor(
                 it.copy(
                     hits = emptyList(),
                     total = 0,
+                    nextFrom = 0,
                     hasMore = false,
                     errorMessage = null,
                     loadMoreError = null,
@@ -144,7 +152,7 @@ class SearchViewModel @Inject constructor(
         if (!state.hasMore || state.isLoading || state.isLoadingMore) return
         executeSearch(
             query = state.submittedQuery,
-            from = state.hits.size,
+            from = state.nextFrom.coerceAtLeast(state.hits.size),
             sort = state.sortOrder,
         )
     }
@@ -175,10 +183,12 @@ class SearchViewModel @Inject constructor(
                         val existingIds = state.hits.mapTo(HashSet()) { it.id }
                         state.hits + result.hits.filterNot { it.id in existingIds }
                     }
-                    val hasMore = result.hits.isNotEmpty() && merged.size < result.total
+                    val nextOffset = from + result.hits.size
+                    val hasMore = result.hits.isNotEmpty() && nextOffset < result.total
                     state.copy(
                         hits = merged,
                         total = result.total,
+                        nextFrom = nextOffset,
                         hasMore = hasMore,
                         isLoading = false,
                         isLoadingMore = false,

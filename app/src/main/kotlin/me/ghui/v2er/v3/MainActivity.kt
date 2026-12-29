@@ -20,6 +20,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.compose.rememberNavController
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import me.ghui.v2er.v3.core.data.repository.SettingsRepository
 import me.ghui.v2er.v3.core.model.AppSettings
 import me.ghui.v2er.v3.core.ui.theme.LocalV2erDarkTheme
@@ -78,9 +79,12 @@ class MainActivity : ComponentActivity() {
                 LaunchedEffect(incomingIntent, navController) {
                     val intentToHandle = incomingIntent ?: return@LaunchedEffect
                     pendingIntent.value = null
+                    val resolvedMirrorOrigin = runCatching {
+                        settingsRepository.settings.first().networkExitConfig.mirrorOrigin
+                    }.getOrDefault(settings.networkExitConfig.mirrorOrigin)
                     val parsed = DeepLinkParser.parse(
                         rawUrl = intentToHandle.dataString,
-                        mirrorOrigin = settings.networkExitConfig.mirrorOrigin,
+                        mirrorOrigin = resolvedMirrorOrigin,
                     ) ?: return@LaunchedEffect
 
                     parsed.shortcutId?.let { shortcutId ->

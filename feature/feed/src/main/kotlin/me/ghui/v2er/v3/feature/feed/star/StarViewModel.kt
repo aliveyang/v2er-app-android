@@ -4,10 +4,12 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import me.ghui.v2er.v3.core.data.repository.AuthRepository
@@ -47,38 +49,47 @@ class StarViewModel @Inject constructor(
     val uiState: StateFlow<StarUiState> = _uiState.asStateFlow()
 
     private var initialTabApplied = false
+    private var topicsJob: Job? = null
+    private var topicsLoadMoreJob: Job? = null
+    private var nodesJob: Job? = null
 
     init {
         viewModelScope.launch {
-            combine(
-                authRepository.session,
-                settingsRepository.settings,
-            ) { session, settings ->
-                (session?.isLoggedIn == true) to settings
-            }.collect { (loggedIn, settings) ->
-                val wasLoggedIn = _uiState.value.isLoggedIn
-                _uiState.update { it.copy(isLoggedIn = loggedIn, settings = settings) }
-                if (loggedIn && !wasLoggedIn) {
-                    loadCurrentTab(forceRefresh = false)
-                } else if (!loggedIn) {
-                    _uiState.update {
-                        it.copy(
-                            topics = emptyList(),
-                            topicsPage = 0,
-                            topicsHasMore = false,
-                            topicsLoading = false,
-                            topicsRefreshing = false,
-                            topicsLoadingMore = false,
-                            topicsError = null,
-                            topicsLoadMoreError = null,
-                            nodes = emptyList(),
-                            nodesLoading = false,
-                            nodesRefreshing = false,
-                            nodesError = null,
-                        )
+            settingsRepository.settings.collect { settings ->
+                _uiState.update { it.copy(settings = settings) }
+            }
+        }
+        viewModelScope.launch {
+            authRepository.session
+                .map { session -> session?.takeIf { it.isLoggedIn }?.username }
+                .distinctUntilChanged()
+                .collect { activeUsername ->
+                    val loggedIn = !activeUsername.isNullOrBlank()
+                    _uiState.update { it.copy(isLoggedIn = loggedIn) }
+                    if (loggedIn) {
+                        loadCurrentTab(forceRefresh = false)
+                    } else {
+                        topicsJob?.cancel()
+                        topicsLoadMoreJob?.cancel()
+                        nodesJob?.cancel()
+                        _uiState.update {
+                            it.copy(
+                                topics = emptyList(),
+                                topicsPage = 0,
+                                topicsHasMore = false,
+                                topicsLoading = false,
+                                topicsRefreshing = false,
+                                topicsLoadingMore = false,
+                                topicsError = null,
+                                topicsLoadMoreError = null,
+                                nodes = emptyList(),
+                                nodesLoading = false,
+                                nodesRefreshing = false,
+                                nodesError = null,
+                            )
+                        }
                     }
                 }
-            }
         }
     }
 
@@ -127,8 +138,14 @@ class StarViewModel @Inject constructor(
     }
 
     private fun loadTopics(page: Int, forceRefresh: Boolean) {
-        viewModelScope.launch {
-            val isFirstPage = page <= 1
+        val isFirstPage = page <= 1
+        if (isFirstPage) {
+            topicsJob?.cancel()
+            topicsLoadMoreJob?.cancel()
+        } else {
+            topicsLoadMoreJob?.cancel()
+        }
+        val job = viewModelScope.launch {
             _uiState.update { state ->
                 state.copy(
                     topicsLoading = isFirstPage && state.topics.isEmpty(),
@@ -140,6 +157,7 @@ class StarViewModel @Inject constructor(
             }
             try {
                 val result = feedRepository.getStarredTopics(page = page, forceRefresh = forceRefresh)
+                if (!_uiState.value.isLoggedIn) return@launch
                 _uiState.update { state ->
                     val merged = if (isFirstPage) {
                         result.items
@@ -161,6 +179,7 @@ class StarViewModel @Inject constructor(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                if (!_uiState.value.isLoggedIn) return@launch
                 val message = e.message?.takeIf { it.isNotBlank() } ?: "加载失败，请重试"
                 _uiState.update { state ->
                     state.copy(
@@ -173,6 +192,11 @@ class StarViewModel @Inject constructor(
                 }
             }
         }
+        if (isFirstPage) {
+            topicsJob = job
+        } else {
+            topicsLoadMoreJob = job
+        }
     }
 
     fun refreshNodes() {
@@ -181,7 +205,8 @@ class StarViewModel @Inject constructor(
     }
 
     private fun loadNodes(forceRefresh: Boolean) {
-        viewModelScope.launch {
+        nodesJob?.cancel()
+        nodesJob = viewModelScope.launch {
             _uiState.update { state ->
                 state.copy(
                     nodesLoading = state.nodes.isEmpty(),
@@ -191,6 +216,7 @@ class StarViewModel @Inject constructor(
             }
             try {
                 val nodes = feedRepository.getStarredNodes(forceRefresh = forceRefresh)
+                if (!_uiState.value.isLoggedIn) return@launch
                 _uiState.update {
                     it.copy(
                         nodes = nodes,
@@ -202,6 +228,7 @@ class StarViewModel @Inject constructor(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                if (!_uiState.value.isLoggedIn) return@launch
                 val message = e.message?.takeIf { it.isNotBlank() } ?: "加载失败，请重试"
                 _uiState.update {
                     it.copy(

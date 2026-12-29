@@ -1,7 +1,10 @@
 package me.ghui.v2er.v3.core.data.repository
 
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.withContext
 import me.ghui.v2er.v3.core.data.cache.CacheEpochManager
+import me.ghui.v2er.v3.core.data.cache.DiskSnapshotCache
 import me.ghui.v2er.v3.core.data.cache.FeedMemoryCache
 import me.ghui.v2er.v3.core.data.cache.TopicMemoryCache
 import me.ghui.v2er.v3.core.data.preferences.NetworkConfigSnapshotProvider
@@ -10,6 +13,7 @@ import me.ghui.v2er.v3.core.model.AuthResult
 import me.ghui.v2er.v3.core.model.DailyCheckInInfo
 import me.ghui.v2er.v3.core.model.LoginParam
 import me.ghui.v2er.v3.core.model.UserSession
+import me.ghui.v2er.v3.core.model.suspendRunCatching
 import me.ghui.v2er.v3.core.network.client.V2erCookieJar
 import me.ghui.v2er.v3.core.network.v2ex.V2exHtmlService
 import me.ghui.v2er.v3.core.network.v2ex.V2exJsonService
@@ -46,6 +50,7 @@ class DefaultAuthRepository @Inject constructor(
     private val cacheEpochManager: CacheEpochManager,
     private val feedMemoryCache: FeedMemoryCache,
     private val topicMemoryCache: TopicMemoryCache,
+    private val diskSnapshotCache: DiskSnapshotCache,
 ) : AuthRepository {
 
     override val session: Flow<UserSession?> = sessionDataStore.session
@@ -85,6 +90,7 @@ class DefaultAuthRepository @Inject constructor(
     }
 
     override suspend fun completeGoogleSignIn(): UserSession {
+        withContext(Dispatchers.IO) { cookieJar.syncFromWebView() }
         val daily = htmlService.fetchDailyCheckInInfo()
         val username = daily.username.trim()
         if (username.isEmpty()) {
@@ -105,11 +111,12 @@ class DefaultAuthRepository @Inject constructor(
         htmlService.redeemDailyCheckIn(once)
 
     override suspend fun logout() {
-        cookieJar.clearAll()
+        withContext(Dispatchers.IO) { cookieJar.clearAll() }
         sessionDataStore.clearSession()
         cacheEpochManager.advance()
         feedMemoryCache.clear()
         topicMemoryCache.clear()
+        diskSnapshotCache.clearSessionSnapshots()
     }
 
     private suspend fun finalizeLoginSession(
@@ -121,7 +128,7 @@ class DefaultAuthRepository @Inject constructor(
         var userId = initial?.userId.orEmpty()
 
         if (username.isEmpty()) {
-            val daily = runCatching { htmlService.fetchDailyCheckInInfo() }.getOrNull()
+            val daily = suspendRunCatching { htmlService.fetchDailyCheckInInfo() }.getOrNull()
             if (daily != null && daily.username.isNotBlank()) {
                 username = daily.username.trim()
                 if (avatar.isBlank()) {
@@ -134,7 +141,7 @@ class DefaultAuthRepository @Inject constructor(
         }
 
         if (username.isNotEmpty()) {
-            val member = runCatching { jsonService.fetchMemberJson(username) }.getOrNull()
+            val member = suspendRunCatching { jsonService.fetchMemberJson(username) }.getOrNull()
             if (member != null) {
                 if (member.username.isNotBlank()) {
                     username = member.username
@@ -157,13 +164,14 @@ class DefaultAuthRepository @Inject constructor(
 
         val mirrorOrigin = networkConfigSnapshotProvider.currentConfig().mirrorOrigin.trim()
         if (mirrorOrigin.isNotEmpty()) {
-            cookieJar.mirrorLoginCookiesTo(mirrorOrigin)
+            withContext(Dispatchers.IO) { cookieJar.mirrorLoginCookiesTo(mirrorOrigin) }
         }
 
         sessionDataStore.saveSession(session)
         cacheEpochManager.advance()
         feedMemoryCache.clear()
         topicMemoryCache.clear()
+        diskSnapshotCache.clearSessionSnapshots()
         return session
     }
 

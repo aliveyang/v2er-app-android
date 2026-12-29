@@ -96,6 +96,19 @@ fun GalleryScreen(
 
     val backgroundAlpha = (1f - dismissProgress * 0.7f).coerceIn(0.25f, 1f)
 
+    val view = androidx.compose.ui.platform.LocalView.current
+    androidx.compose.runtime.DisposableEffect(view) {
+        val window = (context as? android.app.Activity)?.window
+        val controller = window?.let { androidx.core.view.WindowCompat.getInsetsController(it, view) }
+        val prevLightStatusBars = controller?.isAppearanceLightStatusBars
+        controller?.isAppearanceLightStatusBars = false
+        onDispose {
+            if (prevLightStatusBars != null) {
+                controller.isAppearanceLightStatusBars = prevLightStatusBars
+            }
+        }
+    }
+
     Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = Color.Transparent,
@@ -112,6 +125,7 @@ fun GalleryScreen(
             ) { page ->
                 ZoomableGalleryImage(
                     imageUrl = imageUrls[page],
+                    isCurrentPage = pagerState.settledPage == page,
                     onToggleControls = { showControls = !showControls },
                     onDismissProgressChange = { dismissProgress = it },
                     onDismiss = onBack,
@@ -236,6 +250,7 @@ fun GalleryScreen(
 @Composable
 private fun ZoomableGalleryImage(
     imageUrl: String,
+    isCurrentPage: Boolean,
     onToggleControls: () -> Unit,
     onDismissProgressChange: (Float) -> Unit,
     onDismiss: () -> Unit,
@@ -247,6 +262,13 @@ private fun ZoomableGalleryImage(
     var offset by remember(imageUrl) { mutableStateOf(Offset.Zero) }
     var containerSize by remember { mutableStateOf(IntSize.Zero) }
     var verticalDragOffset by remember(imageUrl) { mutableFloatStateOf(0f) }
+
+    androidx.compose.runtime.LaunchedEffect(isCurrentPage) {
+        if (!isCurrentPage && scale != 1f) {
+            scale = 1f
+            offset = Offset.Zero
+        }
+    }
 
     fun clampOffset(candidate: Offset, currentScale: Float): Offset {
         if (currentScale <= 1f) return Offset.Zero
@@ -303,8 +325,14 @@ private fun ZoomableGalleryImage(
                         } else if (pressedCount == 1) {
                             val pan = event.calculatePan()
                             if (scale > 1.01f) {
-                                offset = clampOffset(offset + pan, scale)
-                                event.changes.forEach { if (it.positionChanged()) it.consume() }
+                                val prevX = offset.x
+                                val nextOffset = clampOffset(offset + pan, scale)
+                                val horizontalMoved = abs(nextOffset.x - prevX) > 0.5f
+                                val verticalDominant = abs(pan.y) > abs(pan.x)
+                                offset = nextOffset
+                                if (horizontalMoved || verticalDominant) {
+                                    event.changes.forEach { if (it.positionChanged()) it.consume() }
+                                }
                             } else {
                                 if (!dragStartDecided && (abs(pan.x) > 4f || abs(pan.y) > 4f)) {
                                     dragStartDecided = true

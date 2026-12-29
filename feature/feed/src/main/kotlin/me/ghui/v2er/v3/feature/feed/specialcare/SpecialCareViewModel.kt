@@ -4,10 +4,12 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import me.ghui.v2er.v3.core.data.repository.AuthRepository
@@ -40,33 +42,41 @@ class SpecialCareViewModel @Inject constructor(
     private val _uiState = MutableStateFlow(SpecialCareUiState())
     val uiState: StateFlow<SpecialCareUiState> = _uiState.asStateFlow()
 
+    private var loadJob: Job? = null
+    private var loadMoreJob: Job? = null
+
     init {
         viewModelScope.launch {
-            combine(
-                authRepository.session,
-                settingsRepository.settings,
-            ) { session, settings ->
-                (session?.isLoggedIn == true) to settings
-            }.collect { (loggedIn, settings) ->
-                val wasLoggedIn = _uiState.value.isLoggedIn
-                _uiState.update { it.copy(isLoggedIn = loggedIn, settings = settings) }
-                if (loggedIn && (!wasLoggedIn || _uiState.value.items.isEmpty())) {
-                    load(page = 1, forceRefresh = false)
-                } else if (!loggedIn) {
-                    _uiState.update {
-                        it.copy(
-                            items = emptyList(),
-                            currentPage = 0,
-                            hasMore = false,
-                            isLoading = false,
-                            isRefreshing = false,
-                            isLoadingMore = false,
-                            errorMessage = null,
-                            loadMoreError = null,
-                        )
+            settingsRepository.settings.collect { settings ->
+                _uiState.update { it.copy(settings = settings) }
+            }
+        }
+        viewModelScope.launch {
+            authRepository.session
+                .map { session -> session?.takeIf { it.isLoggedIn }?.username }
+                .distinctUntilChanged()
+                .collect { activeUsername ->
+                    val loggedIn = !activeUsername.isNullOrBlank()
+                    _uiState.update { it.copy(isLoggedIn = loggedIn) }
+                    if (loggedIn) {
+                        load(page = 1, forceRefresh = false)
+                    } else {
+                        loadJob?.cancel()
+                        loadMoreJob?.cancel()
+                        _uiState.update {
+                            it.copy(
+                                items = emptyList(),
+                                currentPage = 0,
+                                hasMore = false,
+                                isLoading = false,
+                                isRefreshing = false,
+                                isLoadingMore = false,
+                                errorMessage = null,
+                                loadMoreError = null,
+                            )
+                        }
                     }
                 }
-            }
         }
     }
 
@@ -84,8 +94,14 @@ class SpecialCareViewModel @Inject constructor(
     }
 
     private fun load(page: Int, forceRefresh: Boolean) {
-        viewModelScope.launch {
-            val isFirstPage = page <= 1
+        val isFirstPage = page <= 1
+        if (isFirstPage) {
+            loadJob?.cancel()
+            loadMoreJob?.cancel()
+        } else {
+            loadMoreJob?.cancel()
+        }
+        val job = viewModelScope.launch {
             _uiState.update { state ->
                 state.copy(
                     isLoading = isFirstPage && state.items.isEmpty(),
@@ -97,6 +113,7 @@ class SpecialCareViewModel @Inject constructor(
             }
             try {
                 val result = feedRepository.getSpecialCare(page = page, forceRefresh = forceRefresh)
+                if (!_uiState.value.isLoggedIn) return@launch
                 _uiState.update { state ->
                     val merged = if (isFirstPage) {
                         result.items
@@ -118,6 +135,7 @@ class SpecialCareViewModel @Inject constructor(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                if (!_uiState.value.isLoggedIn) return@launch
                 val message = e.message?.takeIf { it.isNotBlank() } ?: "加载失败，请重试"
                 _uiState.update { state ->
                     state.copy(
@@ -129,6 +147,11 @@ class SpecialCareViewModel @Inject constructor(
                     )
                 }
             }
+        }
+        if (isFirstPage) {
+            loadJob = job
+        } else {
+            loadMoreJob = job
         }
     }
 }

@@ -10,6 +10,7 @@ import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import kotlinx.serialization.json.Json
+import me.ghui.v2er.v3.core.data.cache.DiskSnapshotCache
 import me.ghui.v2er.v3.core.data.preferences.DraftDataStore
 import me.ghui.v2er.v3.core.data.preferences.HistoryDataStore
 import me.ghui.v2er.v3.core.data.preferences.NetworkConfigSnapshotProvider
@@ -153,6 +154,16 @@ abstract class DataModule {
             dataStore = PreferenceDataStoreFactory.create(
                 produceFile = { context.preferencesDataStoreFile("v2er_history") },
             ),
+            json = json,
+        )
+
+        @Provides
+        @Singleton
+        fun provideDiskSnapshotCache(
+            @ApplicationContext context: Context,
+            json: Json,
+        ): DiskSnapshotCache = DiskSnapshotCache(
+            cacheDir = context.cacheDir,
             json = json,
         )
     }

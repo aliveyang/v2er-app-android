@@ -21,7 +21,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
@@ -56,6 +58,10 @@ fun ReplyRichText(
 
     val colorScheme = MaterialTheme.colorScheme
     val bodyStyle = MaterialTheme.typography.bodyMedium
+    val context = LocalContext.current
+    val currentOnMemberClick by rememberUpdatedState(onMemberClick)
+    val currentOnLinkClick by rememberUpdatedState(onLinkClick)
+    val currentOnImageClick by rememberUpdatedState(onImageClick)
 
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -68,8 +74,8 @@ fun ReplyRichText(
                         buildReplyAnnotatedString(
                             block = block,
                             colorScheme = colorScheme,
-                            onMemberClick = onMemberClick,
-                            onLinkClick = onLinkClick,
+                            onMemberClick = { username -> currentOnMemberClick(username) },
+                            onLinkClick = { url -> currentOnLinkClick(url) },
                         )
                     }
                     if (block.isQuote) {
@@ -120,20 +126,23 @@ fun ReplyRichText(
                     }
                 }
                 is ReplyBlock.ImageBlock -> {
-                    AsyncImage(
-                        model = ImageRequest.Builder(LocalContext.current)
+                    val imageRequest = remember(block.url, context) {
+                        ImageRequest.Builder(context)
                             .data(block.url)
                             .crossfade(true)
-                            .build(),
+                            .build()
+                    }
+                    AsyncImage(
+                        model = imageRequest,
                         contentDescription = null,
                         contentScale = ContentScale.Fit,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 64.dp, max = 320.dp)
+                            .heightIn(min = 120.dp, max = 320.dp)
                             .clip(RoundedCornerShape(8.dp))
                             .background(colorScheme.surfaceVariant)
                             .clickable {
-                                onImageClick(parsed.imageUrls, block.index)
+                                currentOnImageClick(parsed.imageUrls, block.index)
                             },
                     )
                 }

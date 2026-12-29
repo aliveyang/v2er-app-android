@@ -5,6 +5,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -31,11 +32,11 @@ class DraftDataStore(
         } else {
             runCatching { json.decodeFromString<TopicDraft>(raw) }.getOrDefault(TopicDraft())
         }
-    }
+    }.distinctUntilChanged()
 
     fun getReplyDraft(topicId: String): Flow<String> = dataStore.data.map { prefs ->
         decodeReplyDrafts(prefs[KEY_REPLY_DRAFTS_JSON])[topicId].orEmpty()
-    }
+    }.distinctUntilChanged()
 
     suspend fun saveReplyDraft(topicId: String, content: String) {
         if (topicId.isBlank()) return

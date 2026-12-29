@@ -5,9 +5,11 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -34,6 +36,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import me.ghui.v2er.v3.core.ui.component.ErrorState
 import me.ghui.v2er.v3.core.ui.component.LoadingState
 import me.ghui.v2er.v3.core.ui.component.V2erTopBar
 
@@ -55,9 +58,15 @@ fun GoogleSignInScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     var progress by remember { mutableIntStateOf(0) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    var webError by remember { mutableStateOf<String?>(null) }
+    var canGoBack by remember { mutableStateOf(false) }
 
-    val startUrl = remember(once) {
-        "https://www.v2ex.com/auth/google?once=${Uri.encode(once)}"
+    val startUrl = remember(once, uiState.baseOrigin) {
+        "${uiState.baseOrigin}/auth/google?once=${Uri.encode(once)}"
+    }
+
+    BackHandler(enabled = canGoBack) {
+        webViewRef?.goBack()
     }
 
     LaunchedEffect(viewModel) {
@@ -114,53 +123,89 @@ fun GoogleSignInScreen(
             }
 
             Box(modifier = Modifier.fillMaxSize()) {
-                AndroidView(
-                    modifier = Modifier.fillMaxSize(),
-                    factory = { context ->
-                        WebView(context).apply {
-                            webViewRef = this
-                            val cookieManager = CookieManager.getInstance()
-                            cookieManager.setAcceptCookie(true)
-                            cookieManager.setAcceptThirdPartyCookies(this, true)
+                if (!uiState.isOriginReady) {
+                    LoadingState(message = "正在准备登录环境...")
+                } else {
+                    AndroidView(
+                        modifier = Modifier.fillMaxSize(),
+                        factory = { context ->
+                            WebView(context).apply {
+                                webViewRef = this
+                                val cookieManager = CookieManager.getInstance()
+                                cookieManager.setAcceptCookie(true)
+                                cookieManager.setAcceptThirdPartyCookies(this, true)
 
-                            settings.javaScriptEnabled = true
-                            settings.domStorageEnabled = true
-                            settings.userAgentString = GOOGLE_OAUTH_USER_AGENT
+                                settings.javaScriptEnabled = true
+                                settings.domStorageEnabled = true
+                                settings.userAgentString = GOOGLE_OAUTH_USER_AGENT
 
-                            webChromeClient = object : WebChromeClient() {
-                                override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                                    progress = newProgress
-                                }
-                            }
-                            webViewClient = object : WebViewClient() {
-                                override fun shouldOverrideUrlLoading(
-                                    view: WebView?,
-                                    request: WebResourceRequest?,
-                                ): Boolean {
-                                    val url = request?.url?.toString().orEmpty()
-                                    if (isDailyMissionRedirect(url)) {
-                                        CookieManager.getInstance().flush()
-                                        viewModel.onDailyMissionRedirect()
-                                        return true
-                                    }
-                                    return false
-                                }
-
-                                override fun onPageStarted(
-                                    view: WebView?,
-                                    url: String?,
-                                    favicon: Bitmap?,
-                                ) {
-                                    if (url != null && isDailyMissionRedirect(url)) {
-                                        CookieManager.getInstance().flush()
-                                        viewModel.onDailyMissionRedirect()
+                                webChromeClient = object : WebChromeClient() {
+                                    override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                                        progress = newProgress
                                     }
                                 }
+                                webViewClient = object : WebViewClient() {
+                                    override fun shouldOverrideUrlLoading(
+                                        view: WebView?,
+                                        request: WebResourceRequest?,
+                                    ): Boolean {
+                                        val url = request?.url?.toString().orEmpty()
+                                        if (isV2exLoginCompleted(url, uiState.baseOrigin)) {
+                                            CookieManager.getInstance().flush()
+                                            viewModel.onDailyMissionRedirect()
+                                            return true
+                                        }
+                                        return false
+                                    }
+
+                                    override fun onPageStarted(
+                                        view: WebView?,
+                                        url: String?,
+                                        favicon: Bitmap?,
+                                    ) {
+                                        webError = null
+                                        canGoBack = view?.canGoBack() == true
+                                        if (url != null && isV2exLoginCompleted(url, uiState.baseOrigin)) {
+                                            CookieManager.getInstance().flush()
+                                            viewModel.onDailyMissionRedirect()
+                                        }
+                                    }
+
+                                    override fun onPageFinished(view: WebView?, url: String?) {
+                                        canGoBack = view?.canGoBack() == true
+                                        if (url != null && isV2exLoginCompleted(url, uiState.baseOrigin)) {
+                                            CookieManager.getInstance().flush()
+                                            viewModel.onDailyMissionRedirect()
+                                        }
+                                    }
+
+                                    override fun onReceivedError(
+                                        view: WebView?,
+                                        request: WebResourceRequest?,
+                                        error: WebResourceError?,
+                                    ) {
+                                        if (request?.isForMainFrame == true) {
+                                            webError = error?.description?.toString()
+                                                ?.takeIf { it.isNotBlank() }
+                                                ?: "网页加载失败，请检查网络或代理设置"
+                                        }
+                                    }
+                                }
+                                loadUrl(startUrl)
                             }
-                            loadUrl(startUrl)
-                        }
-                    },
-                )
+                        },
+                    )
+                }
+
+                if (webError != null && !uiState.isCompleting) {
+                    ErrorState(
+                        message = webError.orEmpty(),
+                        onRetry = {
+                            webError = null
+                            webViewRef?.loadUrl(startUrl)
+                        },
+                    )
+                }
 
                 if (uiState.isCompleting) {
                     LoadingState(message = "正在完成 Google 登录...")
@@ -170,8 +215,22 @@ fun GoogleSignInScreen(
     }
 }
 
-private fun isDailyMissionRedirect(url: String): Boolean {
+private fun isV2exLoginCompleted(url: String, configuredOrigin: String): Boolean {
     val parsed = runCatching { Uri.parse(url) }.getOrNull() ?: return false
     val path = parsed.path.orEmpty()
-    return path.contains("/mission/daily")
+    if (path.contains("/mission/daily")) return true
+
+    val host = parsed.host?.lowercase().orEmpty()
+    val configuredHost = runCatching { Uri.parse(configuredOrigin).host?.lowercase().orEmpty() }
+        .getOrDefault("")
+    val isTargetV2exHost = host == "v2ex.com" ||
+        host.endsWith(".v2ex.com") ||
+        (configuredHost.isNotEmpty() && host == configuredHost)
+    if (!isTargetV2exHost) return false
+
+    if (path == "/" || path.isEmpty()) {
+        val cookies = runCatching { CookieManager.getInstance().getCookie(url) }.getOrNull().orEmpty()
+        if (cookies.contains("A2=")) return true
+    }
+    return false
 }

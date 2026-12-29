@@ -232,7 +232,7 @@ fun LoginScreen(
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     key(uiState.captchaRefreshKey) {
-                                        AsyncImage(
+                                        coil3.compose.SubcomposeAsyncImage(
                                             model = ImageRequest.Builder(context)
                                                 .data(uiState.captchaUrl)
                                                 .memoryCachePolicy(CachePolicy.DISABLED)
@@ -241,6 +241,19 @@ fun LoginScreen(
                                                 .build(),
                                             contentDescription = "图形验证码，点击刷新",
                                             contentScale = ContentScale.Fit,
+                                            loading = {
+                                                CircularProgressIndicator(
+                                                    strokeWidth = 2.dp,
+                                                    modifier = Modifier.size(24.dp),
+                                                )
+                                            },
+                                            error = {
+                                                Text(
+                                                    text = "验证码加载失败，点击重试",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.error,
+                                                )
+                                            },
                                             modifier = Modifier.fillMaxSize(),
                                         )
                                     }

@@ -24,38 +24,30 @@ data class TopicUiState(
     val settings: AppSettings = AppSettings(),
     val replySortOrder: ReplySortOrder = ReplySortOrder.BY_TIME,
     val isScanInReverse: Boolean = false,
+    val onlyOp: Boolean = false,
     val replyInput: String = "",
     val isReplyBarExpanded: Boolean = false,
     val isSendingReply: Boolean = false,
     val isUploadingImage: Boolean = false,
     val isPerformingAction: Boolean = false,
+    val pendingThankReplyIds: Set<String> = emptySet(),
+    val pendingIgnoreReplyIds: Set<String> = emptySet(),
     val mentionSuggestions: List<String> = emptyList(),
     val mentionedSheetMember: String? = null,
+    val sortedReplies: List<TopicReply> = computeSortedReplies(
+        replies = replies,
+        opUsername = detail?.authorName,
+        replySortOrder = replySortOrder,
+        isScanInReverse = isScanInReverse,
+        onlyOp = onlyOp,
+    ),
+    val participants: List<String> = computeParticipants(
+        opUsername = detail?.authorName,
+        replies = replies,
+    ),
 ) {
     val hasMorePages: Boolean
         get() = currentPage < totalPages
-
-    val sortedReplies: List<TopicReply>
-        get() = when (replySortOrder) {
-            ReplySortOrder.BY_TIME -> {
-                if (isScanInReverse) {
-                    replies.sortedByDescending { it.floor }
-                } else {
-                    replies.sortedBy { it.floor }
-                }
-            }
-            ReplySortOrder.BY_POPULAR -> {
-                if (isScanInReverse) {
-                    replies.sortedWith(
-                        compareBy<TopicReply> { it.thanksCount }.thenByDescending { it.floor },
-                    )
-                } else {
-                    replies.sortedWith(
-                        compareByDescending<TopicReply> { it.thanksCount }.thenBy { it.floor },
-                    )
-                }
-            }
-        }
 
     val mentionedSheetReplies: List<TopicReply>
         get() {
@@ -64,10 +56,61 @@ data class TopicUiState(
             return replies.filter { it.authorName.equals(target, ignoreCase = true) }
         }
 
-    val participants: List<String>
-        get() {
+    fun recomputeDerived(): TopicUiState = copy(
+        sortedReplies = computeSortedReplies(
+            replies = replies,
+            opUsername = detail?.authorName,
+            replySortOrder = replySortOrder,
+            isScanInReverse = isScanInReverse,
+            onlyOp = onlyOp,
+        ),
+        participants = computeParticipants(
+            opUsername = detail?.authorName,
+            replies = replies,
+        ),
+    )
+
+    companion object {
+        fun computeSortedReplies(
+            replies: List<TopicReply>,
+            opUsername: String?,
+            replySortOrder: ReplySortOrder,
+            isScanInReverse: Boolean,
+            onlyOp: Boolean,
+        ): List<TopicReply> {
+            val base = if (onlyOp && !opUsername.isNullOrBlank()) {
+                replies.filter { it.authorName.equals(opUsername, ignoreCase = true) }
+            } else {
+                replies
+            }
+            return when (replySortOrder) {
+                ReplySortOrder.BY_TIME -> {
+                    if (isScanInReverse) {
+                        base.sortedByDescending { it.floor }
+                    } else {
+                        base.sortedBy { it.floor }
+                    }
+                }
+                ReplySortOrder.BY_POPULAR -> {
+                    if (isScanInReverse) {
+                        base.sortedWith(
+                            compareBy<TopicReply> { it.thanksCount }.thenByDescending { it.floor },
+                        )
+                    } else {
+                        base.sortedWith(
+                            compareByDescending<TopicReply> { it.thanksCount }.thenBy { it.floor },
+                        )
+                    }
+                }
+            }
+        }
+
+        fun computeParticipants(
+            opUsername: String?,
+            replies: List<TopicReply>,
+        ): List<String> {
             val seen = LinkedHashSet<String>()
-            val author = detail?.authorName?.trim().orEmpty()
+            val author = opUsername?.trim().orEmpty()
             if (author.isNotEmpty()) {
                 seen.add(author)
             }
@@ -79,6 +122,7 @@ data class TopicUiState(
             }
             return seen.toList()
         }
+    }
 }
 
 sealed interface TopicUiEvent {

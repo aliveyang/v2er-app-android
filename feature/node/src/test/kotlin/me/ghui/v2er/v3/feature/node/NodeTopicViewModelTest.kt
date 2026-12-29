@@ -151,7 +151,7 @@ class NodeTopicViewModelTest {
         var unignoreCalls = 0
         private var starred = false
 
-        override suspend fun getNodeDetail(nodeName: String): NodeDetail = NodeDetail(
+        override suspend fun getNodeDetail(nodeName: String, forceRefresh: Boolean): NodeDetail = NodeDetail(
             id = 39,
             name = nodeName,
             title = "Android",
@@ -160,7 +160,7 @@ class NodeTopicViewModelTest {
             header = "Android 开发与讨论",
         )
 
-        override suspend fun getNodeTopics(nodeName: String, page: Int): NodeTopicPage {
+        override suspend fun getNodeTopics(nodeName: String, page: Int, forceRefresh: Boolean): NodeTopicPage {
             if (failTopics) throw RuntimeException("network error")
             return when (page) {
                 1 -> NodeTopicPage(
@@ -192,7 +192,7 @@ class NodeTopicViewModelTest {
             }
         }
 
-        override suspend fun getAllNodes(): List<NodeOption> = emptyList()
+        override suspend fun getAllNodes(forceRefresh: Boolean): List<NodeOption> = emptyList()
 
         override suspend fun starNode(url: String, referer: String): Boolean {
             starCalls++

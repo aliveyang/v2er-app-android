@@ -119,7 +119,10 @@ fun HomeScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
-    val newsListState = rememberLazyListState()
+    val newsListStates = remember { mutableMapOf<HomeTab, LazyListState>() }
+    val activeNewsListState = newsListStates.getOrPut(uiState.newsState.selectedTab) {
+        LazyListState()
+    }
     val xnaListState = rememberLazyListState()
     val nodesNavListState = rememberLazyListState()
     val starTopicsListState = rememberLazyListState()
@@ -140,7 +143,7 @@ fun HomeScreen(
     fun scrollActiveListToTop() {
         scope.launch {
             when (uiState.selectedBottomTab) {
-                HomeBottomTab.NEWS -> newsListState.animateScrollToItem(0)
+                HomeBottomTab.NEWS -> activeNewsListState.animateScrollToItem(0)
                 HomeBottomTab.MESSAGES -> Unit
                 HomeBottomTab.DISCOVER -> {
                     if (uiState.discoverState.subTab == 0) {
@@ -193,8 +196,11 @@ fun HomeScreen(
                     selectedHomeTab = uiState.newsState.selectedTab,
                     onMenuClick = { scope.launch { drawerState.open() } },
                     onHomeTabSelected = { tab ->
-                        viewModel.selectHomeTab(tab)
-                        scope.launch { newsListState.scrollToItem(0) }
+                        if (tab == uiState.newsState.selectedTab) {
+                            scope.launch { activeNewsListState.animateScrollToItem(0) }
+                        } else {
+                            viewModel.selectHomeTab(tab)
+                        }
                     },
                     onSearchClick = onSearchClick,
                     onDoubleTap = ::scrollActiveListToTop,
@@ -224,7 +230,8 @@ fun HomeScreen(
                     HomeBottomTab.NEWS -> {
                         NewsTabContent(
                             state = uiState.newsState,
-                            listState = newsListState,
+                            listState = activeNewsListState,
+                            readTopicIds = uiState.readTopicIds,
                             titleOverview = uiState.settings.titleOverviewTwoLines,
                             highlightCommentNum = uiState.settings.highlightCommentCount,
                             onRefresh = viewModel::refreshNews,
@@ -430,6 +437,7 @@ private fun HomeBottomBar(
 private fun NewsTabContent(
     state: NewsTabState,
     listState: LazyListState,
+    readTopicIds: Set<String>,
     titleOverview: Boolean,
     highlightCommentNum: Boolean,
     onRefresh: () -> Unit,
@@ -455,6 +463,7 @@ private fun NewsTabContent(
         onTopicClick = onTopicClick,
         onNodeClick = onNodeClick,
         onMemberClick = onMemberClick,
+        readTopicIds = readTopicIds,
     )
 }
 
@@ -790,6 +799,7 @@ internal fun TopicFeedListContent(
     onTopicClick: (String) -> Unit,
     onNodeClick: (String) -> Unit,
     onMemberClick: (String) -> Unit,
+    readTopicIds: Set<String> = emptySet(),
     showFooter: Boolean = true,
 ) {
     val shouldLoadMore by remember(listState, items.size, hasMore, isLoadingMore) {
@@ -807,7 +817,7 @@ internal fun TopicFeedListContent(
     }
 
     when {
-        isLoading && items.isEmpty() -> LoadingState()
+        isLoading && items.isEmpty() -> me.ghui.v2er.v3.core.ui.component.TopicListSkeleton()
         errorMessage != null && items.isEmpty() -> ErrorState(
             message = errorMessage,
             onRetry = onRefresh,
@@ -830,11 +840,13 @@ internal fun TopicFeedListContent(
                     items(
                         items = items,
                         key = { it.id },
+                        contentType = { "topic_summary" },
                     ) { topic ->
                         TopicListItem(
                             topic = topic,
                             titleOverview = titleOverview,
                             highlightCommentNum = highlightCommentNum,
+                            isRead = topic.id in readTopicIds,
                             onClick = { onTopicClick(topic.id) },
                             onAvatarClick = if (topic.authorName.isNotBlank()) {
                                 { onMemberClick(topic.authorName) }
@@ -849,7 +861,7 @@ internal fun TopicFeedListContent(
                         )
                     }
                     if (showFooter) {
-                        item(key = "topic_footer") {
+                        item(key = "topic_footer", contentType = "load_more_footer") {
                             LoadMoreFooter(
                                 isLoading = isLoadingMore,
                                 hasMore = hasMore,

@@ -1,5 +1,7 @@
 package me.ghui.v2er.v3.core.network.v2ex
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import me.ghui.v2er.v3.core.model.AppendTopicPage
 import me.ghui.v2er.v3.core.model.AuthResult
 import me.ghui.v2er.v3.core.model.CreateTopicPage
@@ -15,10 +17,11 @@ import me.ghui.v2er.v3.core.model.ThankResult
 import me.ghui.v2er.v3.core.model.TopicPage
 import me.ghui.v2er.v3.core.model.UserProfile
 import me.ghui.v2er.v3.core.model.XnaPage
-import me.ghui.v2er.v3.core.network.client.ApiClient
+import me.ghui.v2er.v3.core.model.suspendRunCatching
 import me.ghui.v2er.v3.core.network.client.V2exConstants
 import me.ghui.v2er.v3.core.network.client.awaitBodyString
-import me.ghui.v2er.v3.core.network.client.awaitResponse
+import me.ghui.v2er.v3.core.network.client.awaitIsSuccessful
+import me.ghui.v2er.v3.core.network.client.awaitStatusAndBody
 import me.ghui.v2er.v3.core.network.v2ex.parser.AuthParser
 import me.ghui.v2er.v3.core.network.v2ex.parser.EditorParser
 import me.ghui.v2er.v3.core.network.v2ex.parser.FeedParser
@@ -44,7 +47,7 @@ class V2exHtmlService(
             .addQueryParameter("tab", tab.tabKey)
             .build()
         val (html, _) = getHtml(url.toString())
-        return FeedParser.parseNewsPage(html, page = 1)
+        return parseHtml { FeedParser.parseNewsPage(html, page = 1) }
     }
 
     suspend fun fetchRecentNews(page: Int = 1): NewsPage {
@@ -52,7 +55,7 @@ class V2exHtmlService(
             .addQueryParameter("p", page.coerceAtLeast(1).toString())
             .build()
         val (html, _) = getHtml(url.toString())
-        return FeedParser.parseNewsPage(html, page = page)
+        return parseHtml { FeedParser.parseNewsPage(html, page = page) }
     }
 
     suspend fun fetchXna(page: Int = 1): XnaPage {
@@ -60,12 +63,12 @@ class V2exHtmlService(
             .addQueryParameter("p", page.coerceAtLeast(1).toString())
             .build()
         val (html, _) = getHtml(url.toString(), desktopUa = true)
-        return FeedParser.parseXnaPage(html, page = page)
+        return parseHtml { FeedParser.parseXnaPage(html, page = page) }
     }
 
     suspend fun fetchNodeNav(): List<NodeNavGroup> {
         val (html, _) = getHtml("$baseUrl/planes")
-        return FeedParser.parseNodeNav(html)
+        return parseHtml { FeedParser.parseNodeNav(html) }
     }
 
     suspend fun fetchStarredTopics(page: Int = 1): NewsPage {
@@ -73,7 +76,7 @@ class V2exHtmlService(
             .addQueryParameter("p", page.coerceAtLeast(1).toString())
             .build()
         val (html, _) = getHtml(url.toString())
-        return FeedParser.parseStarredTopics(html, page = page)
+        return parseHtml { FeedParser.parseStarredTopics(html, page = page) }
     }
 
     suspend fun fetchFollowingTopics(page: Int = 1): NewsPage {
@@ -81,12 +84,12 @@ class V2exHtmlService(
             .addQueryParameter("p", page.coerceAtLeast(1).toString())
             .build()
         val (html, _) = getHtml(url.toString())
-        return FeedParser.parseFollowingTopics(html, page = page)
+        return parseHtml { FeedParser.parseFollowingTopics(html, page = page) }
     }
 
     suspend fun fetchStarredNodes(): List<StarredNodeItem> {
         val (html, _) = getHtml("$baseUrl/my/nodes")
-        return FeedParser.parseStarredNodes(html)
+        return parseHtml { FeedParser.parseStarredNodes(html) }
     }
 
     // --- Topic Reads & Writes ---
@@ -96,7 +99,7 @@ class V2exHtmlService(
             .addQueryParameter("p", page.coerceAtLeast(1).toString())
             .build()
         val (html, _) = getHtml(url.toString())
-        return TopicParser.parseTopicPage(html, fallbackTopicId = topicId, requestedPage = page)
+        return parseHtml { TopicParser.parseTopicPage(html, fallbackTopicId = topicId, requestedPage = page) }
     }
 
     suspend fun replyTopic(topicId: String, content: String, once: String): TopicPage {
@@ -110,7 +113,7 @@ class V2exHtmlService(
             referer = "$baseUrl/t/$topicId",
             origin = baseUrl,
         )
-        return TopicParser.parseTopicPage(html, fallbackTopicId = topicId)
+        return parseHtml { TopicParser.parseTopicPage(html, fallbackTopicId = topicId) }
     }
 
     suspend fun starTopic(topicId: String, once: String): TopicPage {
@@ -118,7 +121,7 @@ class V2exHtmlService(
             .addQueryParameter("once", once)
             .build()
         val (html, _) = getHtml(url.toString(), referer = "$baseUrl/t/$topicId")
-        return TopicParser.parseTopicPage(html, fallbackTopicId = topicId)
+        return parseHtml { TopicParser.parseTopicPage(html, fallbackTopicId = topicId) }
     }
 
     suspend fun unstarTopic(topicId: String, once: String): TopicPage {
@@ -126,7 +129,7 @@ class V2exHtmlService(
             .addQueryParameter("once", once)
             .build()
         val (html, _) = getHtml(url.toString(), referer = "$baseUrl/t/$topicId")
-        return TopicParser.parseTopicPage(html, fallbackTopicId = topicId)
+        return parseHtml { TopicParser.parseTopicPage(html, fallbackTopicId = topicId) }
     }
 
     suspend fun ignoreTopic(topicId: String, once: String): NewsPage {
@@ -134,7 +137,7 @@ class V2exHtmlService(
             .addQueryParameter("once", once)
             .build()
         val (html, _) = getHtml(url.toString(), referer = "$baseUrl/t/$topicId")
-        return FeedParser.parseNewsPage(html)
+        return parseHtml { FeedParser.parseNewsPage(html) }
     }
 
     suspend fun ignoreReply(replyId: String, once: String): Boolean {
@@ -146,7 +149,7 @@ class V2exHtmlService(
             .post(ByteArray(0).toRequestBody(null))
             .header("Referer", V2exConstants.TINY_REFERER)
             .build()
-        return client.newCall(request).awaitResponse().use { it.isSuccessful }
+        return client.newCall(request).awaitIsSuccessful()
     }
 
     /**
@@ -162,12 +165,10 @@ class V2exHtmlService(
             .header("Referer", "$baseUrl/t/$topicId")
             .header("Origin", baseUrl)
             .build()
-        val thankBody = client.newCall(thankReq).awaitResponse().use { res ->
-            if (!res.isSuccessful) return ThankResult(success = false, message = "HTTP ${res.code}")
-            res.body.string()
-        }
+        val (isSuccessful, code, thankBody) = client.newCall(thankReq).awaitStatusAndBody()
+        if (!isSuccessful) return ThankResult(success = false, message = "HTTP $code")
         val moneyBody = fetchAjaxMoney()
-        return TopicParser.parseThankResponse(thankBody, balanceHtml = moneyBody)
+        return parseHtml { TopicParser.parseThankResponse(thankBody, balanceHtml = moneyBody) }
     }
 
     /**
@@ -183,12 +184,10 @@ class V2exHtmlService(
             .header("Referer", V2exConstants.TINY_REFERER)
             .header("Origin", baseUrl)
             .build()
-        val thankBody = client.newCall(thankReq).awaitResponse().use { res ->
-            if (!res.isSuccessful) return ThankResult(success = false, message = "HTTP ${res.code}")
-            res.body.string()
-        }
+        val (isSuccessful, code, thankBody) = client.newCall(thankReq).awaitStatusAndBody()
+        if (!isSuccessful) return ThankResult(success = false, message = "HTTP $code")
         val moneyBody = fetchAjaxMoney()
-        return TopicParser.parseThankResponse(thankBody, balanceHtml = moneyBody)
+        return parseHtml { TopicParser.parseThankResponse(thankBody, balanceHtml = moneyBody) }
     }
 
     private suspend fun fetchAjaxMoney(): String {
@@ -198,19 +197,20 @@ class V2exHtmlService(
             .header("Referer", V2exConstants.TINY_REFERER)
             .header("Origin", baseUrl)
             .build()
-        return runCatching {
-            client.newCall(req).awaitResponse().use { it.body.string() }
+        return suspendRunCatching {
+            val (ok, _, body) = client.newCall(req).awaitStatusAndBody()
+            if (ok) body else ""
         }.getOrDefault("")
     }
 
     suspend fun fadeTopic(fadePathOrUrl: String, topicId: String = ""): TopicPage {
         val (html, _) = getHtml(resolveRelativeUrl(fadePathOrUrl))
-        return TopicParser.parseTopicPage(html, fallbackTopicId = topicId)
+        return parseHtml { TopicParser.parseTopicPage(html, fallbackTopicId = topicId) }
     }
 
     suspend fun stickyTopic(stickyPathOrUrl: String, topicId: String = ""): TopicPage {
         val (html, _) = getHtml(resolveRelativeUrl(stickyPathOrUrl))
-        return TopicParser.parseTopicPage(html, fallbackTopicId = topicId)
+        return parseHtml { TopicParser.parseTopicPage(html, fallbackTopicId = topicId) }
     }
 
     suspend fun reportTopic(reportPathOrUrl: String): Boolean {
@@ -219,7 +219,16 @@ class V2exHtmlService(
             .get()
             .header("Referer", V2exConstants.TINY_REFERER)
             .build()
-        return client.newCall(req).awaitResponse().use { it.isSuccessful }
+        return client.newCall(req).awaitIsSuccessful()
+    }
+
+    suspend fun voteTopic(topicId: String, votePathOrUrl: String): Boolean {
+        val req = Request.Builder()
+            .url(resolveRelativeUrl(votePathOrUrl))
+            .get()
+            .header("Referer", "$baseUrl/t/$topicId")
+            .build()
+        return client.newCall(req).awaitIsSuccessful()
     }
 
     // --- Node ---
@@ -229,7 +238,7 @@ class V2exHtmlService(
             .addQueryParameter("p", page.coerceAtLeast(1).toString())
             .build()
         val (html, _) = getHtml(url.toString())
-        return NodeParser.parseNodeTopicPage(html, nodeName = nodeName, page = page)
+        return parseHtml { NodeParser.parseNodeTopicPage(html, nodeName = nodeName, page = page) }
     }
 
     suspend fun starNode(favoritePathOrUrl: String): Boolean {
@@ -238,7 +247,7 @@ class V2exHtmlService(
             .get()
             .header("Referer", V2exConstants.TINY_REFERER)
             .build()
-        return client.newCall(req).awaitResponse().use { it.isSuccessful }
+        return client.newCall(req).awaitIsSuccessful()
     }
 
     suspend fun ignoreNode(nodeId: String, once: String, nodeName: String = ""): NodeTopicPage {
@@ -246,7 +255,7 @@ class V2exHtmlService(
             .addQueryParameter("once", once)
             .build()
         val (html, _) = getHtml(url.toString())
-        return NodeParser.parseNodeTopicPage(html, nodeName = nodeName)
+        return parseHtml { NodeParser.parseNodeTopicPage(html, nodeName = nodeName) }
     }
 
     suspend fun unignoreNode(nodeId: String, once: String, nodeName: String = ""): NodeTopicPage {
@@ -254,14 +263,14 @@ class V2exHtmlService(
             .addQueryParameter("once", once)
             .build()
         val (html, _) = getHtml(url.toString())
-        return NodeParser.parseNodeTopicPage(html, nodeName = nodeName)
+        return parseHtml { NodeParser.parseNodeTopicPage(html, nodeName = nodeName) }
     }
 
     // --- User & Notifications ---
 
     suspend fun fetchUserProfile(username: String): UserProfile {
         val (html, _) = getHtml("$baseUrl/member/$username")
-        return UserParser.parseUserProfile(html, fallbackUsername = username)
+        return parseHtml { UserParser.parseUserProfile(html, fallbackUsername = username) }
     }
 
     suspend fun followUser(username: String, followPathOrUrl: String): UserProfile {
@@ -269,7 +278,7 @@ class V2exHtmlService(
             url = resolveRelativeUrl(followPathOrUrl),
             referer = "$baseUrl/member/$username",
         )
-        return UserParser.parseUserProfile(html, fallbackUsername = username)
+        return parseHtml { UserParser.parseUserProfile(html, fallbackUsername = username) }
     }
 
     suspend fun blockUser(blockPathOrUrl: String): Boolean {
@@ -278,7 +287,7 @@ class V2exHtmlService(
             .get()
             .header("Referer", V2exConstants.TINY_REFERER)
             .build()
-        return client.newCall(req).awaitResponse().use { it.isSuccessful }
+        return client.newCall(req).awaitIsSuccessful()
     }
 
     suspend fun fetchNotifications(page: Int = 1): NotificationPage {
@@ -286,14 +295,14 @@ class V2exHtmlService(
             .addQueryParameter("p", page.coerceAtLeast(1).toString())
             .build()
         val (html, _) = getHtml(url.toString(), desktopUa = true)
-        return NotificationParser.parseNotificationPage(html, page = page)
+        return parseHtml { NotificationParser.parseNotificationPage(html, page = page) }
     }
 
     // --- Auth & Daily Check-In ---
 
     suspend fun fetchLoginParam(): LoginParam {
         val (html, _) = getHtml("$loginBaseUrl/signin?next=/mission/daily")
-        return AuthParser.parseLoginParam(html)
+        return parseHtml { AuthParser.parseLoginParam(html) }
     }
 
     fun captchaImageUrl(once: String): String = "$loginBaseUrl/_captcha?once=$once"
@@ -318,7 +327,7 @@ class V2exHtmlService(
             referer = "$loginBaseUrl/signin",
             origin = loginBaseUrl,
         )
-        return AuthParser.parseLoginResponse(html, finalUrl = finalUrl)
+        return parseHtml { AuthParser.parseLoginResponse(html, finalUrl = finalUrl) }
     }
 
     suspend fun submitTwoFactor(code: String, once: String): AuthResult {
@@ -332,12 +341,12 @@ class V2exHtmlService(
             referer = "$loginBaseUrl/signin",
             origin = loginBaseUrl,
         )
-        return AuthParser.parseTwoFactorResponse(html)
+        return parseHtml { AuthParser.parseTwoFactorResponse(html) }
     }
 
     suspend fun fetchDailyCheckInInfo(): DailyCheckInInfo {
         val (html, _) = getHtml("$baseUrl/mission/daily")
-        return UserParser.parseDailyCheckIn(html)
+        return parseHtml { UserParser.parseDailyCheckIn(html) }
     }
 
     suspend fun redeemDailyCheckIn(once: String): DailyCheckInInfo {
@@ -345,14 +354,14 @@ class V2exHtmlService(
             .addQueryParameter("once", once)
             .build()
         val (html, _) = getHtml(url.toString(), referer = "$baseUrl/mission/daily")
-        return UserParser.parseDailyCheckIn(html)
+        return parseHtml { UserParser.parseDailyCheckIn(html) }
     }
 
     // --- Editor (Create & Append Topic) ---
 
     suspend fun fetchCreateTopicPage(): CreateTopicPage {
         val (html, _) = getHtml("$baseUrl/new")
-        return EditorParser.parseCreateTopicPage(html)
+        return parseHtml { EditorParser.parseCreateTopicPage(html) }
     }
 
     suspend fun createTopic(
@@ -373,7 +382,7 @@ class V2exHtmlService(
             referer = "$baseUrl/new",
             origin = baseUrl,
         )
-        return TopicParser.parseTopicPage(html)
+        return parseHtml { TopicParser.parseTopicPage(html) }
     }
 
     suspend fun fetchAppendTopicPage(topicId: String): AppendTopicPage {
@@ -381,7 +390,7 @@ class V2exHtmlService(
             url = "$baseUrl/append/topic/$topicId",
             referer = "$baseUrl/t/$topicId",
         )
-        return EditorParser.parseAppendTopicPage(html)
+        return parseHtml { EditorParser.parseAppendTopicPage(html) }
     }
 
     suspend fun appendTopic(topicId: String, content: String, once: String): TopicPage {
@@ -395,10 +404,13 @@ class V2exHtmlService(
             referer = "$baseUrl/append/topic/$topicId",
             origin = baseUrl,
         )
-        return TopicParser.parseTopicPage(html, fallbackTopicId = topicId)
+        return parseHtml { TopicParser.parseTopicPage(html, fallbackTopicId = topicId) }
     }
 
     // --- Helpers ---
+
+    private suspend inline fun <T> parseHtml(crossinline block: () -> T): T =
+        withContext(Dispatchers.Default) { block() }
 
     private suspend fun getHtml(
         url: String,

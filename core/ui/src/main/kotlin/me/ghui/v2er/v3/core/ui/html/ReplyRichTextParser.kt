@@ -44,8 +44,28 @@ data class ParsedReplyContent(
 
 object ReplyRichTextParser {
 
+    private const val PARSE_CACHE_MAX_SIZE = 512
+
     private val MEMBER_PATH_REGEX = Regex("^(?:https?://[^/]+)?/member/([A-Za-z0-9_\\-]+)(?:[/?#].*)?$", RegexOption.IGNORE_CASE)
     private val PLAIN_MENTION_REGEX = Regex("(?<![A-Za-z0-9_@])@([A-Za-z0-9_\\-]{1,32})")
+    private val COMPLEX_HTML_TAG_REGEX = Regex("<(?:table|iframe|video|audio|svg)\\b", RegexOption.IGNORE_CASE)
+
+    private val cacheLock = Any()
+    private val parseCache = object : LinkedHashMap<String, ParsedReplyContent>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ParsedReplyContent>?): Boolean =
+            size > PARSE_CACHE_MAX_SIZE
+    }
+
+    fun requiresWebView(html: String): Boolean =
+        html.isNotBlank() && COMPLEX_HTML_TAG_REGEX.containsMatchIn(html)
+
+    fun prewarm(htmlList: List<String>, baseUrl: String = HtmlSanitizer.DEFAULT_BASE_URL) {
+        for (html in htmlList) {
+            if (html.isNotBlank()) {
+                parse(html, baseUrl)
+            }
+        }
+    }
 
     fun parse(
         html: String,
@@ -53,6 +73,11 @@ object ReplyRichTextParser {
     ): ParsedReplyContent {
         if (html.isBlank()) {
             return ParsedReplyContent(blocks = emptyList(), imageUrls = emptyList())
+        }
+
+        val cacheKey = "$baseUrl\u0000$html"
+        synchronized(cacheLock) {
+            parseCache[cacheKey]?.let { return it }
         }
 
         val doc = Jsoup.parseBodyFragment(html, baseUrl)
@@ -244,10 +269,14 @@ object ReplyRichTextParser {
         }
         flushTextBlock()
 
-        return ParsedReplyContent(
+        val parsed = ParsedReplyContent(
             blocks = blocks,
             imageUrls = imageUrls,
         )
+        synchronized(cacheLock) {
+            parseCache[cacheKey] = parsed
+        }
+        return parsed
     }
 
     private fun extractSimpleText(

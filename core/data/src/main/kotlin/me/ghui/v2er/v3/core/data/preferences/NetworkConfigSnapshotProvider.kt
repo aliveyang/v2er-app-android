@@ -1,10 +1,12 @@
 package me.ghui.v2er.v3.core.data.preferences
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import me.ghui.v2er.v3.core.model.NetworkExitConfig
 import me.ghui.v2er.v3.core.network.client.NetworkConfigProvider
 import java.util.concurrent.CountDownLatch
@@ -26,6 +28,7 @@ class NetworkConfigSnapshotProvider @Inject constructor(
     private val snapshot = AtomicReference(NetworkExitConfig())
     private val hydrated = AtomicBoolean(false)
     private val initialHydrationLatch = CountDownLatch(1)
+    private val initialHydrationDeferred = CompletableDeferred<Unit>()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     init {
@@ -33,16 +36,19 @@ class NetworkConfigSnapshotProvider @Inject constructor(
             try {
                 settingsDataStore.networkExitConfig.collectLatest { config ->
                     snapshot.set(config)
-                    if (hydrated.compareAndSet(false, true)) {
-                        initialHydrationLatch.countDown()
-                    }
+                    markHydrated()
                 }
             } finally {
-                if (hydrated.compareAndSet(false, true)) {
-                    initialHydrationLatch.countDown()
-                }
+                markHydrated()
             }
         }
+    }
+
+    suspend fun awaitConfig(): NetworkExitConfig {
+        if (!hydrated.get()) {
+            withTimeoutOrNull(2_000L) { initialHydrationDeferred.await() }
+        }
+        return snapshot.get()
     }
 
     override fun currentConfig(): NetworkExitConfig {
@@ -54,8 +60,13 @@ class NetworkConfigSnapshotProvider @Inject constructor(
 
     fun updateSnapshot(config: NetworkExitConfig) {
         snapshot.set(config)
+        markHydrated()
+    }
+
+    private fun markHydrated() {
         if (hydrated.compareAndSet(false, true)) {
             initialHydrationLatch.countDown()
+            initialHydrationDeferred.complete(Unit)
         }
     }
 }

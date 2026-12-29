@@ -43,7 +43,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -85,7 +87,7 @@ fun SearchScreen(
         derivedStateOf {
             val total = listState.layoutInfo.totalItemsCount
             val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-            total > 0 && lastVisible >= total - 3 && uiState.hasMore && !uiState.isLoadingMore
+            total > 0 && lastVisible >= total - 3 && uiState.hasMore && !uiState.isLoadingMore && uiState.loadMoreError == null
         }
     }
 
@@ -144,7 +146,13 @@ fun SearchScreen(
                 },
                 actions = {
                     if (uiState.query.isNotEmpty()) {
-                        IconButton(onClick = { viewModel.onQueryChange("") }) {
+                        IconButton(
+                            onClick = {
+                                viewModel.onQueryChange("")
+                                focusRequester.requestFocus()
+                                keyboardController?.show()
+                            },
+                        ) {
                             Icon(
                                 imageVector = Icons.Rounded.Close,
                                 contentDescription = "清除",
@@ -269,7 +277,30 @@ private fun SearchHistoryContent(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            TextButton(onClick = onClearHistory) {
+            var showClearHistoryDialog by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+            if (showClearHistoryDialog) {
+                androidx.compose.material3.AlertDialog(
+                    onDismissRequest = { showClearHistoryDialog = false },
+                    title = { Text("清空搜索历史") },
+                    text = { Text("确定要清空全部搜索历史记录吗？") },
+                    confirmButton = {
+                        TextButton(
+                            onClick = {
+                                showClearHistoryDialog = false
+                                onClearHistory()
+                            },
+                        ) {
+                            Text("清空")
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showClearHistoryDialog = false }) {
+                            Text("取消")
+                        }
+                    },
+                )
+            }
+            TextButton(onClick = { showClearHistoryDialog = true }) {
                 Icon(
                     imageVector = Icons.Outlined.DeleteOutline,
                     contentDescription = null,
@@ -299,13 +330,18 @@ private fun SearchHistoryContent(
                         )
                     },
                     trailingIcon = {
-                        Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = "删除历史",
+                        Box(
                             modifier = Modifier
-                                .size(16.dp)
-                                .clickable { onRemoveHistory(query) },
-                        )
+                                .clickable { onRemoveHistory(query) }
+                                .padding(6.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "删除历史",
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
                     },
                 )
             }

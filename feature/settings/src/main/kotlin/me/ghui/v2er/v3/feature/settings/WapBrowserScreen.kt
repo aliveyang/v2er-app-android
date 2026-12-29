@@ -159,6 +159,9 @@ fun WapBrowserScreen(
             )
         },
     ) { innerPadding ->
+        val isDarkTheme = me.ghui.v2er.v3.core.ui.theme.LocalV2erDarkTheme.current
+        var pageError by remember { mutableStateOf<String?>(null) }
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -171,14 +174,7 @@ fun WapBrowserScreen(
                 )
             }
 
-            PullToRefreshBox(
-                isRefreshing = isRefreshing,
-                onRefresh = {
-                    isRefreshing = true
-                    webViewRef?.reload()
-                },
-                modifier = Modifier.fillMaxSize(),
-            ) {
+            androidx.compose.foundation.layout.Box(modifier = Modifier.fillMaxSize()) {
                 AndroidView(
                     modifier = Modifier.fillMaxSize(),
                     factory = { ctx ->
@@ -194,6 +190,7 @@ fun WapBrowserScreen(
                             settings.useWideViewPort = true
                             settings.builtInZoomControls = true
                             settings.displayZoomControls = false
+                            settings.isAlgorithmicDarkeningAllowed = isDarkTheme
 
                             webChromeClient = object : WebChromeClient() {
                                 override fun onProgressChanged(view: WebView?, newProgress: Int) {
@@ -232,6 +229,7 @@ fun WapBrowserScreen(
                                     startedUrl: String?,
                                     favicon: Bitmap?,
                                 ) {
+                                    pageError = null
                                     if (!startedUrl.isNullOrBlank()) {
                                         currentUrl = startedUrl
                                     }
@@ -246,12 +244,38 @@ fun WapBrowserScreen(
                                     canGoBack = view?.canGoBack() == true
                                     CookieManager.getInstance().flush()
                                 }
+
+                                override fun onReceivedError(
+                                    view: WebView?,
+                                    request: WebResourceRequest?,
+                                    error: android.webkit.WebResourceError?,
+                                ) {
+                                    if (request?.isForMainFrame == true) {
+                                        isRefreshing = false
+                                        pageError = error?.description?.toString()
+                                            ?.takeIf { it.isNotBlank() }
+                                            ?: "网页加载失败，请检查网络连接"
+                                    }
+                                }
                             }
 
                             loadUrl(url)
                         }
                     },
+                    update = { webView ->
+                        webView.settings.isAlgorithmicDarkeningAllowed = isDarkTheme
+                    },
                 )
+
+                if (pageError != null) {
+                    me.ghui.v2er.v3.core.ui.component.ErrorState(
+                        message = pageError.orEmpty(),
+                        onRetry = {
+                            pageError = null
+                            webViewRef?.reload()
+                        },
+                    )
+                }
             }
         }
     }

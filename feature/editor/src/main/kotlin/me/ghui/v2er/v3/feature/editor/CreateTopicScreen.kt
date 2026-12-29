@@ -54,8 +54,10 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -103,21 +105,56 @@ fun CreateTopicScreen(
         }
     }
 
+    var showClearDraftDialog by remember { mutableStateOf(false) }
+
     LaunchedEffect(initialNodeName) {
         viewModel.initialize(initialNodeName = initialNodeName)
+    }
+
+    androidx.compose.runtime.DisposableEffect(viewModel) {
+        onDispose { viewModel.flushDraftNow() }
     }
 
     LaunchedEffect(viewModel) {
         viewModel.events.collect { event ->
             when (event) {
                 is CreateTopicUiEvent.ShowSnackbar -> {
-                    snackbarHostState.showSnackbar(event.message)
+                    val result = snackbarHostState.showSnackbar(
+                        message = event.message,
+                        actionLabel = event.actionLabel,
+                    )
+                    if (result == androidx.compose.material3.SnackbarResult.ActionPerformed && event.isRetryUpload) {
+                        viewModel.retryLastImageUpload()
+                    }
                 }
                 is CreateTopicUiEvent.TopicCreated -> {
                     onTopicCreated(event.topicId)
                 }
             }
         }
+    }
+
+    if (showClearDraftDialog) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showClearDraftDialog = false },
+            title = { Text("清空草稿") },
+            text = { Text("确定要清空当前已编辑的标题、正文与节点吗？此操作无法撤销。") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showClearDraftDialog = false
+                        viewModel.clearDraft()
+                    },
+                ) {
+                    Text("清空")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearDraftDialog = false }) {
+                    Text("取消")
+                }
+            },
+        )
     }
 
     Scaffold(
@@ -157,7 +194,7 @@ fun CreateTopicScreen(
                     }
                     if (uiState.title.isNotBlank() || uiState.content.isNotBlank()) {
                         IconButton(
-                            onClick = viewModel::clearDraft,
+                            onClick = { showClearDraftDialog = true },
                             enabled = !uiState.isSubmitting,
                         ) {
                             Icon(

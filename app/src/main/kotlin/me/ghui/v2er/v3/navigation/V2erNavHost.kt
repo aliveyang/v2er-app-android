@@ -1,5 +1,11 @@
 package me.ghui.v2er.v3.navigation
 
+import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -44,15 +50,22 @@ fun V2erNavHost(
     val context = LocalContext.current
     val toolbarColor = MaterialTheme.colorScheme.surface.toArgb()
 
+    val safeNavigate: (Any, Boolean) -> Unit = { route, singleTop ->
+        val currentState = navController.currentBackStackEntry?.lifecycle?.currentState
+        if (currentState == Lifecycle.State.RESUMED) {
+            navController.navigate(route) {
+                launchSingleTop = singleTop
+            }
+        }
+    }
+
     val openUrl: (String) -> Unit = { url ->
         val parsed = DeepLinkParser.parse(
             rawUrl = url,
             mirrorOrigin = settings.networkExitConfig.mirrorOrigin,
         )
         if (parsed != null) {
-            navController.navigate(parsed.route) {
-                launchSingleTop = true
-            }
+            safeNavigate(parsed.route, true)
         } else {
             ExternalLinkOpener.open(
                 context = context,
@@ -60,7 +73,7 @@ fun V2erNavHost(
                 useBuiltInBrowser = settings.useBuiltInBrowser,
                 toolbarColor = toolbarColor,
                 onOpenBuiltInBrowser = { builtInUrl ->
-                    navController.navigate(V2erRoute.WapBrowser(url = builtInUrl))
+                    safeNavigate(V2erRoute.WapBrowser(url = builtInUrl), true)
                 },
             )
         }
@@ -69,33 +82,32 @@ fun V2erNavHost(
     val onTopicClick: (String) -> Unit = { topicId ->
         val id = topicId.trim()
         if (id.isNotEmpty()) {
-            navController.navigate(V2erRoute.Topic(topicId = id))
+            safeNavigate(V2erRoute.Topic(topicId = id), true)
         }
     }
     val onNodeClick: (String) -> Unit = { nodeName ->
         val name = nodeName.trim()
         if (name.isNotEmpty()) {
-            navController.navigate(V2erRoute.Node(nodeName = name))
+            safeNavigate(V2erRoute.Node(nodeName = name), true)
         }
     }
     val onMemberClick: (String) -> Unit = { username ->
         val user = username.trim()
         if (user.isNotEmpty()) {
-            navController.navigate(V2erRoute.Member(username = user))
+            safeNavigate(V2erRoute.Member(username = user), true)
         }
     }
     val onLoginClick: () -> Unit = {
-        navController.navigate(V2erRoute.Login) {
-            launchSingleTop = true
-        }
+        safeNavigate(V2erRoute.Login, true)
     }
     val onOpenGallery: (List<String>, Int) -> Unit = { urls, index ->
         if (urls.isNotEmpty()) {
-            navController.navigate(
+            safeNavigate(
                 V2erRoute.Gallery(
                     imageUrls = urls,
                     initialIndex = index.coerceIn(0, urls.lastIndex),
                 ),
+                true,
             )
         }
     }
@@ -110,6 +122,18 @@ fun V2erNavHost(
         navController = navController,
         startDestination = V2erRoute.Home,
         modifier = modifier,
+        enterTransition = {
+            slideInHorizontally(animationSpec = tween(240)) { it / 6 } + fadeIn(animationSpec = tween(240))
+        },
+        exitTransition = {
+            slideOutHorizontally(animationSpec = tween(240)) { -it / 12 } + fadeOut(animationSpec = tween(180))
+        },
+        popEnterTransition = {
+            slideInHorizontally(animationSpec = tween(240)) { -it / 12 } + fadeIn(animationSpec = tween(240))
+        },
+        popExitTransition = {
+            slideOutHorizontally(animationSpec = tween(240)) { it / 6 } + fadeOut(animationSpec = tween(180))
+        },
     ) {
         composable<V2erRoute.Home> {
             HomeScreen(
@@ -125,15 +149,15 @@ fun V2erNavHost(
                 onTopicClick = onTopicClick,
                 onNodeClick = onNodeClick,
                 onMemberClick = onMemberClick,
-                onSearchClick = { navController.navigate(V2erRoute.Search) },
+                onSearchClick = { safeNavigate(V2erRoute.Search, true) },
                 onLoginClick = onLoginClick,
-                onDailyHotClick = { navController.navigate(V2erRoute.DailyHot) },
-                onSpecialCareClick = { navController.navigate(V2erRoute.SpecialCare) },
-                onStarClick = { initialTab -> navController.navigate(V2erRoute.Star(initialTab = initialTab)) },
-                onCreateTopicClick = { navController.navigate(V2erRoute.CreateTopic(initialNodeName = null)) },
-                onSettingsClick = { navController.navigate(V2erRoute.Settings) },
-                onFaqClick = { navController.navigate(V2erRoute.Faq) },
-                onVshareClick = { navController.navigate(V2erRoute.Vshare) },
+                onDailyHotClick = { safeNavigate(V2erRoute.DailyHot, true) },
+                onSpecialCareClick = { safeNavigate(V2erRoute.SpecialCare, true) },
+                onStarClick = { initialTab -> safeNavigate(V2erRoute.Star(initialTab = initialTab), true) },
+                onCreateTopicClick = { safeNavigate(V2erRoute.CreateTopic(initialNodeName = null), true) },
+                onSettingsClick = { safeNavigate(V2erRoute.Settings, true) },
+                onFaqClick = { safeNavigate(V2erRoute.Faq, true) },
+                onVshareClick = { safeNavigate(V2erRoute.Vshare, true) },
                 onOpenUrl = openUrl,
             )
         }

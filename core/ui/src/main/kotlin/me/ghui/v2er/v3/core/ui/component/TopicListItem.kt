@@ -30,6 +30,7 @@ fun TopicListItem(
     modifier: Modifier = Modifier,
     titleOverview: Boolean = true,
     highlightCommentNum: Boolean = false,
+    isRead: Boolean = false,
     showDivider: Boolean = true,
     onAvatarClick: (() -> Unit)? = null,
     onNodeClick: (() -> Unit)? = null,
@@ -103,7 +104,11 @@ fun TopicListItem(
             Text(
                 text = topic.title,
                 style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
-                color = MaterialTheme.colorScheme.onSurface,
+                color = if (isRead) {
+                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
+                } else {
+                    MaterialTheme.colorScheme.onSurface
+                },
                 maxLines = if (titleOverview) 2 else Int.MAX_VALUE,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -141,7 +146,7 @@ private fun NodeBadge(
             style = MaterialTheme.typography.labelSmall,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
         )
     }
 }

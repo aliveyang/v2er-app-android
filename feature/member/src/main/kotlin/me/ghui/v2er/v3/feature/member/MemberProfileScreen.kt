@@ -229,9 +229,11 @@ fun MemberProfileScreen(
                                         }
                                     } else {
                                         items(
-                                            items = profile.replies.withIndex().toList(),
-                                            key = { "reply_${it.index}_${it.value.topicId}" },
-                                        ) { (_, reply) ->
+                                            count = profile.replies.size,
+                                            key = { index -> "reply_${index}_${profile.replies[index].topicId}" },
+                                            contentType = { "member_reply" },
+                                        ) { index ->
+                                            val reply = profile.replies[index]
                                             MemberReplyRow(
                                                 item = reply,
                                                 onTopicClick = {

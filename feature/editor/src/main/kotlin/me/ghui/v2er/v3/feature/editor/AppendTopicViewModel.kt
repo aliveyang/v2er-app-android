@@ -4,12 +4,13 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import me.ghui.v2er.v3.core.data.repository.EditorRepository
@@ -33,7 +34,11 @@ data class AppendTopicUiState(
 }
 
 sealed interface AppendTopicUiEvent {
-    data class ShowSnackbar(val message: String) : AppendTopicUiEvent
+    data class ShowSnackbar(
+        val message: String,
+        val actionLabel: String? = null,
+        val isRetryUpload: Boolean = false,
+    ) : AppendTopicUiEvent
     data class Appended(val topicId: String) : AppendTopicUiEvent
 }
 
@@ -43,13 +48,21 @@ class AppendTopicViewModel @Inject constructor(
     private val imgurRepository: ImgurRepository,
 ) : ViewModel() {
 
+    private data class PendingUpload(
+        val bytes: ByteArray,
+        val fileName: String,
+        val mimeType: String,
+    )
+
     private val _uiState = MutableStateFlow(AppendTopicUiState())
     val uiState: StateFlow<AppendTopicUiState> = _uiState.asStateFlow()
 
-    private val _events = MutableSharedFlow<AppendTopicUiEvent>(extraBufferCapacity = 16)
-    val events: SharedFlow<AppendTopicUiEvent> = _events.asSharedFlow()
+    private val _events = Channel<AppendTopicUiEvent>(Channel.BUFFERED)
+    val events: Flow<AppendTopicUiEvent> = _events.receiveAsFlow()
 
     private var loadedTopicId: String? = null
+    private var loadJob: Job? = null
+    private var lastFailedUpload: PendingUpload? = null
 
     fun load(topicId: String, forceReload: Boolean = false) {
         val cleanId = topicId.trim()
@@ -57,6 +70,7 @@ class AppendTopicViewModel @Inject constructor(
         if (!forceReload && loadedTopicId == cleanId && _uiState.value.once.isNotBlank()) return
 
         loadedTopicId = cleanId
+        loadJob?.cancel()
         _uiState.update {
             it.copy(
                 topicId = cleanId,
@@ -65,9 +79,10 @@ class AppendTopicViewModel @Inject constructor(
             )
         }
 
-        viewModelScope.launch {
+        loadJob = viewModelScope.launch {
             try {
                 val page = editorRepository.getAppendTopicPage(cleanId)
+                if (_uiState.value.topicId != cleanId) return@launch
                 _uiState.update { state ->
                     state.copy(
                         once = page.once,
@@ -85,6 +100,8 @@ class AppendTopicViewModel @Inject constructor(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                if (_uiState.value.topicId != cleanId) return@launch
+                loadedTopicId = null
                 _uiState.update {
                     it.copy(
                         isLoading = false,
@@ -99,17 +116,23 @@ class AppendTopicViewModel @Inject constructor(
         _uiState.update { it.copy(content = content) }
     }
 
+    fun retryLastImageUpload() {
+        val pending = lastFailedUpload ?: return
+        uploadImage(pending.bytes, pending.fileName, pending.mimeType)
+    }
+
     fun uploadImage(bytes: ByteArray, fileName: String, mimeType: String) {
         if (bytes.isEmpty()) {
-            _events.tryEmit(AppendTopicUiEvent.ShowSnackbar("无法读取所选图片"))
+            _events.trySend(AppendTopicUiEvent.ShowSnackbar("无法读取所选图片"))
             return
         }
         if (bytes.size > MAX_IMAGE_BYTES) {
-            _events.tryEmit(AppendTopicUiEvent.ShowSnackbar("图片不能超过 10MB"))
+            _events.trySend(AppendTopicUiEvent.ShowSnackbar("图片不能超过 10MB"))
             return
         }
         if (_uiState.value.isUploadingImage) return
 
+        lastFailedUpload = null
         _uiState.update { it.copy(isUploadingImage = true) }
         viewModelScope.launch {
             try {
@@ -127,14 +150,17 @@ class AppendTopicViewModel @Inject constructor(
                         content = appended,
                     )
                 }
-                _events.tryEmit(AppendTopicUiEvent.ShowSnackbar("图片上传成功"))
+                _events.trySend(AppendTopicUiEvent.ShowSnackbar("图片上传成功"))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                lastFailedUpload = PendingUpload(bytes, fileName, mimeType)
                 _uiState.update { it.copy(isUploadingImage = false) }
-                _events.tryEmit(
+                _events.trySend(
                     AppendTopicUiEvent.ShowSnackbar(
-                        e.message?.takeIf { it.isNotBlank() } ?: "图片上传失败",
+                        message = e.message?.takeIf { it.isNotBlank() } ?: "图片上传失败",
+                        actionLabel = "重试",
+                        isRetryUpload = true,
                     ),
                 )
             }
@@ -144,12 +170,12 @@ class AppendTopicViewModel @Inject constructor(
     fun submitAppend() {
         val state = _uiState.value
         if (state.once.isBlank()) {
-            _events.tryEmit(AppendTopicUiEvent.ShowSnackbar("缺少操作凭证，请刷新重试"))
+            _events.trySend(AppendTopicUiEvent.ShowSnackbar("缺少操作凭证，请刷新重试"))
             return
         }
         val content = state.content.trim()
         if (content.isEmpty()) {
-            _events.tryEmit(AppendTopicUiEvent.ShowSnackbar("附言内容不能为空"))
+            _events.trySend(AppendTopicUiEvent.ShowSnackbar("附言内容不能为空"))
             return
         }
         if (state.isSubmitting) return
@@ -173,17 +199,17 @@ class AppendTopicViewModel @Inject constructor(
                             once = result.actionState.once.ifBlank { it.once },
                         )
                     }
-                    _events.tryEmit(AppendTopicUiEvent.ShowSnackbar(problem))
+                    _events.trySend(AppendTopicUiEvent.ShowSnackbar(problem))
                     return@launch
                 }
 
                 _uiState.update { it.copy(isSubmitting = false) }
-                _events.tryEmit(AppendTopicUiEvent.Appended(state.topicId))
+                _events.trySend(AppendTopicUiEvent.Appended(state.topicId))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 _uiState.update { it.copy(isSubmitting = false) }
-                _events.tryEmit(
+                _events.trySend(
                     AppendTopicUiEvent.ShowSnackbar(
                         e.message?.takeIf { it.isNotBlank() } ?: "添加附言失败",
                     ),

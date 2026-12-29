@@ -1,5 +1,7 @@
 package me.ghui.v2er.v3.core.network.v2ex
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -35,23 +37,25 @@ class V2exJsonService(
 
     suspend fun fetchDailyHot(): List<DailyHotItem> {
         val (body, _) = getJson("$baseUrl/api/topics/hot.json")
-        val dtos = json.decodeFromString<List<DailyHotDto>>(body)
-        return dtos.map { dto ->
-            DailyHotItem(
-                id = dto.id.toString(),
-                title = dto.title,
-                url = dto.url,
-                content = dto.content,
-                replyCount = dto.replies,
-                createdEpochSeconds = dto.created,
-                authorId = dto.member?.id?.toString().orEmpty(),
-                authorName = dto.member?.username.orEmpty(),
-                authorAvatar = ParserUtils.normalizeAvatar(dto.member?.avatarLarge),
-                nodeId = dto.node?.id?.toString().orEmpty(),
-                nodeName = dto.node?.name.orEmpty(),
-                nodeTitle = dto.node?.title.orEmpty(),
-                nodeAvatar = ParserUtils.normalizeAvatar(dto.node?.avatarLarge),
-            )
+        return parseJson {
+            val dtos = json.decodeFromString<List<DailyHotDto>>(body)
+            dtos.map { dto ->
+                DailyHotItem(
+                    id = dto.id.toString(),
+                    title = dto.title,
+                    url = dto.url,
+                    content = dto.content,
+                    replyCount = dto.replies,
+                    createdEpochSeconds = dto.created,
+                    authorId = dto.member?.id?.toString().orEmpty(),
+                    authorName = dto.member?.username.orEmpty(),
+                    authorAvatar = ParserUtils.normalizeAvatar(dto.member?.avatarLarge),
+                    nodeId = dto.node?.id?.toString().orEmpty(),
+                    nodeName = dto.node?.name.orEmpty(),
+                    nodeTitle = dto.node?.title.orEmpty(),
+                    nodeAvatar = ParserUtils.normalizeAvatar(dto.node?.avatarLarge),
+                )
+            }
         }
     }
 
@@ -60,20 +64,21 @@ class V2exJsonService(
             .addQueryParameter("name", nodeName)
             .build()
         val (body, _) = getJson(url.toString())
-        val dto = json.decodeFromString<NodeDetailDto>(body)
-        return dto.toModel()
+        return parseJson { json.decodeFromString<NodeDetailDto>(body).toModel() }
     }
 
     suspend fun fetchAllNodeOptions(): List<NodeOption> {
         val (body, _) = getJson("$baseUrl/api/nodes/s2.json")
-        val dtos = json.decodeFromString<List<NodeOptionDto>>(body)
-        return dtos.map { dto ->
-            NodeOption(
-                id = dto.id,
-                text = dto.text,
-                topicsCount = dto.topics,
-                isHot = false,
-            )
+        return parseJson {
+            val dtos = json.decodeFromString<List<NodeOptionDto>>(body)
+            dtos.map { dto ->
+                NodeOption(
+                    id = dto.id,
+                    text = dto.text,
+                    topicsCount = dto.topics,
+                    isHot = false,
+                )
+            }
         }
     }
 
@@ -82,19 +87,21 @@ class V2exJsonService(
             .addQueryParameter("username", username)
             .build()
         val (body, _) = getJson(url.toString())
-        val dto = json.decodeFromString<MemberDto>(body)
-        return UserProfile(
-            username = dto.username.ifEmpty { username },
-            avatar = ParserUtils.normalizeAvatar(dto.avatarLarge),
-            userId = dto.id.toString(),
-            website = dto.website,
-            twitter = dto.twitter,
-            github = dto.github,
-            location = dto.location,
-            tagline = dto.tagline,
-            bio = dto.bio,
-            createdEpochSeconds = dto.created,
-        )
+        return parseJson {
+            val dto = json.decodeFromString<MemberDto>(body)
+            UserProfile(
+                username = dto.username.ifEmpty { username },
+                avatar = ParserUtils.normalizeAvatar(dto.avatarLarge),
+                userId = dto.id.toString(),
+                website = dto.website,
+                twitter = dto.twitter,
+                github = dto.github,
+                location = dto.location,
+                tagline = dto.tagline,
+                bio = dto.bio,
+                createdEpochSeconds = dto.created,
+            )
+        }
     }
 
     // --- Optional V2EX API v2 Bearer Token Endpoints ---
@@ -104,8 +111,10 @@ class V2exJsonService(
     suspend fun fetchNodeV2(nodeName: String, tokenOverride: String? = null): NodeDetail {
         val token = requireBearerToken(tokenOverride)
         val (body, _) = getJson("$baseUrl/api/v2/nodes/$nodeName", bearerToken = token)
-        val envelope = json.decodeFromString<ApiV2Envelope<NodeDetailDto>>(body)
-        return requireNotNull(envelope.result) { envelope.message.ifEmpty { "Empty API v2 node result" } }.toModel()
+        return parseJson {
+            val envelope = json.decodeFromString<ApiV2Envelope<NodeDetailDto>>(body)
+            requireNotNull(envelope.result) { envelope.message.ifEmpty { "Empty API v2 node result" } }.toModel()
+        }
     }
 
     suspend fun fetchNodeTopicsV2(
@@ -118,40 +127,44 @@ class V2exJsonService(
             .addQueryParameter("p", page.coerceAtLeast(1).toString())
             .build()
         val (body, _) = getJson(url.toString(), bearerToken = token)
-        val envelope = json.decodeFromString<ApiV2Envelope<List<ApiV2TopicDto>>>(body)
-        return envelope.result.orEmpty().map { dto ->
-            TopicSummary(
-                id = dto.id.toString(),
-                title = dto.title,
-                authorName = dto.member?.username.orEmpty(),
-                authorAvatar = ParserUtils.normalizeAvatar(dto.member?.avatar),
-                nodeName = dto.node?.name ?: nodeName,
-                nodeTitle = dto.node?.title ?: nodeName,
-                replyCount = dto.replies,
-                lastReplyTime = dto.lastModified.toString(),
-                lastReplyAuthor = dto.lastReplyBy,
-                topicUrl = dto.url.ifEmpty { "$baseUrl/t/${dto.id}" },
-            )
+        return parseJson {
+            val envelope = json.decodeFromString<ApiV2Envelope<List<ApiV2TopicDto>>>(body)
+            envelope.result.orEmpty().map { dto ->
+                TopicSummary(
+                    id = dto.id.toString(),
+                    title = dto.title,
+                    authorName = dto.member?.username.orEmpty(),
+                    authorAvatar = ParserUtils.normalizeAvatar(dto.member?.avatar),
+                    nodeName = dto.node?.name ?: nodeName,
+                    nodeTitle = dto.node?.title ?: nodeName,
+                    replyCount = dto.replies,
+                    lastReplyTime = dto.lastModified.toString(),
+                    lastReplyAuthor = dto.lastReplyBy,
+                    topicUrl = dto.url.ifEmpty { "$baseUrl/t/${dto.id}" },
+                )
+            }
         }
     }
 
     suspend fun fetchTopicV2(topicId: String, tokenOverride: String? = null): TopicDetail {
         val token = requireBearerToken(tokenOverride)
         val (body, _) = getJson("$baseUrl/api/v2/topics/$topicId", bearerToken = token)
-        val envelope = json.decodeFromString<ApiV2Envelope<ApiV2TopicDto>>(body)
-        val dto = requireNotNull(envelope.result) { envelope.message.ifEmpty { "Empty API v2 topic result" } }
-        return TopicDetail(
-            id = dto.id.toString(),
-            title = dto.title,
-            contentHtml = dto.contentRendered.ifEmpty { dto.content },
-            authorName = dto.member?.username.orEmpty(),
-            authorAvatar = ParserUtils.normalizeAvatar(dto.member?.avatar),
-            nodeName = dto.node?.name.orEmpty(),
-            nodeTitle = dto.node?.title.orEmpty(),
-            createdTime = dto.created.toString(),
-            replyCount = dto.replies,
-            topicUrl = dto.url.ifEmpty { "$baseUrl/t/${dto.id}" },
-        )
+        return parseJson {
+            val envelope = json.decodeFromString<ApiV2Envelope<ApiV2TopicDto>>(body)
+            val dto = requireNotNull(envelope.result) { envelope.message.ifEmpty { "Empty API v2 topic result" } }
+            TopicDetail(
+                id = dto.id.toString(),
+                title = dto.title,
+                contentHtml = dto.contentRendered.ifEmpty { dto.content },
+                authorName = dto.member?.username.orEmpty(),
+                authorAvatar = ParserUtils.normalizeAvatar(dto.member?.avatar),
+                nodeName = dto.node?.name.orEmpty(),
+                nodeTitle = dto.node?.title.orEmpty(),
+                createdTime = dto.created.toString(),
+                replyCount = dto.replies,
+                topicUrl = dto.url.ifEmpty { "$baseUrl/t/${dto.id}" },
+            )
+        }
     }
 
     suspend fun fetchTopicRepliesV2(
@@ -164,17 +177,19 @@ class V2exJsonService(
             .addQueryParameter("p", page.coerceAtLeast(1).toString())
             .build()
         val (body, _) = getJson(url.toString(), bearerToken = token)
-        val envelope = json.decodeFromString<ApiV2Envelope<List<ApiV2ReplyDto>>>(body)
-        val baseFloor = (page.coerceAtLeast(1) - 1) * 100
-        return envelope.result.orEmpty().mapIndexed { index, dto ->
-            TopicReply(
-                id = dto.id.toString(),
-                floor = baseFloor + index + 1,
-                authorName = dto.member?.username.orEmpty(),
-                authorAvatar = ParserUtils.normalizeAvatar(dto.member?.avatar),
-                contentHtml = dto.contentRendered.ifEmpty { dto.content },
-                time = dto.created.toString(),
-            )
+        return parseJson {
+            val envelope = json.decodeFromString<ApiV2Envelope<List<ApiV2ReplyDto>>>(body)
+            val baseFloor = (page.coerceAtLeast(1) - 1) * 100
+            envelope.result.orEmpty().mapIndexed { index, dto ->
+                TopicReply(
+                    id = dto.id.toString(),
+                    floor = baseFloor + index + 1,
+                    authorName = dto.member?.username.orEmpty(),
+                    authorAvatar = ParserUtils.normalizeAvatar(dto.member?.avatar),
+                    contentHtml = dto.contentRendered.ifEmpty { dto.content },
+                    time = dto.created.toString(),
+                )
+            }
         }
     }
 
@@ -187,35 +202,40 @@ class V2exJsonService(
             .addQueryParameter("p", page.coerceAtLeast(1).toString())
             .build()
         val (body, _) = getJson(url.toString(), bearerToken = token)
-        val envelope = json.decodeFromString<ApiV2Envelope<List<ApiV2NotificationDto>>>(body)
-        val items = envelope.result.orEmpty().map { dto ->
-            val fragment = Jsoup.parseBodyFragment(dto.text)
-            val topicAnchor = fragment.selectFirst("a[href*=/t/]")
-            val rawLink = topicAnchor?.attr("href").orEmpty()
-            val topicId = ParserUtils.extractTopicId(rawLink)
-            val topicLink = if (rawLink.isNotEmpty()) {
-                ParserUtils.normalizeUrl(rawLink)
-            } else {
-                ""
+        return parseJson {
+            val envelope = json.decodeFromString<ApiV2Envelope<List<ApiV2NotificationDto>>>(body)
+            val items = envelope.result.orEmpty().map { dto ->
+                val fragment = Jsoup.parseBodyFragment(dto.text)
+                val topicAnchor = fragment.selectFirst("a[href*=/t/]")
+                val rawLink = topicAnchor?.attr("href").orEmpty()
+                val topicId = ParserUtils.extractTopicId(rawLink)
+                val topicLink = if (rawLink.isNotEmpty()) {
+                    ParserUtils.normalizeUrl(rawLink)
+                } else {
+                    ""
+                }
+                NotificationItem(
+                    id = dto.id.toString(),
+                    senderName = dto.member?.username.orEmpty(),
+                    senderAvatar = ParserUtils.normalizeAvatar(dto.member?.avatar),
+                    title = fragment.text().ifEmpty { dto.text },
+                    topicLink = topicLink,
+                    topicId = topicId,
+                    contentHtml = dto.payloadRendered.ifEmpty { dto.payload },
+                    time = dto.created.toString(),
+                )
             }
-            NotificationItem(
-                id = dto.id.toString(),
-                senderName = dto.member?.username.orEmpty(),
-                senderAvatar = ParserUtils.normalizeAvatar(dto.member?.avatar),
-                title = fragment.text().ifEmpty { dto.text },
-                topicLink = topicLink,
-                topicId = topicId,
-                contentHtml = dto.payloadRendered.ifEmpty { dto.payload },
-                time = dto.created.toString(),
+            NotificationPage(
+                items = items,
+                totalCount = items.size,
+                page = page,
+                hasMore = items.size >= 20,
             )
         }
-        return NotificationPage(
-            items = items,
-            totalCount = items.size,
-            page = page,
-            hasMore = items.size >= 20,
-        )
     }
+
+    private suspend inline fun <T> parseJson(crossinline block: () -> T): T =
+        withContext(Dispatchers.Default) { block() }
 
     private fun requireBearerToken(override: String?): String {
         val token = override?.trim().takeIf { !it.isNullOrEmpty() }

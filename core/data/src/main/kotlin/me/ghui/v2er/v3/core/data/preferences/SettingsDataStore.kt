@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import me.ghui.v2er.v3.core.model.AppSettings
 import me.ghui.v2er.v3.core.model.DarkModeConfig
@@ -39,27 +40,31 @@ class SettingsDataStore(
             networkExitConfig = readNetworkExitConfig(prefs),
             defaultHomeTab = HomeTab.fromKey(prefs[KEY_DEFAULT_HOME_TAB]),
         )
-    }
+    }.distinctUntilChanged()
 
-    val darkModeConfig: Flow<DarkModeConfig> = dataStore.data.map(::readDarkModeConfig)
+    val darkModeConfig: Flow<DarkModeConfig> = dataStore.data
+        .map(::readDarkModeConfig)
+        .distinctUntilChanged()
 
-    val networkExitConfig: Flow<NetworkExitConfig> = dataStore.data.map(::readNetworkExitConfig)
+    val networkExitConfig: Flow<NetworkExitConfig> = dataStore.data
+        .map(::readNetworkExitConfig)
+        .distinctUntilChanged()
 
-    val lastSelectTab: Flow<HomeTab> = dataStore.data.map { prefs ->
-        HomeTab.fromKey(prefs[KEY_LAST_SELECT_TAB])
-    }
+    val lastSelectTab: Flow<HomeTab> = dataStore.data
+        .map { prefs -> HomeTab.fromKey(prefs[KEY_LAST_SELECT_TAB]) }
+        .distinctUntilChanged()
 
-    val xnaSubTab: Flow<Int> = dataStore.data.map { prefs ->
-        prefs[KEY_XNA_SUB_TAB] ?: 0
-    }
+    val xnaSubTab: Flow<Int> = dataStore.data
+        .map { prefs -> prefs[KEY_XNA_SUB_TAB] ?: 0 }
+        .distinctUntilChanged()
 
-    val starSubTab: Flow<Int> = dataStore.data.map { prefs ->
-        prefs[KEY_STAR_SUB_TAB] ?: 0
-    }
+    val starSubTab: Flow<Int> = dataStore.data
+        .map { prefs -> prefs[KEY_STAR_SUB_TAB] ?: 0 }
+        .distinctUntilChanged()
 
-    val dynamicShortcutVersion: Flow<Int> = dataStore.data.map { prefs ->
-        prefs[KEY_DYNAMIC_SHORTCUT_VERSION] ?: 0
-    }
+    val dynamicShortcutVersion: Flow<Int> = dataStore.data
+        .map { prefs -> prefs[KEY_DYNAMIC_SHORTCUT_VERSION] ?: 0 }
+        .distinctUntilChanged()
 
     suspend fun setThemeStyle(style: ThemeStyle) {
         dataStore.edit { it[KEY_THEME_STYLE] = style.name }

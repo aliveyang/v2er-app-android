@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.pm.ShortcutInfo
 import android.content.pm.ShortcutManager
 import android.graphics.drawable.Icon
+import android.util.Log
 import androidx.core.net.toUri
 import coil3.ImageLoader
 import coil3.PlatformContext
@@ -22,7 +23,9 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import me.ghui.v2er.v3.core.data.repository.SettingsRepository
+import me.ghui.v2er.v3.core.model.suspendRunCatching
 import me.ghui.v2er.v3.core.network.client.ImageClient
+import me.ghui.v2er.v3.core.network.client.V2erCookieJar
 import me.ghui.v2er.v3.navigation.DeepLinkParser
 import okhttp3.OkHttpClient
 import javax.inject.Inject
@@ -37,10 +40,17 @@ class V2erApp : Application(), SingletonImageLoader.Factory {
     @Inject
     lateinit var settingsRepository: SettingsRepository
 
+    @Inject
+    lateinit var cookieJar: V2erCookieJar
+
     private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onCreate() {
         super.onCreate()
+        applicationScope.launch {
+            suspendRunCatching { cookieJar.syncFromWebView() }
+                .onFailure { Log.w(TAG, "Failed to warm up WebView cookies", it) }
+        }
         registerDynamicShortcutsIfNeeded()
     }
 
@@ -67,11 +77,11 @@ class V2erApp : Application(), SingletonImageLoader.Factory {
 
     private fun registerDynamicShortcutsIfNeeded() {
         applicationScope.launch {
-            runCatching {
-                val shortcutManager = getSystemService(ShortcutManager::class.java) ?: return@runCatching
+            suspendRunCatching {
+                val shortcutManager = getSystemService(ShortcutManager::class.java) ?: return@suspendRunCatching
                 val currentVersion = settingsRepository.dynamicShortcutVersion.first()
                 if (currentVersion >= DYNAMIC_SHORTCUT_VERSION && shortcutManager.dynamicShortcuts.size == 3) {
-                    return@runCatching
+                    return@suspendRunCatching
                 }
 
                 val shortcuts = listOf(
@@ -100,6 +110,8 @@ class V2erApp : Application(), SingletonImageLoader.Factory {
 
                 shortcutManager.dynamicShortcuts = shortcuts
                 settingsRepository.setDynamicShortcutVersion(DYNAMIC_SHORTCUT_VERSION)
+            }.onFailure { error ->
+                Log.w(TAG, "Failed to register dynamic shortcuts", error)
             }
         }
     }
@@ -121,6 +133,7 @@ class V2erApp : Application(), SingletonImageLoader.Factory {
     }
 
     private companion object {
+        const val TAG = "V2erApp"
         const val DYNAMIC_SHORTCUT_VERSION = 1
         const val COIL_DISK_CACHE_DIR = "coil_image_cache"
         const val COIL_DISK_CACHE_MAX_BYTES = 128L * 1024 * 1024

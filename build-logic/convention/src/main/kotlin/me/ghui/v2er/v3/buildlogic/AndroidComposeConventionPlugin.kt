@@ -5,7 +5,9 @@ import com.android.build.api.dsl.CommonExtension
 import com.android.build.api.dsl.LibraryExtension
 import org.gradle.api.Plugin
 import org.gradle.api.Project
+import org.gradle.kotlin.dsl.configure
 import org.gradle.kotlin.dsl.dependencies
+import org.jetbrains.kotlin.compose.compiler.gradle.ComposeCompilerGradlePluginExtension
 
 class AndroidComposeConventionPlugin : Plugin<Project> {
     override fun apply(target: Project) {
@@ -20,6 +22,13 @@ class AndroidComposeConventionPlugin : Plugin<Project> {
             commonExtension.apply {
                 buildFeatures {
                     compose = true
+                }
+            }
+
+            extensions.configure<ComposeCompilerGradlePluginExtension> {
+                val stabilityConfig = rootProject.layout.projectDirectory.file("compose_compiler_config.conf")
+                if (stabilityConfig.asFile.exists()) {
+                    stabilityConfigurationFiles.add(stabilityConfig)
                 }
             }
 

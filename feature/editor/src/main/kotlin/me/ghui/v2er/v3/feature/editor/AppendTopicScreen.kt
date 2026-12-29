@@ -30,11 +30,14 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -79,6 +82,20 @@ fun AppendTopicScreen(
         }
     }
 
+    var showDiscardDialog by remember { mutableStateOf(false) }
+
+    val handleBack: () -> Unit = {
+        if (uiState.content.isNotBlank() && !uiState.isSubmitting) {
+            showDiscardDialog = true
+        } else {
+            onBack()
+        }
+    }
+
+    androidx.activity.compose.BackHandler(enabled = uiState.content.isNotBlank() && !uiState.isSubmitting) {
+        showDiscardDialog = true
+    }
+
     LaunchedEffect(topicId) {
         viewModel.load(topicId)
     }
@@ -87,13 +104,42 @@ fun AppendTopicScreen(
         viewModel.events.collect { event ->
             when (event) {
                 is AppendTopicUiEvent.ShowSnackbar -> {
-                    snackbarHostState.showSnackbar(event.message)
+                    val result = snackbarHostState.showSnackbar(
+                        message = event.message,
+                        actionLabel = event.actionLabel,
+                    )
+                    if (result == androidx.compose.material3.SnackbarResult.ActionPerformed && event.isRetryUpload) {
+                        viewModel.retryLastImageUpload()
+                    }
                 }
                 is AppendTopicUiEvent.Appended -> {
                     onAppended(event.topicId)
                 }
             }
         }
+    }
+
+    if (showDiscardDialog) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showDiscardDialog = false },
+            title = { Text("放弃编辑？") },
+            text = { Text("当前附言内容尚未发布，退出后将丢失已输入内容。") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDiscardDialog = false
+                        onBack()
+                    },
+                ) {
+                    Text("放弃")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDiscardDialog = false }) {
+                    Text("继续编辑")
+                }
+            },
+        )
     }
 
     Scaffold(
@@ -103,7 +149,7 @@ fun AppendTopicScreen(
             V2erTopBar(
                 title = "添加附言",
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
+                    IconButton(onClick = handleBack) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                             contentDescription = "返回",

@@ -4,15 +4,16 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import me.ghui.v2er.v3.core.data.repository.AuthRepository
@@ -20,6 +21,7 @@ import me.ghui.v2er.v3.core.data.repository.NodeRepository
 import me.ghui.v2er.v3.core.data.repository.SettingsRepository
 import me.ghui.v2er.v3.core.model.NodeDetail
 import me.ghui.v2er.v3.core.model.TopicSummary
+import me.ghui.v2er.v3.core.model.suspendRunCatching
 import javax.inject.Inject
 
 data class NodeTopicUiState(
@@ -59,10 +61,12 @@ class NodeTopicViewModel @Inject constructor(
     private val _uiState = MutableStateFlow(NodeTopicUiState())
     val uiState: StateFlow<NodeTopicUiState> = _uiState.asStateFlow()
 
-    private val _events = MutableSharedFlow<NodeTopicEvent>(extraBufferCapacity = 4)
-    val events: SharedFlow<NodeTopicEvent> = _events.asSharedFlow()
+    private val _events = Channel<NodeTopicEvent>(Channel.BUFFERED)
+    val events: Flow<NodeTopicEvent> = _events.receiveAsFlow()
 
     private var loadedNodeKey: String? = null
+    private var loadJob: Job? = null
+    private var loadMoreJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -89,18 +93,21 @@ class NodeTopicViewModel @Inject constructor(
         val key = "$normalizedName#$safePage"
         if (!force && loadedNodeKey == key) return
         loadedNodeKey = key
+        loadJob?.cancel()
+        loadMoreJob?.cancel()
 
-        viewModelScope.launch {
+        loadJob = viewModelScope.launch {
             _uiState.update {
                 it.copy(
                     nodeName = normalizedName,
                     isInitialLoading = it.topics.isEmpty() || it.nodeName != normalizedName,
                     isRefreshing = it.topics.isNotEmpty() && it.nodeName == normalizedName,
+                    isLoadingMore = false,
                     errorMessage = null,
                     loadMoreErrorMessage = null,
                 )
             }
-            fetchNodeAndTopics(nodeName = normalizedName, page = safePage, isRefresh = false)
+            fetchNodeAndTopics(nodeName = normalizedName, page = safePage, isRefresh = force)
         }
     }
 
@@ -108,11 +115,14 @@ class NodeTopicViewModel @Inject constructor(
         val nodeName = _uiState.value.nodeName
         if (nodeName.isBlank()) return
         if (_uiState.value.isRefreshing) return
+        loadJob?.cancel()
+        loadMoreJob?.cancel()
 
-        viewModelScope.launch {
+        loadJob = viewModelScope.launch {
             _uiState.update {
                 it.copy(
                     isRefreshing = true,
+                    isLoadingMore = false,
                     errorMessage = null,
                     loadMoreErrorMessage = null,
                 )
@@ -132,11 +142,14 @@ class NodeTopicViewModel @Inject constructor(
             return
         }
 
+        val requestNodeName = current.nodeName
         val nextPage = current.currentPage + 1
-        viewModelScope.launch {
+        loadMoreJob?.cancel()
+        loadMoreJob = viewModelScope.launch {
             _uiState.update { it.copy(isLoadingMore = true, loadMoreErrorMessage = null) }
             try {
-                val pageResult = nodeRepository.getNodeTopics(current.nodeName, nextPage)
+                val pageResult = nodeRepository.getNodeTopics(requestNodeName, nextPage)
+                if (_uiState.value.nodeName != requestNodeName) return@launch
                 val nodeTitle = _uiState.value.nodeDetail?.title.orEmpty()
                 val enriched = enrichTopics(pageResult.items, nodeTitle)
                 _uiState.update { state ->
@@ -155,6 +168,7 @@ class NodeTopicViewModel @Inject constructor(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                if (_uiState.value.nodeName != requestNodeName) return@launch
                 _uiState.update {
                     it.copy(
                         isLoadingMore = false,
@@ -168,13 +182,13 @@ class NodeTopicViewModel @Inject constructor(
     fun toggleStar() {
         val current = _uiState.value
         if (!current.isLoggedIn) {
-            _events.tryEmit(NodeTopicEvent.RequireLogin)
+            _events.trySend(NodeTopicEvent.RequireLogin)
             return
         }
         if (current.isMutating) return
         val favoriteUrl = current.favoriteUrl
         if (favoriteUrl.isNullOrBlank()) {
-            _events.tryEmit(NodeTopicEvent.ShowMessage("当前无法操作收藏，请下拉刷新重试"))
+            _events.trySend(NodeTopicEvent.ShowMessage("当前无法操作收藏，请下拉刷新重试"))
             return
         }
 
@@ -195,11 +209,11 @@ class NodeTopicViewModel @Inject constructor(
                             isMutating = false,
                         )
                     }
-                    _events.tryEmit(
+                    _events.trySend(
                         NodeTopicEvent.ShowMessage(if (!wasStarred) "已收藏节点" else "已取消收藏"),
                     )
                     // Quietly refresh page 1 to keep favoriteUrl & once accurate
-                    runCatching { nodeRepository.getNodeTopics(current.nodeName, 1) }
+                    suspendRunCatching { nodeRepository.getNodeTopics(current.nodeName, 1, forceRefresh = true) }
                         .onSuccess { refreshed ->
                             _uiState.update { state ->
                                 state.copy(
@@ -211,13 +225,13 @@ class NodeTopicViewModel @Inject constructor(
                         }
                 } else {
                     _uiState.update { it.copy(isMutating = false) }
-                    _events.tryEmit(NodeTopicEvent.ShowMessage("操作失败，请稍后重试"))
+                    _events.trySend(NodeTopicEvent.ShowMessage("操作失败，请稍后重试"))
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 _uiState.update { it.copy(isMutating = false) }
-                _events.tryEmit(
+                _events.trySend(
                     NodeTopicEvent.ShowMessage(e.message?.ifBlank { null } ?: "操作失败，请稍后重试"),
                 )
             }
@@ -227,7 +241,7 @@ class NodeTopicViewModel @Inject constructor(
     fun toggleIgnore() {
         val current = _uiState.value
         if (!current.isLoggedIn) {
-            _events.tryEmit(NodeTopicEvent.RequireLogin)
+            _events.trySend(NodeTopicEvent.RequireLogin)
             return
         }
         if (current.isMutating) return
@@ -235,7 +249,7 @@ class NodeTopicViewModel @Inject constructor(
         val nodeId = current.nodeDetail?.id?.takeIf { it > 0 }?.toString()
         val once = current.once?.takeIf { it.isNotBlank() }
         if (nodeId == null || once == null) {
-            _events.tryEmit(NodeTopicEvent.ShowMessage("缺少节点操作凭证，请下拉刷新重试"))
+            _events.trySend(NodeTopicEvent.ShowMessage("缺少节点操作凭证，请下拉刷新重试"))
             return
         }
 
@@ -264,14 +278,14 @@ class NodeTopicViewModel @Inject constructor(
                         isMutating = false,
                     )
                 }
-                _events.tryEmit(
+                _events.trySend(
                     NodeTopicEvent.ShowMessage(if (!wasIgnored) "已忽略该节点" else "已取消忽略该节点"),
                 )
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 _uiState.update { it.copy(isMutating = false) }
-                _events.tryEmit(
+                _events.trySend(
                     NodeTopicEvent.ShowMessage(e.message?.ifBlank { null } ?: "忽略操作失败"),
                 )
             }
@@ -286,13 +300,14 @@ class NodeTopicViewModel @Inject constructor(
         try {
             val (detail, topicPage) = coroutineScope {
                 val detailDeferred = async {
-                    runCatching { nodeRepository.getNodeDetail(nodeName) }.getOrNull()
+                    suspendRunCatching { nodeRepository.getNodeDetail(nodeName, forceRefresh = isRefresh) }.getOrNull()
                 }
                 val topicsDeferred = async {
-                    nodeRepository.getNodeTopics(nodeName, page)
+                    nodeRepository.getNodeTopics(nodeName, page, forceRefresh = isRefresh)
                 }
                 detailDeferred.await() to topicsDeferred.await()
             }
+            if (_uiState.value.nodeName != nodeName) return
 
             val resolvedDetail = detail ?: _uiState.value.nodeDetail
             val nodeTitle = resolvedDetail?.title.orEmpty()
@@ -320,6 +335,8 @@ class NodeTopicViewModel @Inject constructor(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            if (_uiState.value.nodeName != nodeName) return
+            loadedNodeKey = null
             val message = e.message?.ifBlank { null } ?: "加载节点失败，请稍后重试"
             val hasExisting = _uiState.value.topics.isNotEmpty()
             _uiState.update { state ->
@@ -330,7 +347,7 @@ class NodeTopicViewModel @Inject constructor(
                 )
             }
             if (isRefresh && hasExisting) {
-                _events.tryEmit(NodeTopicEvent.ShowMessage(message))
+                _events.trySend(NodeTopicEvent.ShowMessage(message))
             }
         }
     }

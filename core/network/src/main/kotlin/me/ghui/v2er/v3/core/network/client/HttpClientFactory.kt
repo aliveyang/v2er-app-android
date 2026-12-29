@@ -3,7 +3,11 @@ package me.ghui.v2er.v3.core.network.client
 import me.ghui.v2er.v3.core.model.NetworkExitConfig
 import me.ghui.v2er.v3.core.model.ProxyType
 import okhttp3.ConnectionPool
+import okhttp3.Cookie
+import okhttp3.CookieJar
+import okhttp3.Dispatcher
 import okhttp3.Dns
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
@@ -101,6 +105,21 @@ class HttpClientFactory(
         }
     }
 
+    private val captchaOnlyCookieJar: CookieJar = object : CookieJar {
+        override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
+            if (url.encodedPath.contains("_captcha")) {
+                cookieJar.saveFromResponse(url, cookies)
+            }
+        }
+
+        override fun loadForRequest(url: HttpUrl): List<Cookie> =
+            if (url.encodedPath.contains("_captcha")) {
+                cookieJar.loadForRequest(url)
+            } else {
+                emptyList()
+            }
+    }
+
     val apiClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .connectTimeout(API_CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
@@ -111,7 +130,7 @@ class HttpClientFactory(
             .cookieJar(cookieJar)
             .proxySelector(dynamicProxySelector)
             .dns(dynamicDns)
-            .retryOnConnectionFailure(false)
+            .retryOnConnectionFailure(true)
             .followRedirects(false)
             .followSslRedirects(false)
             .addInterceptor(SiteRequestInterceptor(configProvider))
@@ -128,10 +147,12 @@ class HttpClientFactory(
             .readTimeout(IMAGE_READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             .writeTimeout(IMAGE_WRITE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             .callTimeout(IMAGE_CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-            .cookieJar(cookieJar)
+            .connectionPool(ConnectionPool(10, 5, TimeUnit.MINUTES))
+            .dispatcher(Dispatcher().apply { maxRequestsPerHost = 8 })
+            .cookieJar(captchaOnlyCookieJar)
             .proxySelector(dynamicProxySelector)
             .dns(dynamicDns)
-            .retryOnConnectionFailure(false)
+            .retryOnConnectionFailure(true)
             .followRedirects(false)
             .followSslRedirects(false)
             .addInterceptor(SiteRequestInterceptor(configProvider))
@@ -146,7 +167,7 @@ class HttpClientFactory(
             .writeTimeout(UPLOAD_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             .proxySelector(dynamicProxySelector)
             .dns(dynamicDns)
-            .retryOnConnectionFailure(false)
+            .retryOnConnectionFailure(true)
             .apply {
                 createLoggingInterceptor(HttpLoggingInterceptor.Level.BASIC)?.let { addInterceptor(it) }
             }

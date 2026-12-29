@@ -222,9 +222,9 @@ private class FakeEditorRepo : EditorRepository {
 
 private class FakeNodeRepo : NodeRepository {
     var nodes: List<NodeOption> = emptyList()
-    override suspend fun getNodeDetail(nodeName: String): NodeDetail = NodeDetail(name = nodeName)
-    override suspend fun getNodeTopics(nodeName: String, page: Int): NodeTopicPage = NodeTopicPage(nodeName = nodeName)
-    override suspend fun getAllNodes(): List<NodeOption> = nodes
+    override suspend fun getNodeDetail(nodeName: String, forceRefresh: Boolean): NodeDetail = NodeDetail(name = nodeName)
+    override suspend fun getNodeTopics(nodeName: String, page: Int, forceRefresh: Boolean): NodeTopicPage = NodeTopicPage(nodeName = nodeName)
+    override suspend fun getAllNodes(forceRefresh: Boolean): List<NodeOption> = nodes
     override suspend fun starNode(url: String, referer: String): Boolean = true
     override suspend fun ignoreNode(nodeId: String, once: String, nodeName: String): NodeTopicPage =
         NodeTopicPage(nodeName = nodeName)

@@ -1,10 +1,16 @@
 package me.ghui.v2er.v3.core.data.repository
 
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import me.ghui.v2er.v3.core.data.cache.CacheEpochManager
+import me.ghui.v2er.v3.core.data.cache.DiskSnapshotCache
+import me.ghui.v2er.v3.core.data.cache.FeedMemoryCache
 import me.ghui.v2er.v3.core.data.cache.TopicMemoryCache
+import me.ghui.v2er.v3.core.data.preferences.HistoryDataStore
 import me.ghui.v2er.v3.core.model.NetworkExitConfig
+import java.io.File
+import java.nio.file.Files
 import me.ghui.v2er.v3.core.network.client.NetworkConfigProvider
 import me.ghui.v2er.v3.core.network.v2ex.V2exHtmlService
 import me.ghui.v2er.v3.core.network.v2ex.V2exJsonService
@@ -73,11 +79,20 @@ class TopicRepositoryTest {
         )
         val epochManager = CacheEpochManager()
         val topicCache = TopicMemoryCache(epochManager)
+        val feedCache = FeedMemoryCache(epochManager)
+        val tempDir = Files.createTempDirectory("topic_repo_test").toFile()
+        val diskCache = DiskSnapshotCache(tempDir, json)
+        val historyStore = HistoryDataStore(
+            dataStore = PreferenceDataStoreFactory.create(produceFile = { File(tempDir, "history.preferences_pb") }),
+            json = json,
+        )
         val repository = DefaultTopicRepository(
             htmlService = htmlService,
             jsonService = jsonService,
-            apiClient = client,
             topicMemoryCache = topicCache,
+            feedMemoryCache = feedCache,
+            diskSnapshotCache = diskCache,
+            historyDataStore = historyStore,
             cacheEpochManager = epochManager,
         )
 
@@ -137,11 +152,20 @@ class TopicRepositoryTest {
         )
         val epochManager = CacheEpochManager()
         val topicCache = TopicMemoryCache(epochManager)
+        val feedCache = FeedMemoryCache(epochManager)
+        val tempDir = Files.createTempDirectory("topic_repo_test").toFile()
+        val diskCache = DiskSnapshotCache(tempDir, json)
+        val historyStore = HistoryDataStore(
+            dataStore = PreferenceDataStoreFactory.create(produceFile = { File(tempDir, "history.preferences_pb") }),
+            json = json,
+        )
         val repository = DefaultTopicRepository(
             htmlService = htmlService,
             jsonService = jsonService,
-            apiClient = client,
             topicMemoryCache = topicCache,
+            feedMemoryCache = feedCache,
+            diskSnapshotCache = diskCache,
+            historyDataStore = historyStore,
             cacheEpochManager = epochManager,
         )
 

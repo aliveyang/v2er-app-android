@@ -8,7 +8,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -18,6 +17,7 @@ import me.ghui.v2er.v3.core.data.repository.NotificationRepository
 import me.ghui.v2er.v3.core.data.repository.SettingsRepository
 import me.ghui.v2er.v3.core.model.DarkModeMode
 import me.ghui.v2er.v3.core.model.HomeTab
+import me.ghui.v2er.v3.core.model.suspendRunCatching
 import javax.inject.Inject
 
 @HiltViewModel
@@ -32,6 +32,15 @@ class HomeViewModel @Inject constructor(
     val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
 
     private var newsJob: Job? = null
+    private var newsLoadMoreJob: Job? = null
+    private var xnaJob: Job? = null
+    private var xnaLoadMoreJob: Job? = null
+    private var nodesNavJob: Job? = null
+    private var starredTopicsJob: Job? = null
+    private var starredTopicsLoadMoreJob: Job? = null
+    private var starredNodesJob: Job? = null
+
+    private var userSelectedHomeTab = false
     private var autoCheckInAttemptedForUser: String? = null
 
     init {
@@ -42,25 +51,38 @@ class HomeViewModel @Inject constructor(
 
     private fun observeStateFlows() {
         viewModelScope.launch {
-            combine(
-                authRepository.session,
-                settingsRepository.settings,
-                notificationRepository.unreadCount,
-            ) { session, settings, unreadCount ->
-                Triple(session, settings, unreadCount)
-            }.collect { (session, settings, unreadCount) ->
-                val prevUser = _uiState.value.session?.username
-                val newUser = session?.takeIf { it.isLoggedIn }?.username
-                _uiState.update { state ->
-                    state.copy(
-                        session = session,
-                        settings = settings,
-                        unreadCount = unreadCount,
-                    )
+            settingsRepository.settings.collect { settings ->
+                _uiState.update { it.copy(settings = settings) }
+                val activeUser = _uiState.value.session?.takeIf { it.isLoggedIn }?.username
+                if (activeUser != null && settings.autoCheckIn && autoCheckInAttemptedForUser != activeUser) {
+                    autoCheckInAttemptedForUser = activeUser
+                    performCheckIn(isAuto = true)
                 }
+            }
+        }
+
+        viewModelScope.launch {
+            notificationRepository.unreadCount
+                .collect { unreadCount ->
+                    _uiState.update { it.copy(unreadCount = unreadCount) }
+                }
+        }
+
+        viewModelScope.launch {
+            feedRepository.readTopicIds.collect { readIds ->
+                _uiState.update { it.copy(readTopicIds = readIds) }
+            }
+        }
+
+        viewModelScope.launch {
+            authRepository.session.collect { session ->
+                val prevUser = _uiState.value.session?.takeIf { it.isLoggedIn }?.username
+                val newUser = session?.takeIf { it.isLoggedIn }?.username
+                _uiState.update { it.copy(session = session) }
 
                 if (newUser != null && newUser != prevUser) {
-                    if (settings.autoCheckIn && autoCheckInAttemptedForUser != newUser) {
+                    val autoCheckIn = _uiState.value.settings.autoCheckIn
+                    if (autoCheckIn && autoCheckInAttemptedForUser != newUser) {
                         autoCheckInAttemptedForUser = newUser
                         performCheckIn(isAuto = true)
                     } else {
@@ -71,15 +93,15 @@ class HomeViewModel @Inject constructor(
                     }
                 } else if (newUser == null && prevUser != null) {
                     autoCheckInAttemptedForUser = null
+                    starredTopicsJob?.cancel()
+                    starredTopicsLoadMoreJob?.cancel()
+                    starredNodesJob?.cancel()
                     _uiState.update { state ->
                         state.copy(
                             checkInState = CheckInUiState(),
                             starState = StarTabState(subTab = state.starState.subTab),
                         )
                     }
-                } else if (newUser != null && settings.autoCheckIn && autoCheckInAttemptedForUser != newUser) {
-                    autoCheckInAttemptedForUser = newUser
-                    performCheckIn(isAuto = true)
                 }
             }
         }
@@ -101,16 +123,23 @@ class HomeViewModel @Inject constructor(
 
     private fun initializeFeed() {
         viewModelScope.launch {
-            val initialTab = runCatching { settingsRepository.lastSelectTab.first() }
+            val initialTab = suspendRunCatching { settingsRepository.lastSelectTab.first() }
                 .getOrDefault(HomeTab.ALL)
-            _uiState.update { it.copy(newsState = it.newsState.copy(selectedTab = initialTab)) }
+            if (userSelectedHomeTab) return@launch
+            _uiState.update { state ->
+                val initialNewsState = state.newsStatesByTab[initialTab] ?: NewsTabState(selectedTab = initialTab)
+                state.copy(
+                    newsState = initialNewsState.copy(selectedTab = initialTab),
+                    newsStatesByTab = state.newsStatesByTab + (initialTab to initialNewsState.copy(selectedTab = initialTab)),
+                )
+            }
             loadNews(tab = initialTab, page = 1, forceRefresh = false)
         }
     }
 
     private fun loadVshareVersion() {
         viewModelScope.launch {
-            runCatching { feedRepository.getVshareVersion() }
+            suspendRunCatching { feedRepository.getVshareVersion() }
                 .onSuccess { info ->
                     _uiState.update { it.copy(vshareVersion = info.version) }
                 }
@@ -142,18 +171,37 @@ class HomeViewModel @Inject constructor(
     }
 
     fun selectHomeTab(tab: HomeTab) {
-        if (_uiState.value.newsState.selectedTab == tab && _uiState.value.newsState.items.isNotEmpty()) {
+        userSelectedHomeTab = true
+        val currentState = _uiState.value
+        val previousTab = currentState.newsState.selectedTab
+        if (previousTab == tab && currentState.newsState.items.isNotEmpty()) {
             return
         }
-        _uiState.update {
-            it.copy(
-                newsState = NewsTabState(selectedTab = tab, isLoading = true),
+        newsJob?.cancel()
+        newsLoadMoreJob?.cancel()
+        val cleanedPrev = (currentState.newsStatesByTab[previousTab] ?: currentState.newsState).copy(
+            isLoading = false,
+            isRefreshing = false,
+            isLoadingMore = false,
+        )
+        val preserved = (currentState.newsStatesByTab[tab] ?: NewsTabState(selectedTab = tab)).copy(
+            selectedTab = tab,
+            isLoading = (currentState.newsStatesByTab[tab]?.items.isNullOrEmpty()),
+            isRefreshing = false,
+            isLoadingMore = false,
+        )
+        _uiState.update { state ->
+            state.copy(
+                newsState = preserved,
+                newsStatesByTab = state.newsStatesByTab + (previousTab to cleanedPrev) + (tab to preserved),
             )
         }
         viewModelScope.launch {
-            runCatching { settingsRepository.setLastSelectTab(tab) }
+            suspendRunCatching { settingsRepository.setLastSelectTab(tab) }
         }
-        loadNews(tab = tab, page = 1, forceRefresh = false)
+        if (preserved.items.isEmpty()) {
+            loadNews(tab = tab, page = 1, forceRefresh = false)
+        }
     }
 
     fun refreshNews() {
@@ -170,20 +218,44 @@ class HomeViewModel @Inject constructor(
     }
 
     private fun loadNews(tab: HomeTab, page: Int, forceRefresh: Boolean) {
-        newsJob?.cancel()
-        newsJob = viewModelScope.launch {
-            val isFirstPage = page <= 1
-            _uiState.update { state ->
-                val current = state.newsState
-                state.copy(
-                    newsState = current.copy(
-                        selectedTab = tab,
-                        isLoading = isFirstPage && current.items.isEmpty(),
-                        isRefreshing = isFirstPage && forceRefresh && current.items.isNotEmpty(),
-                        isLoadingMore = !isFirstPage,
-                        errorMessage = if (isFirstPage) null else current.errorMessage,
-                        loadMoreError = if (!isFirstPage) null else current.loadMoreError,
-                    ),
+        val isFirstPage = page <= 1
+        if (isFirstPage) {
+            newsJob?.cancel()
+            newsLoadMoreJob?.cancel()
+        } else {
+            newsLoadMoreJob?.cancel()
+        }
+
+        val job = viewModelScope.launch {
+            if (isFirstPage && !forceRefresh && _uiState.value.newsStatesByTab[tab]?.items.isNullOrEmpty()) {
+                val cached = suspendRunCatching { feedRepository.getCachedNewsPage(tab) }.getOrNull()
+                if (cached != null && cached.items.isNotEmpty()) {
+                    val canLoadMore = tab == HomeTab.ALL && cached.items.isNotEmpty()
+                    updateNewsStateForTab(tab) { current ->
+                        if (current.items.isEmpty()) {
+                            current.copy(
+                                selectedTab = tab,
+                                items = cached.items,
+                                currentPage = 1,
+                                hasMore = canLoadMore,
+                                isLoading = false,
+                                errorMessage = null,
+                            )
+                        } else {
+                            current
+                        }
+                    }
+                }
+            }
+
+            updateNewsStateForTab(tab) { current ->
+                current.copy(
+                    selectedTab = tab,
+                    isLoading = isFirstPage && current.items.isEmpty(),
+                    isRefreshing = isFirstPage && forceRefresh && current.items.isNotEmpty(),
+                    isLoadingMore = !isFirstPage,
+                    errorMessage = if (isFirstPage) null else current.errorMessage,
+                    loadMoreError = if (!isFirstPage) null else current.loadMoreError,
                 )
             }
 
@@ -194,48 +266,70 @@ class HomeViewModel @Inject constructor(
                     feedRepository.getRecentPage(page = page, forceRefresh = forceRefresh)
                 }
 
-                _uiState.update { state ->
+                updateNewsStateForTab(tab) { current ->
                     val mergedItems = if (isFirstPage) {
                         result.items
                     } else {
-                        val existingIds = state.newsState.items.mapTo(HashSet()) { it.id }
-                        state.newsState.items + result.items.filterNot { it.id in existingIds }
+                        val existingIds = current.items.mapTo(HashSet()) { it.id }
+                        current.items + result.items.filterNot { it.id in existingIds }
                     }
                     val canLoadMore = if (tab == HomeTab.ALL) {
                         if (isFirstPage) result.items.isNotEmpty() else result.hasMore
                     } else {
                         false
                     }
-                    state.copy(
-                        newsState = state.newsState.copy(
-                            selectedTab = tab,
-                            items = mergedItems,
-                            currentPage = page,
-                            hasMore = canLoadMore,
-                            isLoading = false,
-                            isRefreshing = false,
-                            isLoadingMore = false,
-                            errorMessage = null,
-                            loadMoreError = null,
-                        ),
+                    current.copy(
+                        selectedTab = tab,
+                        items = mergedItems,
+                        currentPage = page,
+                        hasMore = canLoadMore,
+                        isLoading = false,
+                        isRefreshing = false,
+                        isLoadingMore = false,
+                        errorMessage = null,
+                        loadMoreError = null,
                     )
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 val message = e.message?.takeIf { it.isNotBlank() } ?: "加载失败，请重试"
-                _uiState.update { state ->
-                    state.copy(
-                        newsState = state.newsState.copy(
-                            isLoading = false,
-                            isRefreshing = false,
-                            isLoadingMore = false,
-                            errorMessage = if (isFirstPage) message else state.newsState.errorMessage,
-                            loadMoreError = if (!isFirstPage) message else null,
-                        ),
+                val hasCachedItems = (_uiState.value.newsStatesByTab[tab]?.items?.isNotEmpty() == true)
+                updateNewsStateForTab(tab) { current ->
+                    current.copy(
+                        isLoading = false,
+                        isRefreshing = false,
+                        isLoadingMore = false,
+                        errorMessage = if (isFirstPage && current.items.isEmpty()) message else current.errorMessage,
+                        loadMoreError = if (!isFirstPage) message else null,
                     )
                 }
+                if (isFirstPage && hasCachedItems) {
+                    _uiState.update { it.copy(snackbarMessage = message) }
+                }
             }
+        }
+
+        if (isFirstPage) {
+            newsJob = job
+        } else {
+            newsLoadMoreJob = job
+        }
+    }
+
+    private fun updateNewsStateForTab(
+        tab: HomeTab,
+        transform: (NewsTabState) -> NewsTabState,
+    ) {
+        _uiState.update { state ->
+            val existing = state.newsStatesByTab[tab]
+                ?: if (state.newsState.selectedTab == tab) state.newsState else NewsTabState(selectedTab = tab)
+            val updated = transform(existing).copy(selectedTab = tab)
+            val nextMap = state.newsStatesByTab + (tab to updated)
+            state.copy(
+                newsState = if (state.newsState.selectedTab == tab) updated else state.newsState,
+                newsStatesByTab = nextMap,
+            )
         }
     }
 
@@ -243,7 +337,7 @@ class HomeViewModel @Inject constructor(
         val normalized = index.coerceIn(0, 1)
         _uiState.update { it.copy(discoverState = it.discoverState.copy(subTab = normalized)) }
         viewModelScope.launch {
-            runCatching { settingsRepository.setXnaSubTab(normalized) }
+            suspendRunCatching { settingsRepository.setXnaSubTab(normalized) }
         }
         loadCurrentDiscoverTab(forceRefresh = false)
     }
@@ -272,8 +366,14 @@ class HomeViewModel @Inject constructor(
     }
 
     private fun loadXna(page: Int, forceRefresh: Boolean) {
-        viewModelScope.launch {
-            val isFirstPage = page <= 1
+        val isFirstPage = page <= 1
+        if (isFirstPage) {
+            xnaJob?.cancel()
+            xnaLoadMoreJob?.cancel()
+        } else {
+            xnaLoadMoreJob?.cancel()
+        }
+        val job = viewModelScope.launch {
             _uiState.update { state ->
                 val d = state.discoverState
                 state.copy(
@@ -327,12 +427,18 @@ class HomeViewModel @Inject constructor(
                 }
             }
         }
+        if (isFirstPage) {
+            xnaJob = job
+        } else {
+            xnaLoadMoreJob = job
+        }
     }
 
     fun refreshNodesNav() = loadNodesNav(forceRefresh = true)
 
     private fun loadNodesNav(forceRefresh: Boolean) {
-        viewModelScope.launch {
+        nodesNavJob?.cancel()
+        nodesNavJob = viewModelScope.launch {
             _uiState.update { state ->
                 val d = state.discoverState
                 state.copy(
@@ -376,7 +482,7 @@ class HomeViewModel @Inject constructor(
         val normalized = index.coerceIn(0, 1)
         _uiState.update { it.copy(starState = it.starState.copy(subTab = normalized)) }
         viewModelScope.launch {
-            runCatching { settingsRepository.setStarSubTab(normalized) }
+            suspendRunCatching { settingsRepository.setStarSubTab(normalized) }
         }
         if (_uiState.value.isLoggedIn) {
             loadCurrentStarTab(forceRefresh = false)
@@ -407,8 +513,14 @@ class HomeViewModel @Inject constructor(
     }
 
     private fun loadStarredTopics(page: Int, forceRefresh: Boolean) {
-        viewModelScope.launch {
-            val isFirstPage = page <= 1
+        val isFirstPage = page <= 1
+        if (isFirstPage) {
+            starredTopicsJob?.cancel()
+            starredTopicsLoadMoreJob?.cancel()
+        } else {
+            starredTopicsLoadMoreJob?.cancel()
+        }
+        val job = viewModelScope.launch {
             _uiState.update { state ->
                 val s = state.starState
                 state.copy(
@@ -423,6 +535,7 @@ class HomeViewModel @Inject constructor(
             }
             try {
                 val result = feedRepository.getStarredTopics(page = page, forceRefresh = forceRefresh)
+                if (!_uiState.value.isLoggedIn) return@launch
                 _uiState.update { state ->
                     val s = state.starState
                     val merged = if (isFirstPage) {
@@ -447,6 +560,7 @@ class HomeViewModel @Inject constructor(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                if (!_uiState.value.isLoggedIn) return@launch
                 val message = e.message?.takeIf { it.isNotBlank() } ?: "加载失败，请重试"
                 _uiState.update { state ->
                     val s = state.starState
@@ -462,12 +576,18 @@ class HomeViewModel @Inject constructor(
                 }
             }
         }
+        if (isFirstPage) {
+            starredTopicsJob = job
+        } else {
+            starredTopicsLoadMoreJob = job
+        }
     }
 
     fun refreshStarredNodes() = loadStarredNodes(forceRefresh = true)
 
     private fun loadStarredNodes(forceRefresh: Boolean) {
-        viewModelScope.launch {
+        starredNodesJob?.cancel()
+        starredNodesJob = viewModelScope.launch {
             _uiState.update { state ->
                 val s = state.starState
                 state.copy(
@@ -480,6 +600,7 @@ class HomeViewModel @Inject constructor(
             }
             try {
                 val nodes = feedRepository.getStarredNodes(forceRefresh = forceRefresh)
+                if (!_uiState.value.isLoggedIn) return@launch
                 _uiState.update { state ->
                     state.copy(
                         starState = state.starState.copy(
@@ -493,6 +614,7 @@ class HomeViewModel @Inject constructor(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                if (!_uiState.value.isLoggedIn) return@launch
                 val message = e.message?.takeIf { it.isNotBlank() } ?: "加载失败，请重试"
                 _uiState.update { state ->
                     state.copy(
@@ -509,7 +631,7 @@ class HomeViewModel @Inject constructor(
 
     private fun loadCheckInStatus() {
         viewModelScope.launch {
-            runCatching { authRepository.refreshDailyCheckIn() }
+            suspendRunCatching { authRepository.refreshDailyCheckIn() }
                 .onSuccess { info ->
                     _uiState.update {
                         it.copy(checkInState = it.checkInState.copy(info = info, isLoading = false))
@@ -579,17 +701,28 @@ class HomeViewModel @Inject constructor(
 
     fun logout() {
         viewModelScope.launch {
-            runCatching { authRepository.logout() }
+            suspendRunCatching { authRepository.logout() }
                 .onSuccess {
                     autoCheckInAttemptedForUser = null
+                    starredTopicsJob?.cancel()
+                    starredTopicsLoadMoreJob?.cancel()
+                    starredNodesJob?.cancel()
+                    val onNewsTab = _uiState.value.selectedBottomTab == HomeBottomTab.NEWS
                     _uiState.update {
                         it.copy(
                             checkInState = CheckInUiState(),
                             starState = StarTabState(subTab = it.starState.subTab),
+                            newsStatesByTab = emptyMap(),
                             snackbarMessage = "已退出登录",
                         )
                     }
-                    refreshNews()
+                    if (onNewsTab) {
+                        refreshNews()
+                    } else {
+                        _uiState.update {
+                            it.copy(newsState = NewsTabState(selectedTab = it.newsState.selectedTab))
+                        }
+                    }
                 }
                 .onFailure { e ->
                     _uiState.update {

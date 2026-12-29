@@ -123,7 +123,7 @@ class MemberProfileViewModelTest {
         private var followed = false
         private var blocked = false
 
-        override suspend fun getUserProfile(username: String): UserProfile = UserProfile(
+        override suspend fun getUserProfile(username: String, forceRefresh: Boolean): UserProfile = UserProfile(
             username = username,
             avatar = "https://cdn.v2ex.com/avatar.png",
             description = "V2EX 第 1 号会员",

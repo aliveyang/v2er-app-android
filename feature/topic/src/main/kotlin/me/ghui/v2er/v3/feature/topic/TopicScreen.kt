@@ -67,8 +67,10 @@ import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -79,7 +81,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -184,12 +190,25 @@ fun TopicScreen(
         }
     }
 
+    DisposableEffect(viewModel) {
+        onDispose { viewModel.flushDraftNow() }
+    }
+
+    val scrollBehavior = if (uiState.settings.scrollToCollapseTopBar) {
+        TopAppBarDefaults.enterAlwaysScrollBehavior()
+    } else {
+        TopAppBarDefaults.pinnedScrollBehavior()
+    }
+
     Scaffold(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier
+            .fillMaxSize()
+            .nestedScroll(scrollBehavior.nestedScrollConnection),
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = {
             V2erTopBar(
                 title = uiState.detail?.title?.takeIf { it.isNotBlank() } ?: "主题详情",
+                scrollBehavior = scrollBehavior,
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(
@@ -202,7 +221,10 @@ fun TopicScreen(
                     scope.launch { listState.animateScrollToItem(0) }
                 },
                 actions = {
-                    IconButton(onClick = { viewModel.toggleStar() }) {
+                    IconButton(
+                        onClick = { viewModel.toggleStar() },
+                        enabled = !uiState.isPerformingAction,
+                    ) {
                         Icon(
                             imageVector = if (uiState.actionState.isStarred) {
                                 Icons.Rounded.Star
@@ -228,6 +250,10 @@ fun TopicScreen(
                             expanded = showOverflowMenu,
                             uiState = uiState,
                             onDismiss = { showOverflowMenu = false },
+                            onReplyTopic = {
+                                showOverflowMenu = false
+                                viewModel.setReplyBarExpanded(true)
+                            },
                             onToggleStar = {
                                 showOverflowMenu = false
                                 viewModel.toggleStar()
@@ -335,12 +361,12 @@ fun TopicScreen(
                             contentPadding = PaddingValues(bottom = 88.dp),
                         ) {
                             if (uiState.isSyncingFresh && uiState.isShowingCachedTopic) {
-                                item(key = "sync_indicator") {
+                                item(key = "sync_indicator", contentType = "sync_indicator") {
                                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                                 }
                             }
 
-                            item(key = "topic_header") {
+                            item(key = "topic_header", contentType = "topic_header") {
                                 TopicHeaderSection(
                                     detail = detail,
                                     onAuthorClick = {
@@ -357,7 +383,7 @@ fun TopicScreen(
                             }
 
                             if (detail.hasProblem) {
-                                item(key = "topic_problem") {
+                                item(key = "topic_problem", contentType = "topic_problem") {
                                     TopicProblemCard(
                                         title = detail.problemTitle,
                                         tips = detail.problemTips,
@@ -366,7 +392,7 @@ fun TopicScreen(
                             }
 
                             if (detail.contentHtml.isNotBlank()) {
-                                item(key = "topic_body") {
+                                item(key = "topic_body", contentType = "topic_body") {
                                     TopicHtmlWebView(
                                         html = detail.contentHtml,
                                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
@@ -380,6 +406,7 @@ fun TopicScreen(
                                 items(
                                     items = detail.appendices,
                                     key = { appendix -> "appendix_${appendix.index}" },
+                                    contentType = { "appendix" },
                                 ) { appendix ->
                                     TopicAppendixItem(
                                         appendix = appendix,
@@ -390,13 +417,15 @@ fun TopicScreen(
                                 }
                             }
 
-                            item(key = "reply_sort_header") {
+                            item(key = "reply_sort_header", contentType = "reply_sort_header") {
                                 HorizontalDivider(modifier = Modifier.padding(top = 8.dp))
                                 ReplySortHeader(
                                     replyCount = maxOf(detail.replyCount, uiState.replies.size),
                                     sortOrder = uiState.replySortOrder,
                                     isScanInReverse = uiState.isScanInReverse,
+                                    onlyOp = uiState.onlyOp,
                                     onSortOrderChange = viewModel::setReplySortOrder,
+                                    onToggleOnlyOp = viewModel::toggleOnlyOp,
                                     onToggleReverse = viewModel::toggleScanInReverse,
                                 )
                                 HorizontalDivider()
@@ -404,19 +433,20 @@ fun TopicScreen(
 
                             val sortedReplies = uiState.sortedReplies
                             if (sortedReplies.isEmpty()) {
-                                item(key = "empty_replies") {
+                                item(key = "empty_replies", contentType = "empty_replies") {
                                     Box(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .height(180.dp),
                                     ) {
-                                        EmptyState(message = "暂无回复")
+                                        EmptyState(message = if (uiState.onlyOp) "暂无楼主回复" else "暂无回复")
                                     }
                                 }
                             } else {
                                 items(
                                     items = sortedReplies,
                                     key = { reply -> reply.id.ifBlank { "reply_${reply.floor}" } },
+                                    contentType = { "reply" },
                                 ) { reply ->
                                     val isOp = reply.isOp ||
                                         (detail.authorName.isNotBlank() &&
@@ -426,6 +456,7 @@ fun TopicScreen(
                                         isOp = isOp,
                                         highlightOp = uiState.settings.highlightOpReply,
                                         longPressToThank = uiState.settings.longPressToThank,
+                                        isThankPending = reply.id in uiState.pendingThankReplyIds,
                                         onAuthorClick = { onMemberClick(reply.authorName) },
                                         onMentionMemberClick = viewModel::openMentionedReplies,
                                         onLinkClick = onOpenUrl,
@@ -440,7 +471,7 @@ fun TopicScreen(
                                     )
                                 }
 
-                                item(key = "load_more_footer") {
+                                item(key = "load_more_footer", contentType = "load_more_footer") {
                                     LoadMoreFooter(
                                         isLoading = uiState.isLoadingMore,
                                         hasMore = uiState.hasMorePages,
@@ -464,9 +495,25 @@ fun TopicScreen(
             username = sheetMember,
             replies = uiState.mentionedSheetReplies,
             isTopicAuthor = isTopicAuthor,
+            hasMorePages = uiState.hasMorePages,
             onDismiss = viewModel::dismissMentionedReplies,
             onMemberProfileClick = onMemberClick,
             onNestedMemberClick = viewModel::openMentionedReplies,
+            onLocateReply = { targetFloor ->
+                val detail = uiState.detail ?: return@MentionedReplyBottomSheet
+                val replyIndex = uiState.sortedReplies.indexOfFirst { it.floor == targetFloor }
+                if (replyIndex >= 0) {
+                    var headerItemsCount = 1 // topic_header
+                    if (uiState.isSyncingFresh && uiState.isShowingCachedTopic) headerItemsCount++
+                    if (detail.hasProblem) headerItemsCount++
+                    if (detail.contentHtml.isNotBlank()) headerItemsCount++
+                    headerItemsCount += detail.appendices.size
+                    headerItemsCount++ // reply_sort_header
+                    scope.launch {
+                        listState.animateScrollToItem(headerItemsCount + replyIndex)
+                    }
+                }
+            },
             onLinkClick = onOpenUrl,
             onImageClick = onOpenGallery,
         )
@@ -524,6 +571,7 @@ private fun TopicOverflowMenu(
     expanded: Boolean,
     uiState: TopicUiState,
     onDismiss: () -> Unit,
+    onReplyTopic: () -> Unit,
     onToggleStar: () -> Unit,
     onThankOp: () -> Unit,
     onAppend: () -> Unit,
@@ -540,6 +588,10 @@ private fun TopicOverflowMenu(
         expanded = expanded,
         onDismissRequest = onDismiss,
     ) {
+        DropdownMenuItem(
+            text = { Text("回复主题") },
+            onClick = onReplyTopic,
+        )
         DropdownMenuItem(
             text = { Text(if (actionState.isStarred) "取消收藏" else "收藏主题") },
             onClick = onToggleStar,
@@ -747,7 +799,9 @@ private fun ReplySortHeader(
     replyCount: Int,
     sortOrder: ReplySortOrder,
     isScanInReverse: Boolean,
+    onlyOp: Boolean,
     onSortOrderChange: (ReplySortOrder) -> Unit,
+    onToggleOnlyOp: () -> Unit,
     onToggleReverse: () -> Unit,
 ) {
     Row(
@@ -755,13 +809,18 @@ private fun ReplySortHeader(
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Text(
             text = "回复 ($replyCount)",
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.SemiBold,
             modifier = Modifier.weight(1f),
+        )
+        FilterChip(
+            selected = onlyOp,
+            onClick = onToggleOnlyOp,
+            label = { Text(text = "只看楼主", style = MaterialTheme.typography.labelMedium) },
         )
         FilterChip(
             selected = sortOrder == ReplySortOrder.BY_TIME,
@@ -775,7 +834,7 @@ private fun ReplySortHeader(
         )
         TextButton(
             onClick = onToggleReverse,
-            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
         ) {
             Icon(
                 imageVector = Icons.Rounded.SwapVert,
@@ -798,6 +857,7 @@ private fun ReplyItemRow(
     isOp: Boolean,
     highlightOp: Boolean,
     longPressToThank: Boolean,
+    isThankPending: Boolean,
     onAuthorClick: () -> Unit,
     onMentionMemberClick: (String) -> Unit,
     onLinkClick: (String) -> Unit,
@@ -880,6 +940,7 @@ private fun ReplyItemRow(
                     modifier = Modifier
                         .clip(RoundedCornerShape(16.dp))
                         .combinedClickable(
+                            enabled = !isThankPending,
                             onClick = {
                                 if (longPressToThank) {
                                     onLongPressThankHint()
@@ -891,7 +952,7 @@ private fun ReplyItemRow(
                                 onThank()
                             },
                         )
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
                 ) {
                     Icon(
                         imageVector = if (reply.isThanked) {
@@ -923,7 +984,7 @@ private fun ReplyItemRow(
 
                 IconButton(
                     onClick = onReplyToAuthor,
-                    modifier = Modifier.size(32.dp),
+                    modifier = Modifier.size(40.dp),
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.Reply,
@@ -936,7 +997,7 @@ private fun ReplyItemRow(
                 Box {
                     IconButton(
                         onClick = { showMenu = true },
-                        modifier = Modifier.size(32.dp),
+                        modifier = Modifier.size(40.dp),
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.MoreVert,
@@ -990,6 +1051,13 @@ private fun InlineReplyBar(
     onSend: () -> Unit,
     onCollapse: () -> Unit,
 ) {
+    val focusRequester = remember { FocusRequester() }
+    val keyboardController = LocalSoftwareKeyboardController.current
+    LaunchedEffect(Unit) {
+        focusRequester.requestFocus()
+        keyboardController?.show()
+    }
+
     Surface(
         tonalElevation = 4.dp,
         shadowElevation = 6.dp,
@@ -1056,7 +1124,9 @@ private fun InlineReplyBar(
                 OutlinedTextField(
                     value = replyInput,
                     onValueChange = onInputChange,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .focusRequester(focusRequester),
                     placeholder = { Text(text = "输入回复，支持 @用户名...") },
                     maxLines = 4,
                     enabled = !isSending,
