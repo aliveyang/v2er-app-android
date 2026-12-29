@@ -1,10 +1,11 @@
 *.iml
 .gradle
+.kotlin/
 .idea
 .openidea/
 /local.properties
 .DS_Store
-/build
+build/
 /captures
 .externalNativeBuild
 *.icloud

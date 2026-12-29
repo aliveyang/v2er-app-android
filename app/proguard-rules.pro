@@ -1,116 +1,36 @@
-# Project-specific R8/ProGuard rules.
-# The default Android optimized rules are applied in app/build.gradle.
+# V2er v3 R8/ProGuard rules
 
-#----------------- Retrofit Start ------------------------
--dontwarn okio.**
--dontwarn javax.annotation.**
--dontwarn retrofit2.**
-#----------------- Retrofit End ----------------------------
-
-
-#----------------- Glide Start ----------------------------
--keep public class * implements com.bumptech.glide.module.GlideModule
--keep public class * extends com.bumptech.glide.AppGlideModule
--keep public enum com.bumptech.glide.load.resource.bitmap.ImageHeaderParser$** {
-  **[] $VALUES;
-  public *;
-}
--dontwarn com.bumptech.glide.load.engine.bitmap_recycle.LruBitmapPool
--dontwarn com.bumptech.glide.load.resource.bitmap.Downsampler
--dontwarn com.bumptech.glide.load.resource.bitmap.HardwareConfigState
-
-#----------------- Glide End ----------------------------
-
+# OkHttp
 -keep class okhttp3.internal.publicsuffix.PublicSuffixDatabase
+-dontwarn okio.**
 
-#----------------- Serializable Start ---------------------------
--keepclassmembers class * implements java.io.Serializable {
-    static final long serialVersionUID;
-    private static final java.io.ObjectStreamField[] serialPersistentFields;
-    !static !transient <fields>;
-    private void writeObject(java.io.ObjectOutputStream);
-    private void readObject(java.io.ObjectInputStream);
-    java.lang.Object writeReplace();
-    java.lang.Object readResolve();
+# kotlinx.serialization
+-keepattributes *Annotation*, InnerClasses
+-dontnote kotlinx.serialization.AnnotationsKt
+-keepclassmembers class kotlinx.serialization.json.** {
+    *** Companion;
 }
-#----------------- Serializable End ----------------------------
-
-##---------------Begin: proguard configuration for Gson  ----------
-# Gson uses generic type information stored in a class file when working with fields. Proguard
-# removes such information by default, so configure it to keep all of it.
--keepattributes Signature
-
-# For using GSON @Expose annotation
--keepattributes *Annotation*
-
-# Gson specific classes
--keep class sun.misc.Unsafe { *; }
-#-keep class com.google.gson.stream.** { *; }
-
-# Application classes that will be serialized/deserialized over Gson
-#-keep class com.google.gson.examples.android.model.** { *; }
--keep class me.ghui.v2er.network.bean.** { *; }
-
-# Prevent proguard from stripping interface information from TypeAdapterFactory,
-# JsonSerializer, JsonDeserializer instances (so they can be used in @JsonAdapter)
--keep class * implements com.google.gson.TypeAdapterFactory
--keep class * implements com.google.gson.JsonSerializer
--keep class * implements com.google.gson.JsonDeserializer
-
-##---------------End: proguard configuration for Gson  ----------
-
-## eventbus START
--keepattributes *Annotation*
--keepclassmembers class ** {
-    @org.greenrobot.eventbus.Subscribe <methods>;
+-keepclasseswithmembers class kotlinx.serialization.json.** {
+    kotlinx.serialization.KSerializer serializer(...);
 }
--keep enum org.greenrobot.eventbus.ThreadMode { *; }
-
-# Only required if you use AsyncExecutor
--keepclassmembers class * extends org.greenrobot.eventbus.util.ThrowableFailureEvent {
-    <init>(java.lang.Throwable);
+-keep,includedescriptorclasses class me.ghui.v2er.v3.**$$serializer { *; }
+-keepclassmembers class me.ghui.v2er.v3.** {
+    *** Companion;
 }
-## END
+-keepclasseswithmembers class me.ghui.v2er.v3.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
 
--dontwarn android.content.IContentProvider
-
-# Retain generic signatures of TypeToken and its subclasses with R8 version 3.0 and higher.
--keep,allowobfuscation,allowshrinking class me.ghui.fruit.reflect.TypeToken
--keep,allowobfuscation,allowshrinking class * extends me.ghui.fruit.reflect.TypeToken
-
-# Custom Fruit HTML parsing library
--keep class me.ghui.fruit.** { *; }
--dontwarn me.ghui.fruit.**
--keep @me.ghui.fruit.annotations.* class * { *; }
+# WebView JavascriptInterface (TopicHtmlWebView V2erBridge)
 -keepclassmembers class * {
-    <init>();
-    @me.ghui.fruit.annotations.* <fields>;
+    @android.webkit.JavascriptInterface <methods>;
 }
 
-# Keep only essential application classes (allow most classes to be obfuscated)
--keep class me.ghui.v2er.BuildConfig { *; }
-# Keep ImagesInfo and related classes for Fruit HTML parsing
--keep class me.ghui.v2er.module.imgviewer.ImagesInfo { *; }
--keep class me.ghui.v2er.module.imgviewer.ImagesInfo$* { *; }
--keep class me.ghui.v2er.module.imgviewer.ImagesInfo$*$* { *; }
+# Navigation Compose Type-Safe routes
+-keep class me.ghui.v2er.v3.navigation.V2erRoute** { *; }
 
-# Keep classes with native methods
--keepclasseswithmembernames class * {
-    native <methods>;
-}
-
-# Keep view constructors (for XML layout inflation)
--keepclasseswithmembers class * {
-    public <init>(android.content.Context, android.util.AttributeSet);
-}
--keepclasseswithmembers class * {
-    public <init>(android.content.Context, android.util.AttributeSet, int);
-}
-
-# Keep Parcelable implementations
--keepclassmembers class * implements android.os.Parcelable {
-  public static final android.os.Parcelable$Creator CREATOR;
-}
+# BuildConfig
+-keep class me.ghui.v2er.v3.BuildConfig { *; }
 
 # Keep enums
 -keepclassmembers enum * {

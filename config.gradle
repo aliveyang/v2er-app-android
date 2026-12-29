@@ -1,6 +1,0 @@
-ext {
-    app = [
-            versionCode: 256,
-            versionName: "2.3.26"
-    ]
-}

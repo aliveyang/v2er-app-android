@@ -1,0 +1,442 @@
+package me.ghui.v2er.v3.core.network.v2ex
+
+import me.ghui.v2er.v3.core.model.AppendTopicPage
+import me.ghui.v2er.v3.core.model.AuthResult
+import me.ghui.v2er.v3.core.model.CreateTopicPage
+import me.ghui.v2er.v3.core.model.DailyCheckInInfo
+import me.ghui.v2er.v3.core.model.HomeTab
+import me.ghui.v2er.v3.core.model.LoginParam
+import me.ghui.v2er.v3.core.model.NewsPage
+import me.ghui.v2er.v3.core.model.NodeNavGroup
+import me.ghui.v2er.v3.core.model.NodeTopicPage
+import me.ghui.v2er.v3.core.model.NotificationPage
+import me.ghui.v2er.v3.core.model.StarredNodeItem
+import me.ghui.v2er.v3.core.model.ThankResult
+import me.ghui.v2er.v3.core.model.TopicPage
+import me.ghui.v2er.v3.core.model.UserProfile
+import me.ghui.v2er.v3.core.model.XnaPage
+import me.ghui.v2er.v3.core.network.client.ApiClient
+import me.ghui.v2er.v3.core.network.client.V2exConstants
+import me.ghui.v2er.v3.core.network.client.awaitBodyString
+import me.ghui.v2er.v3.core.network.client.awaitResponse
+import me.ghui.v2er.v3.core.network.v2ex.parser.AuthParser
+import me.ghui.v2er.v3.core.network.v2ex.parser.EditorParser
+import me.ghui.v2er.v3.core.network.v2ex.parser.FeedParser
+import me.ghui.v2er.v3.core.network.v2ex.parser.NodeParser
+import me.ghui.v2er.v3.core.network.v2ex.parser.NotificationParser
+import me.ghui.v2er.v3.core.network.v2ex.parser.TopicParser
+import me.ghui.v2er.v3.core.network.v2ex.parser.UserParser
+import okhttp3.FormBody
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+
+class V2exHtmlService(
+    private val client: OkHttpClient,
+    private val baseUrl: String = V2exConstants.BASE_URL,
+    private val loginBaseUrl: String = V2exConstants.LOGIN_BASE_URL,
+) {
+    // --- Feed & Discovery ---
+
+    suspend fun fetchHomeNews(tab: HomeTab): NewsPage {
+        val url = "$baseUrl/".toHttpUrl().newBuilder()
+            .addQueryParameter("tab", tab.tabKey)
+            .build()
+        val (html, _) = getHtml(url.toString())
+        return FeedParser.parseNewsPage(html, page = 1)
+    }
+
+    suspend fun fetchRecentNews(page: Int = 1): NewsPage {
+        val url = "$baseUrl/recent".toHttpUrl().newBuilder()
+            .addQueryParameter("p", page.coerceAtLeast(1).toString())
+            .build()
+        val (html, _) = getHtml(url.toString())
+        return FeedParser.parseNewsPage(html, page = page)
+    }
+
+    suspend fun fetchXna(page: Int = 1): XnaPage {
+        val url = "$baseUrl/xna".toHttpUrl().newBuilder()
+            .addQueryParameter("p", page.coerceAtLeast(1).toString())
+            .build()
+        val (html, _) = getHtml(url.toString(), desktopUa = true)
+        return FeedParser.parseXnaPage(html, page = page)
+    }
+
+    suspend fun fetchNodeNav(): List<NodeNavGroup> {
+        val (html, _) = getHtml("$baseUrl/planes")
+        return FeedParser.parseNodeNav(html)
+    }
+
+    suspend fun fetchStarredTopics(page: Int = 1): NewsPage {
+        val url = "$baseUrl/my/topics".toHttpUrl().newBuilder()
+            .addQueryParameter("p", page.coerceAtLeast(1).toString())
+            .build()
+        val (html, _) = getHtml(url.toString())
+        return FeedParser.parseStarredTopics(html, page = page)
+    }
+
+    suspend fun fetchFollowingTopics(page: Int = 1): NewsPage {
+        val url = "$baseUrl/my/following".toHttpUrl().newBuilder()
+            .addQueryParameter("p", page.coerceAtLeast(1).toString())
+            .build()
+        val (html, _) = getHtml(url.toString())
+        return FeedParser.parseFollowingTopics(html, page = page)
+    }
+
+    suspend fun fetchStarredNodes(): List<StarredNodeItem> {
+        val (html, _) = getHtml("$baseUrl/my/nodes")
+        return FeedParser.parseStarredNodes(html)
+    }
+
+    // --- Topic Reads & Writes ---
+
+    suspend fun fetchTopic(topicId: String, page: Int = 1): TopicPage {
+        val url = "$baseUrl/t/$topicId".toHttpUrl().newBuilder()
+            .addQueryParameter("p", page.coerceAtLeast(1).toString())
+            .build()
+        val (html, _) = getHtml(url.toString())
+        return TopicParser.parseTopicPage(html, fallbackTopicId = topicId, requestedPage = page)
+    }
+
+    suspend fun replyTopic(topicId: String, content: String, once: String): TopicPage {
+        val form = FormBody.Builder()
+            .add("content", content)
+            .add("once", once)
+            .build()
+        val (html, _) = postForm(
+            url = "$baseUrl/t/$topicId",
+            form = form,
+            referer = "$baseUrl/t/$topicId",
+            origin = baseUrl,
+        )
+        return TopicParser.parseTopicPage(html, fallbackTopicId = topicId)
+    }
+
+    suspend fun starTopic(topicId: String, once: String): TopicPage {
+        val url = "$baseUrl/favorite/topic/$topicId".toHttpUrl().newBuilder()
+            .addQueryParameter("once", once)
+            .build()
+        val (html, _) = getHtml(url.toString(), referer = "$baseUrl/t/$topicId")
+        return TopicParser.parseTopicPage(html, fallbackTopicId = topicId)
+    }
+
+    suspend fun unstarTopic(topicId: String, once: String): TopicPage {
+        val url = "$baseUrl/unfavorite/topic/$topicId".toHttpUrl().newBuilder()
+            .addQueryParameter("once", once)
+            .build()
+        val (html, _) = getHtml(url.toString(), referer = "$baseUrl/t/$topicId")
+        return TopicParser.parseTopicPage(html, fallbackTopicId = topicId)
+    }
+
+    suspend fun ignoreTopic(topicId: String, once: String): NewsPage {
+        val url = "$baseUrl/ignore/topic/$topicId".toHttpUrl().newBuilder()
+            .addQueryParameter("once", once)
+            .build()
+        val (html, _) = getHtml(url.toString(), referer = "$baseUrl/t/$topicId")
+        return FeedParser.parseNewsPage(html)
+    }
+
+    suspend fun ignoreReply(replyId: String, once: String): Boolean {
+        val url = "$baseUrl/ignore/reply/$replyId".toHttpUrl().newBuilder()
+            .addQueryParameter("once", once)
+            .build()
+        val request = Request.Builder()
+            .url(url)
+            .post(ByteArray(0).toRequestBody(null))
+            .header("Referer", V2exConstants.TINY_REFERER)
+            .build()
+        return client.newCall(request).awaitResponse().use { it.isSuccessful }
+    }
+
+    /**
+     * Chained V2EX thank flow: `POST /thank/topic/{id}?once=` followed by `POST /ajax/money`.
+     */
+    suspend fun thankTopic(topicId: String, once: String): ThankResult {
+        val thankUrl = "$baseUrl/thank/topic/$topicId".toHttpUrl().newBuilder()
+            .addQueryParameter("once", once)
+            .build()
+        val thankReq = Request.Builder()
+            .url(thankUrl)
+            .post(ByteArray(0).toRequestBody(null))
+            .header("Referer", "$baseUrl/t/$topicId")
+            .header("Origin", baseUrl)
+            .build()
+        val thankBody = client.newCall(thankReq).awaitResponse().use { res ->
+            if (!res.isSuccessful) return ThankResult(success = false, message = "HTTP ${res.code}")
+            res.body.string()
+        }
+        val moneyBody = fetchAjaxMoney()
+        return TopicParser.parseThankResponse(thankBody, balanceHtml = moneyBody)
+    }
+
+    /**
+     * Chained V2EX thank flow: `POST /thank/reply/{id}?once=` followed by `POST /ajax/money`.
+     */
+    suspend fun thankReply(replyId: String, once: String): ThankResult {
+        val thankUrl = "$baseUrl/thank/reply/$replyId".toHttpUrl().newBuilder()
+            .addQueryParameter("once", once)
+            .build()
+        val thankReq = Request.Builder()
+            .url(thankUrl)
+            .post(ByteArray(0).toRequestBody(null))
+            .header("Referer", V2exConstants.TINY_REFERER)
+            .header("Origin", baseUrl)
+            .build()
+        val thankBody = client.newCall(thankReq).awaitResponse().use { res ->
+            if (!res.isSuccessful) return ThankResult(success = false, message = "HTTP ${res.code}")
+            res.body.string()
+        }
+        val moneyBody = fetchAjaxMoney()
+        return TopicParser.parseThankResponse(thankBody, balanceHtml = moneyBody)
+    }
+
+    private suspend fun fetchAjaxMoney(): String {
+        val req = Request.Builder()
+            .url("$baseUrl/ajax/money")
+            .post(ByteArray(0).toRequestBody(null))
+            .header("Referer", V2exConstants.TINY_REFERER)
+            .header("Origin", baseUrl)
+            .build()
+        return runCatching {
+            client.newCall(req).awaitResponse().use { it.body.string() }
+        }.getOrDefault("")
+    }
+
+    suspend fun fadeTopic(fadePathOrUrl: String, topicId: String = ""): TopicPage {
+        val (html, _) = getHtml(resolveRelativeUrl(fadePathOrUrl))
+        return TopicParser.parseTopicPage(html, fallbackTopicId = topicId)
+    }
+
+    suspend fun stickyTopic(stickyPathOrUrl: String, topicId: String = ""): TopicPage {
+        val (html, _) = getHtml(resolveRelativeUrl(stickyPathOrUrl))
+        return TopicParser.parseTopicPage(html, fallbackTopicId = topicId)
+    }
+
+    suspend fun reportTopic(reportPathOrUrl: String): Boolean {
+        val req = Request.Builder()
+            .url(resolveRelativeUrl(reportPathOrUrl))
+            .get()
+            .header("Referer", V2exConstants.TINY_REFERER)
+            .build()
+        return client.newCall(req).awaitResponse().use { it.isSuccessful }
+    }
+
+    // --- Node ---
+
+    suspend fun fetchNodeTopics(nodeName: String, page: Int = 1): NodeTopicPage {
+        val url = "$baseUrl/go/$nodeName".toHttpUrl().newBuilder()
+            .addQueryParameter("p", page.coerceAtLeast(1).toString())
+            .build()
+        val (html, _) = getHtml(url.toString())
+        return NodeParser.parseNodeTopicPage(html, nodeName = nodeName, page = page)
+    }
+
+    suspend fun starNode(favoritePathOrUrl: String): Boolean {
+        val req = Request.Builder()
+            .url(resolveRelativeUrl(favoritePathOrUrl))
+            .get()
+            .header("Referer", V2exConstants.TINY_REFERER)
+            .build()
+        return client.newCall(req).awaitResponse().use { it.isSuccessful }
+    }
+
+    suspend fun ignoreNode(nodeId: String, once: String, nodeName: String = ""): NodeTopicPage {
+        val url = "$baseUrl/settings/ignore/node/$nodeId".toHttpUrl().newBuilder()
+            .addQueryParameter("once", once)
+            .build()
+        val (html, _) = getHtml(url.toString())
+        return NodeParser.parseNodeTopicPage(html, nodeName = nodeName)
+    }
+
+    suspend fun unignoreNode(nodeId: String, once: String, nodeName: String = ""): NodeTopicPage {
+        val url = "$baseUrl/settings/unignore/node/$nodeId".toHttpUrl().newBuilder()
+            .addQueryParameter("once", once)
+            .build()
+        val (html, _) = getHtml(url.toString())
+        return NodeParser.parseNodeTopicPage(html, nodeName = nodeName)
+    }
+
+    // --- User & Notifications ---
+
+    suspend fun fetchUserProfile(username: String): UserProfile {
+        val (html, _) = getHtml("$baseUrl/member/$username")
+        return UserParser.parseUserProfile(html, fallbackUsername = username)
+    }
+
+    suspend fun followUser(username: String, followPathOrUrl: String): UserProfile {
+        val (html, _) = getHtml(
+            url = resolveRelativeUrl(followPathOrUrl),
+            referer = "$baseUrl/member/$username",
+        )
+        return UserParser.parseUserProfile(html, fallbackUsername = username)
+    }
+
+    suspend fun blockUser(blockPathOrUrl: String): Boolean {
+        val req = Request.Builder()
+            .url(resolveRelativeUrl(blockPathOrUrl))
+            .get()
+            .header("Referer", V2exConstants.TINY_REFERER)
+            .build()
+        return client.newCall(req).awaitResponse().use { it.isSuccessful }
+    }
+
+    suspend fun fetchNotifications(page: Int = 1): NotificationPage {
+        val url = "$baseUrl/notifications".toHttpUrl().newBuilder()
+            .addQueryParameter("p", page.coerceAtLeast(1).toString())
+            .build()
+        val (html, _) = getHtml(url.toString(), desktopUa = true)
+        return NotificationParser.parseNotificationPage(html, page = page)
+    }
+
+    // --- Auth & Daily Check-In ---
+
+    suspend fun fetchLoginParam(): LoginParam {
+        val (html, _) = getHtml("$loginBaseUrl/signin?next=/mission/daily")
+        return AuthParser.parseLoginParam(html)
+    }
+
+    fun captchaImageUrl(once: String): String = "$loginBaseUrl/_captcha?once=$once"
+
+    suspend fun signIn(
+        loginParam: LoginParam,
+        username: String,
+        password: String,
+        captcha: String = "",
+    ): AuthResult {
+        val formBuilder = FormBody.Builder()
+            .add(loginParam.usernameField, username)
+            .add(loginParam.passwordField, password)
+            .add("once", loginParam.once)
+            .add("next", "/mission/daily")
+        if (!loginParam.captchaField.isNullOrBlank()) {
+            formBuilder.add(loginParam.captchaField!!, captcha)
+        }
+        val (html, finalUrl) = postForm(
+            url = "$loginBaseUrl/signin",
+            form = formBuilder.build(),
+            referer = "$loginBaseUrl/signin",
+            origin = loginBaseUrl,
+        )
+        return AuthParser.parseLoginResponse(html, finalUrl = finalUrl)
+    }
+
+    suspend fun submitTwoFactor(code: String, once: String): AuthResult {
+        val form = FormBody.Builder()
+            .add("code", code)
+            .add("once", once)
+            .build()
+        val (html, _) = postForm(
+            url = "$loginBaseUrl/2fa?next=/mission/daily",
+            form = form,
+            referer = "$loginBaseUrl/signin",
+            origin = loginBaseUrl,
+        )
+        return AuthParser.parseTwoFactorResponse(html)
+    }
+
+    suspend fun fetchDailyCheckInInfo(): DailyCheckInInfo {
+        val (html, _) = getHtml("$baseUrl/mission/daily")
+        return UserParser.parseDailyCheckIn(html)
+    }
+
+    suspend fun redeemDailyCheckIn(once: String): DailyCheckInInfo {
+        val url = "$baseUrl/mission/daily/redeem".toHttpUrl().newBuilder()
+            .addQueryParameter("once", once)
+            .build()
+        val (html, _) = getHtml(url.toString(), referer = "$baseUrl/mission/daily")
+        return UserParser.parseDailyCheckIn(html)
+    }
+
+    // --- Editor (Create & Append Topic) ---
+
+    suspend fun fetchCreateTopicPage(): CreateTopicPage {
+        val (html, _) = getHtml("$baseUrl/new")
+        return EditorParser.parseCreateTopicPage(html)
+    }
+
+    suspend fun createTopic(
+        title: String,
+        content: String,
+        nodeName: String,
+        once: String,
+    ): TopicPage {
+        val form = FormBody.Builder()
+            .add("title", title)
+            .add("content", content)
+            .add("node_name", nodeName)
+            .add("once", once)
+            .build()
+        val (html, _) = postForm(
+            url = "$baseUrl/new",
+            form = form,
+            referer = "$baseUrl/new",
+            origin = baseUrl,
+        )
+        return TopicParser.parseTopicPage(html)
+    }
+
+    suspend fun fetchAppendTopicPage(topicId: String): AppendTopicPage {
+        val (html, _) = getHtml(
+            url = "$baseUrl/append/topic/$topicId",
+            referer = "$baseUrl/t/$topicId",
+        )
+        return EditorParser.parseAppendTopicPage(html)
+    }
+
+    suspend fun appendTopic(topicId: String, content: String, once: String): TopicPage {
+        val form = FormBody.Builder()
+            .add("once", once)
+            .add("content", content)
+            .build()
+        val (html, _) = postForm(
+            url = "$baseUrl/append/topic/$topicId",
+            form = form,
+            referer = "$baseUrl/append/topic/$topicId",
+            origin = baseUrl,
+        )
+        return TopicParser.parseTopicPage(html, fallbackTopicId = topicId)
+    }
+
+    // --- Helpers ---
+
+    private suspend fun getHtml(
+        url: String,
+        desktopUa: Boolean = false,
+        referer: String? = null,
+    ): Pair<String, String> {
+        val builder = Request.Builder().url(url).get()
+        if (desktopUa) {
+            builder.header(V2exConstants.HEADER_USER_AGENT, V2exConstants.WEB_USER_AGENT)
+        }
+        if (!referer.isNullOrBlank()) {
+            builder.header("Referer", referer)
+        }
+        return client.newCall(builder.build()).awaitBodyString()
+    }
+
+    private suspend fun postForm(
+        url: String,
+        form: FormBody,
+        referer: String? = null,
+        origin: String? = null,
+    ): Pair<String, String> {
+        val builder = Request.Builder().url(url).post(form)
+        if (!referer.isNullOrBlank()) {
+            builder.header("Referer", referer)
+        }
+        if (!origin.isNullOrBlank()) {
+            builder.header("Origin", origin)
+        }
+        return client.newCall(builder.build()).awaitBodyString()
+    }
+
+    private fun resolveRelativeUrl(pathOrUrl: String): String {
+        val trimmed = pathOrUrl.trim()
+        return when {
+            trimmed.startsWith("http://") || trimmed.startsWith("https://") -> trimmed
+            trimmed.startsWith("/") -> "$baseUrl$trimmed"
+            else -> "$baseUrl/$trimmed"
+        }
+    }
+}

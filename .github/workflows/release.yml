@@ -42,7 +42,13 @@ jobs:
           fi
 
           VERSION="${TAG#v}"
-          VERSION_CODE=$(grep "versionCode:" config.gradle | sed -E 's/.*versionCode:[[:space:]]*([0-9]+).*/\1/')
+          if [ -f app/build.gradle.kts ]; then
+            VERSION_CODE=$(grep -E "versionCode[[:space:]]*=" app/build.gradle.kts | head -n 1 | sed -E 's/.*versionCode[[:space:]]*=[[:space:]]*([0-9]+).*/\1/')
+          elif [ -f config.gradle ]; then
+            VERSION_CODE=$(grep "versionCode:" config.gradle | sed -E 's/.*versionCode:[[:space:]]*([0-9]+).*/\1/')
+          else
+            VERSION_CODE=""
+          fi
 
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"

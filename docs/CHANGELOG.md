@@ -2,6 +2,13 @@
 
 All notable changes to V2er Android app will be documented in this file.
 
+## v3.0.0 (Build 300)
+1. Architecture: Complete Android 14+ (`minSdk = 34`, `targetSdk = 36`) modernization rewrite in 100% Kotlin, Coroutines/Flow, Hilt (KSP), Jetpack Compose, Material 3, Coil 3, and 15-module Gradle Kotlin DSL + Version Catalog architecture.
+2. Package Coexistence: Uses independent `applicationId` (`me.ghui.v2er.v3`) so v3 can be installed side-by-side with v2.x without legacy data migration overhead.
+3. Visual & UX: Material 3 with Android 14 Dynamic Color (plus Classic Monochrome toggle), 4-level font scaling, follow-system/scheduled dark mode, Single-Activity Type-Safe Navigation Compose, native Edge-to-Edge, and Predictive Back.
+4. Network & Parsing: Replaced legacy `Fruit`/RxJava2/Glide/EventBus/JitPack libraries with pure Kotlin + Jsoup typed parsers, OkHttp 5 (HTTP/SOCKS5 proxy with IPv6, DoH, custom HTTPS mirror with automatic cookie syncing, sensitive log redaction), and optional V2EX API v2 Bearer Token fallback.
+5. Full v2.3.26 Parity: Home 4 tabs & drawer, 12 V2EX feed filters, VXNA/NodesNav, Topic detail with sandboxed `TopicHtmlWebView` & stale-cache mutation guard, `@member` conversation sheet, inline reply with `@` autocomplete & drafts, Create/Append topic, Imgur upload via Android Photo Picker & upload history, 2FA/Google OAuth/daily check-in, SoV2EX search, notifications, MediaStore image saving, Deep Links, and dynamic launcher shortcuts.
+
 ## v2.3.26 (Build 256)
 1. Fix: Prevent topic detail pages from staying stuck on a loading spinner with blank content on slow networks by completing render on first paint (`onPageCommitVisible`), main-frame errors, and a 3-second render timeout fallback.
 2. Fix: Rebind `TopicContentItemDelegate` when `RecyclerView` recycles or creates a new `ViewHolder` and clear full-screen placeholder height when content is unchanged or empty.

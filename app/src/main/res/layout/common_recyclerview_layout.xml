@@ -1,7 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<me.ghui.v2er.widget.BaseRecyclerView xmlns:android="http://schemas.android.com/apk/res/android"
-    android:id="@+id/base_recyclerview"
-    style="@style/BaseRecyclerView"
-    android:clipToPadding="false"
-    android:paddingTop="16dp" />
-
