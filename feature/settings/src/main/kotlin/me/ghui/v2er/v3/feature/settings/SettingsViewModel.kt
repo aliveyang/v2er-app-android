@@ -12,9 +12,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -25,31 +22,70 @@ import me.ghui.v2er.v3.core.model.FontScale
 import me.ghui.v2er.v3.core.model.NetworkExitConfig
 import me.ghui.v2er.v3.core.model.ProxyType
 import me.ghui.v2er.v3.core.model.ThemeStyle
+import me.ghui.v2er.v4.core.data.HomeNavTab
 import me.ghui.v2er.v4.core.data.MultiSitePreferencesStore
-import me.ghui.v2er.v4.core.data.SiteSessionCoordinator
+import me.ghui.v2er.v4.core.data.SiteConfig
+import me.ghui.v2er.v4.core.data.SiteNetworkMode
+import me.ghui.v2er.v4.core.data.StartupSiteMode
+import me.ghui.v2er.v4.core.data.StartupSitePolicy
 import me.ghui.v2er.v4.core.forum.SiteId
 import me.ghui.v2er.v4.core.forum.SiteRegistry
 import me.ghui.v2er.v4.core.forum.UserAccount
 import java.io.File
 import javax.inject.Inject
 
+data class SiteSettingsSummaryItem(
+    val siteId: SiteId,
+    val displayName: String,
+    val enabled: Boolean,
+    val account: UserAccount?,
+    val config: SiteConfig,
+) {
+    val subtitle: String
+        get() {
+            if (!enabled) return "已隐藏"
+            val parts = buildList {
+                add(
+                    account?.let { "已登录：${it.displayName.ifBlank { it.username }}" }
+                        ?: "未登录",
+                )
+                val netLabel = when (config.networkMode) {
+                    SiteNetworkMode.FOLLOW_GLOBAL -> "跟随全局网络"
+                    SiteNetworkMode.CUSTOM -> {
+                        if (config.hasCustomProxy || config.hasCustomDoh) "独立网络" else "独立直连"
+                    }
+                }
+                add(netLabel)
+                if (config.hasMirror) add("镜像源")
+                if (config.hasApiV2Token) add("API v2")
+            }
+            return parts.joinToString(" · ")
+        }
+}
+
 data class SettingsUiState(
     val settings: AppSettings = AppSettings(),
-    val activeSiteId: SiteId = SiteId.V2EX,
-    val activeSiteName: String = "",
-    val account: UserAccount? = null,
+    val siteSummaries: List<SiteSettingsSummaryItem> = emptyList(),
+    val bottomTabs: List<HomeNavTab> = HomeNavTab.DEFAULT_TABS,
+    val startupSitePolicy: StartupSitePolicy = StartupSitePolicy(),
     val cacheSizeBytes: Long = 0L,
     val isClearingCache: Boolean = false,
 ) {
-    val isLoggedIn: Boolean
-        get() = account != null && account.username.isNotBlank()
+    val globalNetworkSummary: String
+        get() = formatGlobalNetworkSummary(settings.networkExitConfig)
 
-    val accountName: String
-        get() = account?.displayName?.takeIf { it.isNotBlank() }
-            ?: account?.username.orEmpty()
+    val bottomTabsSummary: String
+        get() = bottomTabs.joinToString(" / ") { it.label }
 
-    val networkExitSummary: String
-        get() = formatNetworkExitSummary(settings.networkExitConfig)
+    val startupSiteSummary: String
+        get() = when (startupSitePolicy.mode) {
+            StartupSiteMode.LAST_ACTIVE -> "记住上次访问的站点"
+            StartupSiteMode.FIXED -> {
+                val fixedId = startupSitePolicy.resolveFixedSiteId()
+                val name = siteSummaries.firstOrNull { it.siteId == fixedId }?.displayName ?: fixedId.value
+                "默认打开 $name"
+            }
+        }
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -59,42 +95,46 @@ class SettingsViewModel @Inject constructor(
     private val feedRepository: FeedRepository,
     private val siteRegistry: SiteRegistry,
     private val preferencesStore: MultiSitePreferencesStore,
-    private val siteSessionCoordinator: SiteSessionCoordinator,
 ) : ViewModel() {
-
-    private data class ActiveSiteState(
-        val siteId: SiteId,
-        val siteName: String,
-        val account: UserAccount?,
-    )
 
     private val cacheSizeBytes = MutableStateFlow(0L)
     private val isClearingCache = MutableStateFlow(false)
 
-    private val activeSiteState: Flow<ActiveSiteState> = preferencesStore.activeSiteId
-        .map { requested ->
-            siteRegistry.find(requested)?.descriptor?.id
-                ?: siteRegistry.sites.firstOrNull()?.descriptor?.id
-                ?: SiteId.V2EX
-        }
-        .flatMapLatest { siteId ->
-            val siteName = siteRegistry.find(siteId)?.descriptor?.displayName.orEmpty()
-            preferencesStore.observeAccount(siteId).map { account ->
-                ActiveSiteState(siteId = siteId, siteName = siteName, account = account)
+    private val siteIds: List<SiteId> = siteRegistry.sites.map { it.descriptor.id }
+
+    private val siteSummariesFlow: Flow<List<SiteSettingsSummaryItem>> = if (siteIds.isEmpty()) {
+        MutableStateFlow(emptyList())
+    } else {
+        val accountFlows = siteIds.map { id -> preferencesStore.observeAccount(id) }
+        combine(
+            preferencesStore.observeAllSiteConfigs(siteIds),
+            combine(accountFlows) { accounts -> accounts.toList() },
+        ) { configs, accounts ->
+            siteRegistry.sites.mapIndexed { index, site ->
+                val id = site.descriptor.id
+                SiteSettingsSummaryItem(
+                    siteId = id,
+                    displayName = site.descriptor.displayName,
+                    enabled = configs[id]?.enabled ?: true,
+                    account = accounts.getOrNull(index),
+                    config = configs[id] ?: SiteConfig(),
+                )
             }
         }
+    }
 
     val uiState: StateFlow<SettingsUiState> = combine(
         settingsRepository.settings,
-        activeSiteState,
-        cacheSizeBytes,
-        isClearingCache,
-    ) { settings, activeSite, cacheBytes, clearing ->
+        siteSummariesFlow,
+        preferencesStore.observeBottomTabs(),
+        preferencesStore.observeStartupSitePolicy(),
+        combine(cacheSizeBytes, isClearingCache) { size, clearing -> size to clearing },
+    ) { settings, summaries, bottomTabs, startupPolicy, (cacheBytes, clearing) ->
         SettingsUiState(
             settings = settings,
-            activeSiteId = activeSite.siteId,
-            activeSiteName = activeSite.siteName,
-            account = activeSite.account,
+            siteSummaries = summaries,
+            bottomTabs = bottomTabs,
+            startupSitePolicy = startupPolicy,
             cacheSizeBytes = cacheBytes,
             isClearingCache = clearing,
         )
@@ -114,7 +154,7 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
-    fun clearCache(context: Context, onComplete: () -> Unit = {}) {
+    fun clearGlobalCache(context: Context, onComplete: () -> Unit = {}) {
         if (isClearingCache.value) return
         val appContext = context.applicationContext
         viewModelScope.launch {
@@ -130,11 +170,6 @@ class SettingsViewModel @Inject constructor(
                 }
                 runCatching {
                     File(appContext.cacheDir, "shared_images").deleteRecursively()
-                }
-                runCatching {
-                    siteRegistry.sites.forEach { site ->
-                        preferencesStore.clearReadHistory(site.descriptor.id)
-                    }
                 }
             }
             cacheSizeBytes.value = withContext(Dispatchers.IO) {
@@ -157,16 +192,12 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch { settingsRepository.updateUseBuiltInBrowser(enabled) }
     }
 
-    fun logout(onComplete: () -> Unit = {}) {
-        viewModelScope.launch {
-            val requested = runCatching { preferencesStore.activeSiteId.first() }
-                .getOrDefault(SiteId.V2EX)
-            val activeSiteId = siteRegistry.find(requested)?.descriptor?.id
-                ?: siteRegistry.sites.firstOrNull()?.descriptor?.id
-                ?: SiteId.V2EX
-            siteSessionCoordinator.logout(activeSiteId)
-            onComplete()
-        }
+    fun updateBottomTabs(tabs: List<HomeNavTab>) {
+        viewModelScope.launch { preferencesStore.setBottomTabs(tabs) }
+    }
+
+    fun updateStartupSitePolicy(policy: StartupSitePolicy) {
+        viewModelScope.launch { preferencesStore.setStartupSitePolicy(policy) }
     }
 
     private fun computeCacheBytes(context: Context): Long {
@@ -182,7 +213,7 @@ class SettingsViewModel @Inject constructor(
     }
 }
 
-internal fun formatNetworkExitSummary(config: NetworkExitConfig): String {
+internal fun formatGlobalNetworkSummary(config: NetworkExitConfig): String {
     val parts = buildList {
         if (config.hasValidProxy) {
             val typeLabel = when (config.proxyType) {
@@ -191,14 +222,8 @@ internal fun formatNetworkExitSummary(config: NetworkExitConfig): String {
             }
             add("代理($typeLabel)")
         }
-        if (config.hasMirror) {
-            add("镜像源")
-        }
         if (config.hasDoh) {
             add("DoH")
-        }
-        if (config.hasApiV2Token) {
-            add("API v2")
         }
     }
     return if (parts.isEmpty()) "直连（默认）" else parts.joinToString(" · ")

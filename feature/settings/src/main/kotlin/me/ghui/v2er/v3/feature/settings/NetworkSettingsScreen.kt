@@ -17,8 +17,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.outlined.Visibility
-import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -37,15 +35,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -62,7 +55,6 @@ fun NetworkSettingsScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
-    var tokenVisible by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(viewModel) {
         viewModel.events.collect { event ->
@@ -82,7 +74,7 @@ fun NetworkSettingsScreen(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             V2erTopBar(
-                title = "网络出口配置",
+                title = "通用网络出口",
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(
@@ -187,27 +179,9 @@ fun NetworkSettingsScreen(
                     HorizontalDivider()
 
                     Text(
-                        text = "HTTPS 镜像与 DoH",
+                        text = "HTTPS DoH",
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.primary,
-                    )
-
-                    OutlinedTextField(
-                        value = uiState.mirrorOrigin,
-                        onValueChange = viewModel::onMirrorOriginChange,
-                        label = { Text("HTTPS 镜像源（可选）") },
-                        placeholder = { Text("https://mirror.example.com") },
-                        singleLine = true,
-                        enabled = !uiState.isSaving,
-                        isError = uiState.mirrorOriginError != null,
-                        supportingText = {
-                            Text(
-                                uiState.mirrorOriginError
-                                    ?: "仅支持 HTTPS，保存时会自动同步登录 Cookie 并清理旧镜像 Cookie",
-                            )
-                        },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                        modifier = Modifier.fillMaxWidth(),
                     )
 
                     OutlinedTextField(
@@ -219,51 +193,9 @@ fun NetworkSettingsScreen(
                         enabled = !uiState.isSaving,
                         isError = uiState.dohUrlError != null,
                         supportingText = {
-                            Text(uiState.dohUrlError ?: "DNS over HTTPS 解析端点，留空使用系统 DNS")
+                            Text(uiState.dohUrlError ?: "DNS over HTTPS 解析端点，留空使用系统 DNS；各站点可在「站点配置」中单独覆盖")
                         },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-
-                    HorizontalDivider()
-
-                    Text(
-                        text = "V2EX API v2（可选）",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-
-                    OutlinedTextField(
-                        value = uiState.v2exApiV2Token,
-                        onValueChange = viewModel::onApiV2TokenChange,
-                        label = { Text("Personal Access Token (Bearer)") },
-                        placeholder = { Text("留空则纯使用 HTML 解析通道") },
-                        singleLine = true,
-                        enabled = !uiState.isSaving,
-                        isError = uiState.tokenError != null,
-                        supportingText = {
-                            Text(
-                                uiState.tokenError
-                                    ?: "配置后对支持的只读接口优先走 API v2 JSON 通道，失败自动回退 HTML",
-                            )
-                        },
-                        visualTransformation = if (tokenVisible) {
-                            VisualTransformation.None
-                        } else {
-                            PasswordVisualTransformation()
-                        },
-                        trailingIcon = {
-                            IconButton(onClick = { tokenVisible = !tokenVisible }) {
-                                Icon(
-                                    imageVector = if (tokenVisible) {
-                                        Icons.Outlined.VisibilityOff
-                                    } else {
-                                        Icons.Outlined.Visibility
-                                    },
-                                    contentDescription = if (tokenVisible) "隐藏 Token" else "显示 Token",
-                                )
-                            }
-                        },
                         modifier = Modifier.fillMaxWidth(),
                     )
 

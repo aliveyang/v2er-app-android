@@ -84,6 +84,16 @@ interface NotificationSource {
 }
 
 /**
+ * 可选：收藏 / 书签话题列表数据源契约。
+ */
+interface BookmarkSource {
+    suspend fun getBookmarkedTopics(
+        cursor: PageCursor = PageCursor.Initial,
+        forceRefresh: Boolean = false,
+    ): PagedResult<TopicCard>
+}
+
+/**
  * 站点认证契约（支持 WebView 登录回调同步与当前会话查询）。
  */
 interface AuthSource {
@@ -131,6 +141,7 @@ interface ForumSite {
     val search: SearchSource? get() = null
     val members: MemberSource? get() = null
     val notifications: NotificationSource? get() = null
+    val bookmarks: BookmarkSource? get() = null
 
     fun resolveUrl(url: String): ResolvedSiteLink? = null
 }

@@ -115,6 +115,8 @@ class SiteCookieStore(
     private val lock = Any()
     private val siteCookies = LinkedHashMap<String, MutableMap<String, Cookie>>()
     private val siteBaseUrls = LinkedHashMap<String, HttpUrl>()
+    private val siteMirrorUrls = LinkedHashMap<String, HttpUrl>()
+    private val siteMirrorAliases = LinkedHashMap<String, Set<String>>()
     private val hostToSite = LinkedHashMap<String, SiteId>()
     private val jars = ConcurrentHashMap<String, CookieJar>()
     private val hydratedSites = HashSet<String>()
@@ -143,6 +145,42 @@ class SiteCookieStore(
             aliases.forEach { hostToSite[it] = siteId }
         }
         hydrate(siteId, url)
+    }
+
+    /**
+     * Registers or clears an optional mirror origin for [siteId] without overwriting its
+     * canonical [siteBaseUrls] entry.
+     */
+    fun setSiteMirrorHost(siteId: SiteId, mirrorOrigin: String?) {
+        val trimmed = mirrorOrigin?.trim().orEmpty()
+        val mirrorUrl = if (trimmed.isEmpty()) {
+            null
+        } else {
+            trimmed.toHttpUrlOrNull()
+                ?: runCatching { "https://$trimmed".toHttpUrlOrNull() }.getOrNull()
+        }
+        synchronized(lock) {
+            val previousAliases = siteMirrorAliases.remove(siteId.value).orEmpty()
+            val canonicalHost = siteBaseUrls[siteId.value]?.host?.lowercase(Locale.ROOT)
+            val canonicalRoot = canonicalHost?.removePrefix("www.")
+            for (alias in previousAliases) {
+                if (alias != canonicalHost && alias != canonicalRoot && hostToSite[alias] == siteId) {
+                    hostToSite.remove(alias)
+                }
+            }
+            if (mirrorUrl != null) {
+                val host = mirrorUrl.host.lowercase(Locale.ROOT)
+                val aliases = buildSet {
+                    add(host)
+                    if (host.startsWith("www.")) add(host.removePrefix("www."))
+                }
+                siteMirrorUrls[siteId.value] = mirrorUrl
+                siteMirrorAliases[siteId.value] = aliases
+                aliases.forEach { hostToSite[it] = siteId }
+            } else {
+                siteMirrorUrls.remove(siteId.value)
+            }
+        }
     }
 
     fun findSiteIdForHost(host: String): SiteId? {
@@ -285,6 +323,13 @@ class SiteCookieStore(
             urls.add(baseUrl.toString())
             if (baseUrl.encodedPath != "/") {
                 urls.add(baseUrl.newBuilder().encodedPath("/").build().toString())
+            }
+        }
+        val mirrorUrl = synchronized(lock) { siteMirrorUrls[siteId.value] }
+        if (mirrorUrl != null) {
+            urls.add(mirrorUrl.toString())
+            if (mirrorUrl.encodedPath != "/") {
+                urls.add(mirrorUrl.newBuilder().encodedPath("/").build().toString())
             }
         }
         val targetUrls = urls.toList()

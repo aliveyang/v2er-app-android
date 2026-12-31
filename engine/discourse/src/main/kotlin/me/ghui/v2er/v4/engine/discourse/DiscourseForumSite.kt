@@ -15,6 +15,7 @@ import me.ghui.v2er.v4.core.forum.AuthorSummary
 import me.ghui.v2er.v4.core.forum.BoardGroup
 import me.ghui.v2er.v4.core.forum.BoardRef
 import me.ghui.v2er.v4.core.forum.BoardSource
+import me.ghui.v2er.v4.core.forum.BookmarkSource
 import me.ghui.v2er.v4.core.forum.ContentBlock
 import me.ghui.v2er.v4.core.forum.FeedSource
 import me.ghui.v2er.v4.core.forum.FeedTab
@@ -89,6 +90,7 @@ class DiscourseForumSite(
     override val search: SearchSource = DiscourseSearchSource()
     override val members: MemberSource = DiscourseMemberSource()
     override val notifications: NotificationSource = DiscourseNotificationSource()
+    override val bookmarks: BookmarkSource = DiscourseBookmarkSource()
     override val auth: AuthSource = DiscourseAuthSource()
 
     override fun resolveUrl(url: String): ResolvedSiteLink? =
@@ -132,6 +134,57 @@ class DiscourseForumSite(
             }
             val body = http.get(path)
             return parseTopicList(body)
+        }
+    }
+
+    // ---------------------------------------------------------------------
+    // BookmarkSource
+    // ---------------------------------------------------------------------
+
+    private inner class DiscourseBookmarkSource : BookmarkSource {
+        override suspend fun getBookmarkedTopics(
+            cursor: PageCursor,
+            forceRefresh: Boolean,
+        ): PagedResult<TopicCard> {
+            val account = auth.fetchCurrentAccount()
+                ?: throw ForumError.AuthRequired(siteId)
+            val encodedUser = URLEncoder.encode(account.username, Charsets.UTF_8.name())
+            val path = when (cursor) {
+                PageCursor.Initial -> "/u/$encodedUser/bookmarks.json"
+                is PageCursor.PageNumber -> "/u/$encodedUser/bookmarks.json?page=${cursor.page}"
+                is PageCursor.Token -> jsonPathForToken(cursor.value)
+                is PageCursor.PostIds -> throw ForumError.UnsupportedCapability(
+                    siteId,
+                    "bookmark cursor PostIds",
+                )
+            }
+            val payload = decode<DiscourseUserBookmarksPayload>(http.get(path))
+            val list = payload.user_bookmark_list
+            val rawItems = list.bookmarks.filter { it.topic_id != null }
+            ensureCategoriesLoadedFor(rawItems.map { it.category_id })
+            val items = rawItems.map { item ->
+                val topicId = item.topic_id!!.toString()
+                val title = item.title?.takeIf { it.isNotBlank() }
+                    ?: item.fancy_title?.takeIf { it.isNotBlank() }
+                    ?: "#$topicId"
+                val replies = ((item.highest_post_number ?: 1) - 1).coerceAtLeast(0)
+                TopicCard(
+                    siteId = siteId,
+                    id = topicId,
+                    title = title,
+                    author = authorFromUser(item.user),
+                    board = item.category_id?.let { categoryCache[it] },
+                    tags = item.tags,
+                    replyCount = replies,
+                    lastActivityLabel = formatTimeLabel(
+                        item.bumped_at ?: item.updated_at ?: item.created_at,
+                    ),
+                    excerpt = item.excerpt?.takeIf { it.isNotBlank() },
+                )
+            }
+            val next = list.more_bookmarks_url?.takeIf { it.isNotBlank() && items.isNotEmpty() }
+                ?.let { PageCursor.Token(it) }
+            return PagedResult(items = items, nextCursor = next)
         }
     }
 

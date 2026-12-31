@@ -62,7 +62,4 @@ sealed interface V2erRoute {
 
     @Serializable
     data object Faq : V2erRoute
-
-    @Serializable
-    data object Vshare : V2erRoute
 }

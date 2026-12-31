@@ -9,10 +9,14 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import me.ghui.v2er.v4.core.data.HomeNavTab
 import me.ghui.v2er.v4.core.data.MultiSitePreferencesStore
+import me.ghui.v2er.v4.core.data.SiteConfig
 import me.ghui.v2er.v4.core.data.SiteSessionCoordinator
+import me.ghui.v2er.v4.core.data.StartupSiteMode
 import me.ghui.v2er.v4.core.forum.FeedTab
 import me.ghui.v2er.v4.core.forum.ForumError
 import me.ghui.v2er.v4.core.forum.ForumSite
@@ -51,6 +55,9 @@ class ForumFeedViewModel @Inject constructor(
         val activeSiteId: SiteId? = null,
         val activeSite: SiteDescriptor? = null,
         val sites: List<SiteOption> = emptyList(),
+        val bottomTabs: List<HomeNavTab> = HomeNavTab.DEFAULT_TABS,
+        val selectedBottomTab: HomeNavTab = HomeNavTab.FEED,
+        val unreadNotificationCount: Int = 0,
         val tabs: List<FeedTab> = emptyList(),
         val selectedTabId: String? = null,
         val topics: List<TopicCard> = emptyList(),
@@ -88,14 +95,58 @@ class ForumFeedViewModel @Inject constructor(
 
     private val siteStates = mutableMapOf<String, SiteFeedState>()
     private val accounts = mutableMapOf<String, UserAccount?>()
+    private val siteConfigs = mutableMapOf<String, SiteConfig>()
     private val readIds = mutableMapOf<String, Set<String>>()
     private val loadJobs = mutableMapOf<String, Job>()
     private val loadMoreJobs = mutableMapOf<String, Job>()
 
     private var activeSiteId: SiteId? = null
     private var readIdsJob: Job? = null
+    private var bottomTabs: List<HomeNavTab> = HomeNavTab.DEFAULT_TABS
+    private var selectedBottomTab: HomeNavTab = HomeNavTab.FEED
+    private val unreadCounts = mutableMapOf<String, Int>()
+
+    val activeChallengeBridge: ChallengeBridge
+        get() = challengeBridge
+
+    fun activeForumSite(): ForumSite? = activeSiteId?.let(siteRegistry::find)
 
     init {
+        val allSiteIds = siteRegistry.sites.map { it.descriptor.id }
+        viewModelScope.launch {
+            preferencesStore.observeBottomTabs().collect { tabs ->
+                bottomTabs = tabs
+                if (selectedBottomTab !in tabs) {
+                    selectedBottomTab = HomeNavTab.FEED
+                }
+                publish()
+            }
+        }
+        viewModelScope.launch {
+            preferencesStore.observeAllSiteConfigs(allSiteIds).collect { configs ->
+                configs.forEach { (id, cfg) -> siteConfigs[id.value] = cfg }
+                val currentActive = activeSiteId
+                if (currentActive != null && configs[currentActive]?.enabled == false) {
+                    val fallback = allSiteIds.firstOrNull { configs[it]?.enabled != false }
+                    if (fallback != null && fallback != currentActive) {
+                        switchSite(fallback)
+                    }
+                }
+                publish()
+            }
+        }
+        viewModelScope.launch {
+            runCatching {
+                val policy = preferencesStore.observeStartupSitePolicy().first()
+                if (policy.mode == StartupSiteMode.FIXED) {
+                    val target = policy.resolveFixedSiteId()
+                    val cfg = preferencesStore.observeSiteConfig(target).first()
+                    if (cfg.enabled && siteRegistry.find(target) != null) {
+                        sessionCoordinator.switchSite(target)
+                    }
+                }
+            }
+        }
         siteRegistry.sites.forEach { site ->
             viewModelScope.launch {
                 preferencesStore.observeAccount(site.descriptor.id).collect { account ->
@@ -105,6 +156,10 @@ class ForumFeedViewModel @Inject constructor(
                     publish()
                     if (previous == null && account != null) {
                         reloadAuthTabIfNeeded(siteId)
+                        refreshUnreadCount(siteId)
+                    } else if (account == null) {
+                        unreadCounts[siteId.value] = 0
+                        publish()
                     }
                 }
             }
@@ -117,6 +172,27 @@ class ForumFeedViewModel @Inject constructor(
                 .collect { site ->
                     onActiveSiteChanged(site)
                 }
+        }
+    }
+
+    fun selectBottomTab(tab: HomeNavTab) {
+        if (tab !in bottomTabs) return
+        selectedBottomTab = tab
+        publish()
+    }
+
+    fun updateUnreadCount(siteId: SiteId, count: Int) {
+        unreadCounts[siteId.value] = count.coerceAtLeast(0)
+        if (activeSiteId == siteId) publish()
+    }
+
+    private fun refreshUnreadCount(siteId: SiteId) {
+        val site = siteRegistry.find(siteId) ?: return
+        val notifSource = site.notifications ?: return
+        if (accounts[siteId.value] == null) return
+        viewModelScope.launch {
+            runCatching { notifSource.getUnreadCount() }
+                .onSuccess { count -> updateUnreadCount(siteId, count) }
         }
     }
 
@@ -143,6 +219,15 @@ class ForumFeedViewModel @Inject constructor(
 
     private fun onActiveSiteChanged(site: ForumSite) {
         val siteId = site.descriptor.id
+        if (siteConfigs[siteId.value]?.enabled == false) {
+            val fallback = siteRegistry.sites
+                .map { it.descriptor.id }
+                .firstOrNull { siteConfigs[it.value]?.enabled != false }
+            if (fallback != null && fallback != siteId) {
+                switchSite(fallback)
+                return
+            }
+        }
         activeSiteId = siteId
         readIdsJob?.cancel()
         readIdsJob = viewModelScope.launch {
@@ -520,14 +605,33 @@ class ForumFeedViewModel @Inject constructor(
         val siteState = siteStates[siteId.value] ?: SiteFeedState()
         val activeSiteObject = siteRegistry.find(siteId)
         val capabilities = activeSiteObject?.descriptor?.capabilities
-        val options = siteRegistry.sites.map { site ->
+        val enabledSites = siteRegistry.sites.filter { site ->
+            siteConfigs[site.descriptor.id.value]?.enabled != false
+        }.ifEmpty { siteRegistry.sites }
+        val options = enabledSites.map { site ->
             SiteOption(descriptor = site.descriptor, account = accounts[site.descriptor.id.value])
+        }
+        val visibleBottomTabs = bottomTabs.filter { tab ->
+            when (tab) {
+                HomeNavTab.NOTIFICATIONS -> capabilities?.supportsNotifications == true &&
+                    activeSiteObject?.notifications != null
+                HomeNavTab.BOOKMARKS -> activeSiteObject?.bookmarks != null
+                else -> true
+            }
+        }.ifEmpty { listOf(HomeNavTab.FEED) }
+        val safeSelectedBottom = if (selectedBottomTab in visibleBottomTabs) {
+            selectedBottomTab
+        } else {
+            HomeNavTab.FEED
         }
         _state.update { current ->
             current.copy(
                 activeSiteId = siteId,
                 activeSite = activeSiteObject?.descriptor,
                 sites = options,
+                bottomTabs = visibleBottomTabs,
+                selectedBottomTab = safeSelectedBottom,
+                unreadNotificationCount = unreadCounts[siteId.value] ?: 0,
                 tabs = siteState.tabs,
                 selectedTabId = siteState.selectedTabId ?: siteState.tabs.firstOrNull()?.id,
                 topics = siteState.topics,

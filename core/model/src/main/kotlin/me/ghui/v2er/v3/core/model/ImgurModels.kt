@@ -14,20 +14,3 @@ data class ImgurUploadItem(
     val mimeType: String = "",
     val uploadedAtEpochSeconds: Long = 0L,
 )
-
-@Serializable
-data class VshareItem(
-    val id: String,
-    val name: String,
-    val description: String = "",
-    val url: String = "",
-    val icon: String = "",
-    val iconClass: String = "",
-)
-
-@Serializable
-data class VshareVersionInfo(
-    val version: Int = 0,
-    val lastUpdated: String = "",
-    val items: List<VshareItem> = emptyList(),
-)

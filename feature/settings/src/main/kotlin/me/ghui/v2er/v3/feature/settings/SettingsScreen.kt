@@ -9,10 +9,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -44,11 +46,10 @@ import me.ghui.v2er.v3.core.model.DarkModeMode
 import me.ghui.v2er.v3.core.model.FontScale
 import me.ghui.v2er.v3.core.model.ThemeStyle
 import me.ghui.v2er.v3.core.ui.component.V2erTopBar
+import me.ghui.v2er.v4.core.data.HomeNavTab
+import me.ghui.v2er.v4.core.data.StartupSiteMode
+import me.ghui.v2er.v4.core.data.StartupSitePolicy
 import me.ghui.v2er.v4.core.forum.SiteId
-
-private const val V2ER_TWITTER_URL = "https://twitter.com/v2er_app"
-private const val V2ER_TELEGRAM_URL = "https://t.me/v2er_app"
-private const val V2ER_HELP_URL = "https://v2er.app/help"
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -56,10 +57,8 @@ fun SettingsScreen(
     onBack: () -> Unit,
     onOpenDarkModeSettings: () -> Unit,
     onOpenNetworkSettings: () -> Unit,
+    onOpenSiteSettings: (SiteId) -> Unit,
     onOpenFaq: () -> Unit,
-    onOpenVshare: () -> Unit,
-    onOpenLogin: (SiteId) -> Unit,
-    onOpenUrl: (String) -> Unit,
     modifier: Modifier = Modifier,
     viewModel: SettingsViewModel = hiltViewModel(),
 ) {
@@ -71,14 +70,14 @@ fun SettingsScreen(
 
     var showThemeStyleDialog by remember { mutableStateOf(false) }
     var showFontScaleDialog by remember { mutableStateOf(false) }
-    var showLogoutDialog by remember { mutableStateOf(false) }
+    var showBottomTabsDialog by remember { mutableStateOf(false) }
+    var showStartupSiteDialog by remember { mutableStateOf(false) }
 
     val versionName = remember(context) {
         runCatching {
             context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()
         }.getOrDefault("")
     }
-    val siteName = uiState.activeSiteName.ifBlank { "当前站点" }
 
     LaunchedEffect(Unit) {
         viewModel.refreshCacheSize(context)
@@ -138,8 +137,38 @@ fun SettingsScreen(
                 )
             }
 
+            item {
+                SettingsClickRow(
+                    title = "底部导航栏",
+                    subtitle = uiState.bottomTabsSummary,
+                    onClick = { showBottomTabsDialog = true },
+                )
+            }
+
             item { HorizontalDivider() }
-            item { SettingsSectionHeader("浏览与网络") }
+            item { SettingsSectionHeader("站点配置（按站隔离）") }
+
+            items(
+                items = uiState.siteSummaries,
+                key = { it.siteId.value },
+            ) { site ->
+                SettingsClickRow(
+                    title = site.displayName,
+                    subtitle = site.subtitle,
+                    onClick = { onOpenSiteSettings(site.siteId) },
+                )
+            }
+
+            item {
+                SettingsClickRow(
+                    title = "默认启动站点",
+                    subtitle = uiState.startupSiteSummary,
+                    onClick = { showStartupSiteDialog = true },
+                )
+            }
+
+            item { HorizontalDivider() }
+            item { SettingsSectionHeader("浏览与全局网络") }
 
             item {
                 SettingsSwitchRow(
@@ -152,55 +181,29 @@ fun SettingsScreen(
 
             item {
                 SettingsClickRow(
-                    title = "网络出口配置",
-                    subtitle = uiState.networkExitSummary,
+                    title = "通用网络出口",
+                    subtitle = uiState.globalNetworkSummary,
                     onClick = onOpenNetworkSettings,
                 )
             }
 
             item {
                 SettingsClickRow(
-                    title = "清理缓存",
+                    title = "清理全局图片缓存",
                     subtitle = if (uiState.isClearingCache) {
                         "正在清理..."
                     } else {
-                        "当前图片与内存缓存：${formatCacheSize(uiState.cacheSizeBytes)}"
+                        "当前图片与内存缓存：${formatCacheSize(uiState.cacheSizeBytes)}（不影响各站已读记录）"
                     },
                     showArrow = false,
                     onClick = {
-                        viewModel.clearCache(context) {
+                        viewModel.clearGlobalCache(context) {
                             coroutineScope.launch {
-                                snackbarHostState.showSnackbar("缓存已清理")
+                                snackbarHostState.showSnackbar("全局图片缓存已清理")
                             }
                         }
                     },
                 )
-            }
-
-            item { HorizontalDivider() }
-            item { SettingsSectionHeader("账号") }
-
-            item {
-                if (uiState.isLoggedIn) {
-                    ListItem(
-                        headlineContent = {
-                            Text(
-                                text = "退出登录",
-                                color = MaterialTheme.colorScheme.error,
-                            )
-                        },
-                        supportingContent = {
-                            Text("$siteName · ${uiState.accountName}")
-                        },
-                        modifier = Modifier.clickable { showLogoutDialog = true },
-                    )
-                } else {
-                    SettingsClickRow(
-                        title = "登录 $siteName",
-                        subtitle = "登录后可发帖、回复、感谢、签到及同步收藏",
-                        onClick = { onOpenLogin(uiState.activeSiteId) },
-                    )
-                }
             }
 
             item { HorizontalDivider() }
@@ -209,40 +212,8 @@ fun SettingsScreen(
             item {
                 SettingsClickRow(
                     title = "常见问题（FAQ）",
-                    subtitle = "V2er 使用说明与问题排查",
+                    subtitle = "使用说明与问题排查",
                     onClick = onOpenFaq,
-                )
-            }
-
-            item {
-                SettingsClickRow(
-                    title = "Vshare 资源推荐",
-                    subtitle = "社区工具与精选资源",
-                    onClick = onOpenVshare,
-                )
-            }
-
-            item {
-                SettingsClickRow(
-                    title = "V2er 帮助文档",
-                    subtitle = V2ER_HELP_URL,
-                    onClick = { onOpenUrl(V2ER_HELP_URL) },
-                )
-            }
-
-            item {
-                SettingsClickRow(
-                    title = "Twitter",
-                    subtitle = "@v2er_app",
-                    onClick = { onOpenUrl(V2ER_TWITTER_URL) },
-                )
-            }
-
-            item {
-                SettingsClickRow(
-                    title = "Telegram 群组",
-                    subtitle = "t.me/v2er_app",
-                    onClick = { onOpenUrl(V2ER_TELEGRAM_URL) },
                 )
             }
 
@@ -283,32 +254,102 @@ fun SettingsScreen(
         )
     }
 
-    if (showLogoutDialog) {
-        AlertDialog(
-            onDismissRequest = { showLogoutDialog = false },
-            title = { Text("退出登录") },
-            text = { Text("确定要退出当前 $siteName 账号并清除本地登录 Cookie 吗？") },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showLogoutDialog = false
-                        viewModel.logout {
-                            coroutineScope.launch {
-                                snackbarHostState.showSnackbar("已退出登录")
-                            }
-                        }
-                    },
-                ) {
-                    Text("退出登录", color = MaterialTheme.colorScheme.error)
-                }
+    if (showBottomTabsDialog) {
+        BottomTabsChoiceDialog(
+            selectedTabs = uiState.bottomTabs,
+            onConfirm = { nextTabs ->
+                viewModel.updateBottomTabs(nextTabs)
+                showBottomTabsDialog = false
             },
-            dismissButton = {
-                TextButton(onClick = { showLogoutDialog = false }) {
-                    Text("取消")
-                }
-            },
+            onDismiss = { showBottomTabsDialog = false },
         )
     }
+
+    if (showStartupSiteDialog) {
+        val enabledSites = uiState.siteSummaries.filter { it.enabled }
+        val options = buildList {
+            add(StartupSitePolicy(mode = StartupSiteMode.LAST_ACTIVE) to "记住上次访问的站点")
+            enabledSites.forEach { site ->
+                add(
+                    StartupSitePolicy(
+                        mode = StartupSiteMode.FIXED,
+                        fixedSiteId = site.siteId.value,
+                    ) to "始终打开 ${site.displayName}",
+                )
+            }
+        }
+        SingleChoiceDialog(
+            title = "默认启动站点",
+            options = options,
+            selected = uiState.startupSitePolicy,
+            onSelect = { policy ->
+                viewModel.updateStartupSitePolicy(policy)
+                showStartupSiteDialog = false
+            },
+            onDismiss = { showStartupSiteDialog = false },
+        )
+    }
+}
+
+@Composable
+private fun BottomTabsChoiceDialog(
+    selectedTabs: List<HomeNavTab>,
+    onConfirm: (List<HomeNavTab>) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var draft by remember(selectedTabs) { mutableStateOf(selectedTabs.toSet()) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("自定义底部导航栏") },
+        text = {
+            Column {
+                Text(
+                    text = "自由选择要显示的底栏入口（动态为主入口常驻，默认显示前 4 项）",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(bottom = 8.dp),
+                )
+                HomeNavTab.entries.forEach { tab ->
+                    val isFeed = tab == HomeNavTab.FEED
+                    val checked = isFeed || tab in draft
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = !isFeed) {
+                                draft = if (tab in draft) draft - tab else draft + tab
+                            }
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Checkbox(
+                            checked = checked,
+                            enabled = !isFeed,
+                            onCheckedChange = { isChecked ->
+                                if (!isFeed) {
+                                    draft = if (isChecked) draft + tab else draft - tab
+                                }
+                            },
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = if (isFeed) "${tab.label}（常驻）" else tab.label,
+                            style = MaterialTheme.typography.bodyLarge,
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onConfirm(HomeNavTab.normalize(draft.toList())) }) {
+                Text("确定")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("取消")
+            }
+        },
+    )
 }
 
 @Composable

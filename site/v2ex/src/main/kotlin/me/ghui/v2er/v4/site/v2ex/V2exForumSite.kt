@@ -20,6 +20,7 @@ import me.ghui.v2er.v4.core.forum.AuthorSummary
 import me.ghui.v2er.v4.core.forum.BoardGroup
 import me.ghui.v2er.v4.core.forum.BoardRef
 import me.ghui.v2er.v4.core.forum.BoardSource
+import me.ghui.v2er.v4.core.forum.BookmarkSource
 import me.ghui.v2er.v4.core.forum.ContentBlock
 import me.ghui.v2er.v4.core.forum.FeedSource
 import me.ghui.v2er.v4.core.forum.FeedTab
@@ -73,7 +74,11 @@ class V2exForumSite(
 
     private val siteId: SiteId = SiteId.V2EX
     private val baseUrl: String = baseUrl.trimEnd('/')
-    private val client: OkHttpClient = httpClientFactory.clientFor(siteId, this.baseUrl)
+    private val client: OkHttpClient = httpClientFactory.clientFor(
+        siteId = siteId,
+        baseUrl = this.baseUrl,
+        supportsMirrorRewrite = true,
+    )
     private val htmlService: V2exHtmlService = V2exHtmlService(client, this.baseUrl)
     private val soV2exService: SoV2exService = SoV2exService(
         client = client,
@@ -93,6 +98,7 @@ class V2exForumSite(
     override val search: SearchSource = V2exSearchSource()
     override val members: MemberSource = V2exMemberSource()
     override val notifications: NotificationSource = V2exNotificationSource()
+    override val bookmarks: BookmarkSource = V2exBookmarkSource()
     override val auth: AuthSource = V2exAuthSource()
 
     // ---------------------------------------------------------------------
@@ -121,6 +127,29 @@ class V2exForumSite(
             return PagedResult(
                 items = newsPage.items.map { it.toTopicCard() },
                 nextCursor = if (supportsPagination && newsPage.hasMore && newsPage.items.isNotEmpty()) {
+                    PageCursor.PageNumber(page + 1)
+                } else {
+                    null
+                },
+                totalCount = newsPage.totalCount.takeIf { it > 0 },
+            )
+        }
+    }
+
+    // ---------------------------------------------------------------------
+    // BookmarkSource
+    // ---------------------------------------------------------------------
+
+    private inner class V2exBookmarkSource : BookmarkSource {
+        override suspend fun getBookmarkedTopics(
+            cursor: PageCursor,
+            forceRefresh: Boolean,
+        ): PagedResult<TopicCard> {
+            val page = pageFromCursor(cursor, "bookmark cursor")
+            val newsPage = perform { htmlService.fetchStarredTopics(page) }
+            return PagedResult(
+                items = newsPage.items.map { it.toTopicCard() },
+                nextCursor = if (newsPage.hasMore && newsPage.items.isNotEmpty()) {
                     PageCursor.PageNumber(page + 1)
                 } else {
                     null

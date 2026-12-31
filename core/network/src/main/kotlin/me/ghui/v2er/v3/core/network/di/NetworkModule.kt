@@ -15,7 +15,6 @@ import me.ghui.v2er.v3.core.network.client.UploadClient
 import me.ghui.v2er.v3.core.network.client.V2erCookieJar
 import me.ghui.v2er.v3.core.network.thirdparty.ImgurService
 import me.ghui.v2er.v3.core.network.thirdparty.SoV2exService
-import me.ghui.v2er.v3.core.network.thirdparty.VshareService
 import me.ghui.v2er.v3.core.network.v2ex.V2exHtmlService
 import me.ghui.v2er.v3.core.network.v2ex.V2exJsonService
 import okhttp3.OkHttpClient
@@ -111,12 +110,5 @@ abstract class NetworkModule {
             @UploadClient client: OkHttpClient,
             json: Json,
         ): ImgurService = ImgurService(uploadClient = client, json = json)
-
-        @Provides
-        @Singleton
-        fun provideVshareService(
-            @ApiClient client: OkHttpClient,
-            json: Json,
-        ): VshareService = VshareService(client = client, json = json)
     }
 }

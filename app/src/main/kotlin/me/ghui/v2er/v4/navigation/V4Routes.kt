@@ -70,7 +70,7 @@ sealed interface V4Route {
     data object Faq : V4Route
 
     @Serializable
-    data object Vshare : V4Route
+    data class SiteSettings(val siteId: String) : V4Route
 
     @Serializable
     data class WapBrowser(

@@ -30,7 +30,7 @@ import me.ghui.v2er.v3.feature.settings.DarkModeSettingsScreen
 import me.ghui.v2er.v3.feature.settings.FaqScreen
 import me.ghui.v2er.v3.feature.settings.NetworkSettingsScreen
 import me.ghui.v2er.v3.feature.settings.SettingsScreen
-import me.ghui.v2er.v3.feature.settings.VshareScreen
+import me.ghui.v2er.v3.feature.settings.SiteSettingsScreen
 import me.ghui.v2er.v3.feature.settings.WapBrowserScreen
 import me.ghui.v2er.v4.core.forum.SiteId
 import me.ghui.v2er.v4.core.forum.SiteRegistry
@@ -50,6 +50,8 @@ fun V4NavHost(
     siteRegistry: SiteRegistry,
     challengeBridge: ChallengeBridge,
     settings: AppSettings,
+    isDarkTheme: Boolean = false,
+    onToggleDarkMode: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -156,11 +158,20 @@ fun V4NavHost(
         ) {
             composable<V4Route.Home> {
                 ForumFeedScreen(
+                    isDarkTheme = isDarkTheme,
+                    onToggleDarkMode = onToggleDarkMode,
                     onTopicClick = { siteId, topicId ->
                         safeNavigate(V4Route.Topic(siteId = siteId.value, topicId = topicId), true)
                     },
-                    onBoardsClick = { siteId ->
-                        safeNavigate(V4Route.Boards(siteId = siteId.value), true)
+                    onTopicFloorClick = { siteId, topicId, floor ->
+                        safeNavigate(
+                            V4Route.Topic(
+                                siteId = siteId.value,
+                                topicId = topicId,
+                                initialFloor = floor,
+                            ),
+                            true,
+                        )
                     },
                     onBoardClick = { siteId, boardId, boardName ->
                         if (boardId.isNotBlank()) {
@@ -178,11 +189,13 @@ fun V4NavHost(
                     onSearchClick = { siteId ->
                         safeNavigate(V4Route.Search(siteId = siteId.value), true)
                     },
-                    onNotificationsClick = { siteId ->
-                        safeNavigate(V4Route.Notifications(siteId = siteId.value), true)
-                    },
+                    onOpenUrl = openUrl,
                     onLoginClick = openLogin,
+                    onSiteSettingsClick = { siteId ->
+                        safeNavigate(V4Route.SiteSettings(siteId = siteId.value), true)
+                    },
                     onSettingsClick = { safeNavigate(V4Route.Settings, true) },
+                    onFaqClick = { safeNavigate(V4Route.Faq, true) },
                 )
             }
 
@@ -290,10 +303,17 @@ fun V4NavHost(
                     onBack = onBack,
                     onOpenDarkModeSettings = { safeNavigate(V4Route.DarkModeSettings, true) },
                     onOpenNetworkSettings = { safeNavigate(V4Route.NetworkSettings, true) },
+                    onOpenSiteSettings = { siteId ->
+                        safeNavigate(V4Route.SiteSettings(siteId = siteId.value), true)
+                    },
                     onOpenFaq = { safeNavigate(V4Route.Faq, true) },
-                    onOpenVshare = { safeNavigate(V4Route.Vshare, true) },
+                )
+            }
+
+            composable<V4Route.SiteSettings> {
+                SiteSettingsScreen(
+                    onBack = onBack,
                     onOpenLogin = openLogin,
-                    onOpenUrl = openUrl,
                 )
             }
 
@@ -314,13 +334,6 @@ fun V4NavHost(
 
             composable<V4Route.Faq> {
                 FaqScreen(
-                    onBack = onBack,
-                    onOpenUrl = openUrl,
-                )
-            }
-
-            composable<V4Route.Vshare> {
-                VshareScreen(
                     onBack = onBack,
                     onOpenUrl = openUrl,
                 )

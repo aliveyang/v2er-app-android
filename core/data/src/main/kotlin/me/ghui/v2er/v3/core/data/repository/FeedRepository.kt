@@ -12,9 +12,7 @@ import me.ghui.v2er.v3.core.model.HomeTab
 import me.ghui.v2er.v3.core.model.NewsPage
 import me.ghui.v2er.v3.core.model.NodeNavGroup
 import me.ghui.v2er.v3.core.model.StarredNodeItem
-import me.ghui.v2er.v3.core.model.VshareVersionInfo
 import me.ghui.v2er.v3.core.model.XnaPage
-import me.ghui.v2er.v3.core.network.thirdparty.VshareService
 import me.ghui.v2er.v3.core.network.v2ex.V2exHtmlService
 import me.ghui.v2er.v3.core.network.v2ex.V2exJsonService
 import javax.inject.Inject
@@ -32,7 +30,6 @@ interface FeedRepository {
     suspend fun getSpecialCare(page: Int = 1, forceRefresh: Boolean = false): NewsPage
     suspend fun getStarredTopics(page: Int = 1, forceRefresh: Boolean = false): NewsPage
     suspend fun getStarredNodes(forceRefresh: Boolean = false): List<StarredNodeItem>
-    suspend fun getVshareVersion(): VshareVersionInfo
     fun clearCache()
 }
 
@@ -40,7 +37,6 @@ interface FeedRepository {
 class DefaultFeedRepository @Inject constructor(
     private val htmlService: V2exHtmlService,
     private val jsonService: V2exJsonService,
-    private val vshareService: VshareService,
     private val feedMemoryCache: FeedMemoryCache,
     private val diskSnapshotCache: DiskSnapshotCache,
     private val deduplicator: InFlightRequestDeduplicator,
@@ -178,8 +174,6 @@ class DefaultFeedRepository @Inject constructor(
         feedMemoryCache.putStarredNodes(result, epoch)
         return result
     }
-
-    override suspend fun getVshareVersion(): VshareVersionInfo = vshareService.fetchVersionInfo()
 
     override fun clearCache() {
         feedMemoryCache.clear()

@@ -10,4 +10,5 @@ dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.coil.compose)
     implementation(projects.core.forumApi)
+    implementation(projects.core.network)
 }

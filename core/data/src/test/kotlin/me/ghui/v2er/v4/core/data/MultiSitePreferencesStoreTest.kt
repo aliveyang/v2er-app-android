@@ -4,6 +4,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import me.ghui.v2er.v3.core.data.preferences.InMemoryPreferencesDataStore
+import me.ghui.v2er.v3.core.model.NetworkExitConfig
+import me.ghui.v2er.v3.core.model.ProxyType
 import me.ghui.v2er.v4.core.forum.ActionFeedback
 import me.ghui.v2er.v4.core.forum.AuthSource
 import me.ghui.v2er.v4.core.forum.BoardGroup
@@ -16,6 +18,7 @@ import me.ghui.v2er.v4.core.forum.PageCursor
 import me.ghui.v2er.v4.core.forum.PagedResult
 import me.ghui.v2er.v4.core.forum.PostItem
 import me.ghui.v2er.v4.core.forum.ReplyDraft
+import me.ghui.v2er.v4.core.forum.SiteCapabilities
 import me.ghui.v2er.v4.core.forum.SiteDescriptor
 import me.ghui.v2er.v4.core.forum.SiteId
 import me.ghui.v2er.v4.core.forum.TopicCard
@@ -140,6 +143,87 @@ class MultiSitePreferencesStoreTest {
         site.accountProvider = { throw IllegalStateException("network down") }
         assertNull(coordinator.refreshAccount(SiteId.V2EX))
         assertEquals(account, store.observeAccount(SiteId.V2EX).first())
+    }
+
+    @Test
+    fun siteConfig_isIsolatedPerSite_andEnforcesCapabilityScoping() = runTest {
+        val store = createStore()
+        val v2exConfig = SiteConfig(
+            enabled = true,
+            networkMode = SiteNetworkMode.CUSTOM,
+            proxyEnabled = true,
+            proxyType = ProxyType.SOCKS5,
+            proxyHost = "127.0.0.1",
+            proxyPort = 1080,
+            dohUrl = "https://dns.example/dns-query",
+            mirrorOrigin = "https://mirror.example.com/",
+            apiV2Token = "secret-token",
+        )
+        store.updateSiteConfig(SiteId.V2EX, v2exConfig)
+
+        val savedV2ex = store.observeSiteConfig(SiteId.V2EX).first()
+        val savedLinuxDo = store.observeSiteConfig(SiteId.LINUX_DO).first()
+
+        assertEquals("https://mirror.example.com", savedV2ex.mirrorOrigin)
+        assertEquals("secret-token", savedV2ex.apiV2Token)
+        assertEquals(SiteNetworkMode.FOLLOW_GLOBAL, savedLinuxDo.networkMode)
+        assertFalse(savedLinuxDo.proxyEnabled)
+
+        val globalConfig = NetworkExitConfig(
+            proxyEnabled = true,
+            proxyType = ProxyType.HTTP,
+            proxyHost = "127.0.0.1",
+            proxyPort = 7890,
+            dohUrl = "https://global.dns/dns-query",
+        )
+        val effectiveV2ex = savedV2ex.toEffectiveNetworkConfig(
+            globalConfig = globalConfig,
+            capabilities = SiteCapabilities(supportsMirrorOrigin = true, supportsApiV2Token = true),
+        )
+        assertEquals(ProxyType.SOCKS5, effectiveV2ex.proxyType)
+        assertEquals(1080, effectiveV2ex.proxyPort)
+        assertEquals("https://mirror.example.com", effectiveV2ex.mirrorOrigin)
+        assertEquals("secret-token", effectiveV2ex.v2exApiV2Token)
+
+        val effectiveLinuxDo = savedLinuxDo.copy(
+            mirrorOrigin = "https://should-be-stripped.example",
+            apiV2Token = "should-be-stripped",
+        ).toEffectiveNetworkConfig(
+            globalConfig = globalConfig,
+            capabilities = SiteCapabilities(supportsMirrorOrigin = false, supportsApiV2Token = false),
+        )
+        assertEquals(ProxyType.HTTP, effectiveLinuxDo.proxyType)
+        assertEquals(7890, effectiveLinuxDo.proxyPort)
+        assertEquals("", effectiveLinuxDo.mirrorOrigin)
+        assertEquals("", effectiveLinuxDo.v2exApiV2Token)
+    }
+
+    @Test
+    fun bottomTabs_defaultsToFirstFour_andAlwaysPreservesFeed() = runTest {
+        val store = createStore()
+        assertEquals(
+            listOf(HomeNavTab.FEED, HomeNavTab.BOARDS, HomeNavTab.NOTIFICATIONS, HomeNavTab.BOOKMARKS),
+            store.observeBottomTabs().first(),
+        )
+
+        store.setBottomTabs(listOf(HomeNavTab.PROFILE, HomeNavTab.BOOKMARKS))
+        assertEquals(
+            listOf(HomeNavTab.FEED, HomeNavTab.BOOKMARKS, HomeNavTab.PROFILE),
+            store.observeBottomTabs().first(),
+        )
+    }
+
+    @Test
+    fun startupSitePolicy_persistsFixedSite() = runTest {
+        val store = createStore()
+        assertEquals(StartupSiteMode.LAST_ACTIVE, store.observeStartupSitePolicy().first().mode)
+
+        store.setStartupSitePolicy(
+            StartupSitePolicy(mode = StartupSiteMode.FIXED, fixedSiteId = SiteId.LINUX_DO.value),
+        )
+        val loaded = store.observeStartupSitePolicy().first()
+        assertEquals(StartupSiteMode.FIXED, loaded.mode)
+        assertEquals(SiteId.LINUX_DO, loaded.resolveFixedSiteId())
     }
 
     private class AccountFakeSite(siteId: SiteId) : ForumSite {

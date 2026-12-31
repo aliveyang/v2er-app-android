@@ -254,6 +254,34 @@ internal data class DiscourseMemberPayload(
 )
 
 @Serializable
+internal data class DiscourseUserBookmarkDto(
+    val id: Long? = null,
+    val topic_id: Long? = null,
+    val title: String? = null,
+    val fancy_title: String? = null,
+    val category_id: Int? = null,
+    @Serializable(with = DiscourseTagListSerializer::class)
+    val tags: List<String> = emptyList(),
+    val highest_post_number: Int? = null,
+    val bumped_at: String? = null,
+    val created_at: String? = null,
+    val updated_at: String? = null,
+    val excerpt: String? = null,
+    val user: DiscourseUserDto? = null,
+)
+
+@Serializable
+internal data class DiscourseUserBookmarkListDto(
+    val more_bookmarks_url: String? = null,
+    val bookmarks: List<DiscourseUserBookmarkDto> = emptyList(),
+)
+
+@Serializable
+internal data class DiscourseUserBookmarksPayload(
+    val user_bookmark_list: DiscourseUserBookmarkListDto = DiscourseUserBookmarkListDto(),
+)
+
+@Serializable
 internal data class DiscourseNotificationDataDto(
     val topic_title: String? = null,
     val display_username: String? = null,

@@ -35,8 +35,8 @@ private data class FaqItem(
 
 private val FAQ_ITEMS = listOf(
     FaqItem(
-        question = "无法直接访问 V2EX 或图片加载缓慢怎么办？",
-        answer = "可以在「设置 -> 网络出口配置」中配置 HTTP / SOCKS5 代理（支持 IPv6）、HTTPS 镜像源或 HTTPS DoH。保存后会自动刷新连接池与缓存。",
+        question = "无法直接访问站点或图片加载缓慢怎么办？",
+        answer = "可以在「设置 -> 通用网络出口」中配置全局 HTTP / SOCKS5 代理（支持 IPv6）或 HTTPS DoH，也可以在对应站点的「站点配置」中启用独立网络覆盖。V2EX 还可在 V2EX 站点配置中单独设置 HTTPS 镜像源。保存后会自动刷新对应站点的连接池与缓存。",
     ),
     FaqItem(
         question = "两步验证（2FA）如何快速输入？",
@@ -50,7 +50,7 @@ private val FAQ_ITEMS = listOf(
     ),
     FaqItem(
         question = "V2EX API v2 Token 是干什么用的？",
-        answer = "填写 Personal Access Token 后，部分只读接口会优先通过官方 API v2 JSON 通道拉取；如果 Token 失效或遇到限流，会自动回退至 HTML 解析通道，不影响正常使用。",
+        answer = "在「设置 -> 站点配置 -> V2EX」中填写 Personal Access Token 后，部分只读接口会优先通过官方 API v2 JSON 通道拉取；如果 Token 失效或遇到限流，会自动回退至 HTML 解析通道，不影响正常使用。",
         linkLabel = "前往 V2EX Token 设置页",
         linkUrl = "https://www.v2ex.com/settings/tokens",
     ),
@@ -59,10 +59,8 @@ private val FAQ_ITEMS = listOf(
         answer = "V2er v4 基于 Android 14+ Scoped MediaStore 保存图片到 Pictures/V2er，无需申请任何存储权限。",
     ),
     FaqItem(
-        question = "如何反馈问题或查看帮助文档？",
-        answer = "欢迎访问 V2er 帮助文档或在 Telegram 群组与社区交流反馈。",
-        linkLabel = "打开 V2er 帮助文档",
-        linkUrl = "https://v2er.app/help",
+        question = "多个站点的账号、网络与已读记录会互相影响吗？",
+        answer = "不会。每个站点的登录 Cookie、已读历史、缓存与分站网络配置都按站点完全隔离，互不串扰。",
     ),
 )
 
