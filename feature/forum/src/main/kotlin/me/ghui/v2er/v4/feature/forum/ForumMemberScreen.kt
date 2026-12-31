@@ -47,6 +47,7 @@ import me.ghui.v2er.v4.core.forum.MemberProfile
 import me.ghui.v2er.v4.core.forum.SiteId
 import me.ghui.v2er.v4.core.forum.SiteRegistry
 import me.ghui.v2er.v4.core.network.ChallengeBridge
+import me.ghui.v2er.v4.core.network.SiteSessionGeneration
 import javax.inject.Inject
 
 @HiltViewModel
@@ -55,6 +56,7 @@ class ForumMemberViewModel @Inject constructor(
     private val siteRegistry: SiteRegistry,
     private val preferencesStore: MultiSitePreferencesStore,
     private val challengeBridge: ChallengeBridge,
+    private val sessionGeneration: SiteSessionGeneration? = null,
 ) : ViewModel() {
 
     val siteId: SiteId = savedStateHandle.get<String>(ARG_SITE_ID)
@@ -109,7 +111,7 @@ class ForumMemberViewModel @Inject constructor(
         _state.update { it.copy(isLoading = true, errorMessage = null) }
         viewModelScope.launch {
             try {
-                val profile = runWithChallengeRetry(challengeBridge) {
+                val profile = runWithChallengeRetry(challengeBridge, sessionGeneration, siteId) {
                     memberSource.getMemberProfile(username)
                 }
                 _state.update {

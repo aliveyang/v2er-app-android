@@ -10,6 +10,7 @@ import android.net.Uri
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
@@ -191,6 +192,13 @@ fun WapBrowserScreen(
                             settings.builtInZoomControls = true
                             settings.displayZoomControls = false
                             settings.isAlgorithmicDarkeningAllowed = isDarkTheme
+                            settings.allowFileAccess = false
+                            settings.allowContentAccess = false
+                            @Suppress("DEPRECATION")
+                            settings.allowFileAccessFromFileURLs = false
+                            @Suppress("DEPRECATION")
+                            settings.allowUniversalAccessFromFileURLs = false
+                            settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
 
                             webChromeClient = object : WebChromeClient() {
                                 override fun onProgressChanged(view: WebView?, newProgress: Int) {
@@ -212,15 +220,13 @@ fun WapBrowserScreen(
                                     view: WebView?,
                                     request: WebResourceRequest?,
                                 ): Boolean {
-                                    val target = request?.url ?: return false
+                                    val target = request?.url ?: return true
                                     val scheme = target.scheme?.lowercase().orEmpty()
                                     if (scheme == "http" || scheme == "https") {
                                         currentUrl = target.toString()
                                         return false
                                     }
-                                    runCatching {
-                                        ctx.startActivity(Intent(Intent.ACTION_VIEW, target))
-                                    }
+                                    // 禁止从网页自动拉起 v2er://、intent://、file://、javascript: 等非安全 scheme。
                                     return true
                                 }
 

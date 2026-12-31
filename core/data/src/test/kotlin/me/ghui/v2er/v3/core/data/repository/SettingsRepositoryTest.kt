@@ -104,10 +104,15 @@ class SettingsRepositoryTest {
         assertNull(feedCache.getNewsPage(HomeTab.ALL, 1))
         assertNull(topicCache.get("42", 1))
 
+        // G1 安全契约：不再把 A2 登录 Cookie 镜像写入 v3 V2erCookieJar 的镜像域。
         val mirrorACookies = cookieJar.loadForRequest("$mirrorA/".toHttpUrl())
-        assertTrue(mirrorACookies.any { it.name == "A2" && it.value == "secret-a2-token" })
+        assertTrue(mirrorACookies.none { it.name == "A2" })
+        val writtenToA = cookieBridge.cookiesByUrl.entries
+            .filter { it.key.startsWith(mirrorA) }
+            .flatMap { it.value }
+        assertTrue(writtenToA.none { it.contains("A2=secret-a2-token") })
 
-        // 2. Switch from mirror A to mirror B -> old mirror A cookies cleared, mirror B gets cookies
+        // 2. Switch from mirror A to mirror B -> old mirror A cookies cleared, mirror B gets no cookies
         val mirrorB = "https://mirror-b.example.com"
         repository.updateNetworkExitConfig(NetworkExitConfig(mirrorOrigin = mirrorB))
 
@@ -120,9 +125,13 @@ class SettingsRepositoryTest {
             .flatMap { it.value }
         assertTrue(expiredOnA.any { it.contains("A2=;") && it.contains("Max-Age=0") })
 
-        // New mirror B has A2 cookie
+        // New mirror B must not receive the mirrored A2 login cookie either.
         val mirrorBCookies = cookieJar.loadForRequest("$mirrorB/".toHttpUrl())
-        assertTrue(mirrorBCookies.any { it.name == "A2" && it.value == "secret-a2-token" })
+        assertTrue(mirrorBCookies.none { it.name == "A2" })
+        val writtenToB = cookieBridge.cookiesByUrl.entries
+            .filter { it.key.startsWith(mirrorB) }
+            .flatMap { it.value }
+        assertTrue(writtenToB.none { it.contains("A2=secret-a2-token") })
     }
 
     @Test

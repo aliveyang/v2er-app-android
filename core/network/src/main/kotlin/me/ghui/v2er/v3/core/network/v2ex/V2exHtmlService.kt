@@ -270,7 +270,8 @@ class V2exHtmlService(
     // --- Node ---
 
     suspend fun fetchNodeTopics(nodeName: String, page: Int = 1): NodeTopicPage {
-        val url = "$baseUrl/go/$nodeName".toHttpUrl().newBuilder()
+        val url = "$baseUrl/go".toHttpUrl().newBuilder()
+            .addPathSegment(requireValidPathSegment(nodeName, "nodeName"))
             .addQueryParameter("p", page.coerceAtLeast(1).toString())
             .build()
         val (html, _) = getHtml(url.toString())
@@ -305,14 +306,20 @@ class V2exHtmlService(
     // --- User & Notifications ---
 
     suspend fun fetchUserProfile(username: String): UserProfile {
-        val (html, _) = getHtml("$baseUrl/member/$username")
+        val url = "$baseUrl/member".toHttpUrl().newBuilder()
+            .addPathSegment(requireValidPathSegment(username, "username"))
+            .build()
+        val (html, _) = getHtml(url.toString())
         return parseHtml { UserParser.parseUserProfile(html, fallbackUsername = username) }
     }
 
     suspend fun followUser(username: String, followPathOrUrl: String): UserProfile {
+        val memberUrl = "$baseUrl/member".toHttpUrl().newBuilder()
+            .addPathSegment(requireValidPathSegment(username, "username"))
+            .build()
         val (html, _) = getHtml(
             url = resolveRelativeUrl(followPathOrUrl),
-            referer = "$baseUrl/member/$username",
+            referer = memberUrl.toString(),
         )
         return parseHtml { UserParser.parseUserProfile(html, fallbackUsername = username) }
     }
@@ -552,5 +559,18 @@ class V2exHtmlService(
             trimmed.startsWith("/") -> "$baseUrl$trimmed"
             else -> "$baseUrl/$trimmed"
         }
+    }
+
+    private fun requireValidPathSegment(raw: String, label: String): String {
+        val trimmed = raw.trim()
+        require(
+            trimmed.isNotEmpty() &&
+                !trimmed.contains('/') &&
+                !trimmed.contains('\\') &&
+                !trimmed.contains('?') &&
+                !trimmed.contains('#') &&
+                !trimmed.contains(".."),
+        ) { "Invalid V2EX $label" }
+        return trimmed
     }
 }

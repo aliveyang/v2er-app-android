@@ -10,6 +10,7 @@ import me.ghui.v2er.v4.core.forum.SiteId
 import me.ghui.v2er.v4.core.network.ChallengeDetector
 import me.ghui.v2er.v4.core.network.SiteCookieStore
 import me.ghui.v2er.v4.core.network.SiteHttpClientFactory
+import me.ghui.v2er.v4.core.network.SiteTrafficGate
 import javax.inject.Singleton
 
 /**
@@ -26,6 +27,7 @@ object V2exSiteModule {
         httpClientFactory: SiteHttpClientFactory,
         cookieStore: SiteCookieStore,
         challengeDetector: ChallengeDetector = ChallengeDetector(),
+        trafficGate: SiteTrafficGate = SiteTrafficGate(),
     ): ForumSite {
         cookieStore.registerSiteHost(SiteId.V2EX, V2exSiteConfig.BASE_URL)
         cookieStore.registerSiteHost(SiteId.V2EX, V2exSiteConfig.ALT_BASE_URL)
@@ -33,6 +35,7 @@ object V2exSiteModule {
             httpClientFactory = httpClientFactory,
             cookieStore = cookieStore,
             challengeDetector = challengeDetector,
+            trafficGate = trafficGate,
         )
     }
 }

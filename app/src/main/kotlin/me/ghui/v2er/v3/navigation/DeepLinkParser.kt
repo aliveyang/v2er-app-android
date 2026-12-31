@@ -63,7 +63,7 @@ object DeepLinkParser {
                 }
                 "go" -> {
                     val nodeName = segments[1].trim()
-                    if (nodeName.isNotEmpty()) {
+                    if (isValidPathSegment(nodeName)) {
                         val page = extractPositiveIntQueryParam(uri.rawQuery, "p") ?: 1
                         return ParsedDeepLink(
                             route = V2erRoute.Node(nodeName = nodeName, initialPage = page),
@@ -72,7 +72,7 @@ object DeepLinkParser {
                 }
                 "member" -> {
                     val username = segments[1].trim()
-                    if (username.isNotEmpty()) {
+                    if (isValidPathSegment(username)) {
                         return ParsedDeepLink(route = V2erRoute.Member(username = username))
                     }
                 }
@@ -143,4 +143,12 @@ object DeepLinkParser {
             URLDecoder.decode(raw, StandardCharsets.UTF_8.name())
         }.getOrDefault(raw)
     }
+
+    private fun isValidPathSegment(segment: String): Boolean =
+        segment.isNotEmpty() &&
+            !segment.contains('/') &&
+            !segment.contains('\\') &&
+            !segment.contains('?') &&
+            !segment.contains('#') &&
+            !segment.contains("..")
 }

@@ -25,6 +25,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.hilt.navigation.compose.hiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -48,9 +49,11 @@ internal fun ForumBookmarksPane(
     onBoardClick: (SiteId, String, String) -> Unit,
     onLoginClick: (SiteId) -> Unit,
     modifier: Modifier = Modifier,
+    feedViewModel: ForumFeedViewModel = hiltViewModel(),
 ) {
     val siteId = site?.descriptor?.id
     val bookmarkSource = site?.bookmarks
+    val sessionGeneration = feedViewModel.sessionGeneration
     val scope = rememberCoroutineScope()
 
     var topics by remember(siteId) { mutableStateOf<List<TopicCard>>(emptyList()) }
@@ -93,7 +96,7 @@ internal fun ForumBookmarksPane(
             errorMessage = null
             requiresLogin = false
             try {
-                val page = runWithChallengeRetry(challengeBridge) {
+                val page = runWithChallengeRetry(challengeBridge, sessionGeneration, siteId) {
                     bookmarkSource.getBookmarkedTopics(PageCursor.Initial, forceRefresh = forceRefresh)
                 }
                 topics = page.items
@@ -124,7 +127,7 @@ internal fun ForumBookmarksPane(
         loadMoreJob = scope.launch {
             isLoadingMore = true
             try {
-                val page = runWithChallengeRetry(challengeBridge) {
+                val page = runWithChallengeRetry(challengeBridge, sessionGeneration, siteId) {
                     bookmarkSource.getBookmarkedTopics(cursor, forceRefresh = false)
                 }
                 if (nextCursor == cursor) {

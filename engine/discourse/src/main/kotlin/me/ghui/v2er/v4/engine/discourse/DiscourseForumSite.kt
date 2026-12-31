@@ -3,6 +3,7 @@ package me.ghui.v2er.v4.engine.discourse
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -47,7 +48,9 @@ import me.ghui.v2er.v4.core.forum.AuthSource
 import me.ghui.v2er.v4.core.network.ChallengeDetector
 import me.ghui.v2er.v4.core.network.SiteCookieStore
 import me.ghui.v2er.v4.core.network.SiteHttpClientFactory
+import me.ghui.v2er.v4.core.network.SiteTrafficGate
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.OkHttpClient
 import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicReference
@@ -57,30 +60,62 @@ import java.util.concurrent.atomic.AtomicReference
  * of the public Discourse JSON API so any Discourse instance can be plugged in via
  * [DiscourseSiteConfig].
  */
+@Serializable(with = DiscourseForumSiteKeepSerializer::class)
 class DiscourseForumSite(
     val config: DiscourseSiteConfig,
     private val http: DiscourseHttpClient,
     private val cookieStore: SiteCookieStore,
+    trafficGate: SiteTrafficGate? = null,
+    private val cachedUsernameProvider: (suspend () -> String?)? = null,
+    private val boardGroupsDiskCacheLoad: (suspend () -> List<BoardGroup>?)? = null,
+    private val boardGroupsDiskCacheSave: (suspend (List<BoardGroup>) -> Unit)? = null,
+    baseOkHttpClient: OkHttpClient? = null,
 ) : ForumSite {
+
+    init {
+        http.attachTrafficGate(trafficGate)
+    }
 
     constructor(
         config: DiscourseSiteConfig,
         httpClientFactory: SiteHttpClientFactory,
         challengeDetector: ChallengeDetector,
         cookieStore: SiteCookieStore,
+        trafficGate: SiteTrafficGate? = null,
+        cachedUsernameProvider: (suspend () -> String?)? = null,
+        boardGroupsDiskCacheLoad: (suspend () -> List<BoardGroup>?)? = null,
+        boardGroupsDiskCacheSave: (suspend (List<BoardGroup>) -> Unit)? = null,
     ) : this(
         config = config,
         http = DiscourseHttpClient(
             siteId = config.siteId,
             baseUrl = config.normalizedBaseUrl,
-            httpClientFactory = httpClientFactory,
+            okHttpClient = httpClientFactory.clientFor(config.siteId, config.normalizedBaseUrl),
             challengeDetector = challengeDetector,
+            trafficGate = trafficGate,
         ),
         cookieStore = cookieStore,
+        trafficGate = trafficGate,
+        cachedUsernameProvider = cachedUsernameProvider,
+        boardGroupsDiskCacheLoad = boardGroupsDiskCacheLoad,
+        boardGroupsDiskCacheSave = boardGroupsDiskCacheSave,
+        baseOkHttpClient = httpClientFactory.clientFor(config.siteId, config.normalizedBaseUrl),
     )
 
     private val baseUrl: String = config.normalizedBaseUrl
     private val siteId = config.siteId
+
+    private val authBaseHttpClient: OkHttpClient = baseOkHttpClient
+        ?: OkHttpClient.Builder()
+            .cookieJar(cookieStore.cookieJarFor(config.siteId))
+            .build()
+
+    val userApiKeyAuth: DiscourseUserApiKeyAuthService = DiscourseUserApiKeyAuthService(
+        siteId = config.siteId,
+        baseUrl = baseUrl,
+        http = http,
+        baseOkHttpClient = authBaseHttpClient,
+    )
 
     override val descriptor: SiteDescriptor = config.toSiteDescriptor()
 
@@ -110,6 +145,15 @@ class DiscourseForumSite(
     private val topicPostAuthors = TopicCache<ConcurrentHashMap<Int, String>>()
     private val topicPostFloors = TopicCache<ConcurrentHashMap<String, Int>>()
     private val bookmarkIds = TopicCache<String>()
+
+    @Volatile
+    private var lastKnownUsername: String? = null
+
+    @Volatile
+    private var lastKnownUnreadCount: Int = 0
+
+    @Volatile
+    private var lastUnreadUpdatedAtMs: Long = 0L
 
     // ---------------------------------------------------------------------
     // FeedSource
@@ -146,9 +190,13 @@ class DiscourseForumSite(
             cursor: PageCursor,
             forceRefresh: Boolean,
         ): PagedResult<TopicCard> {
-            val account = auth.fetchCurrentAccount()
-                ?: throw ForumError.AuthRequired(siteId)
-            val encodedUser = URLEncoder.encode(account.username, Charsets.UTF_8.name())
+            val username = try {
+                resolveBookmarkUsername()
+            } catch (e: ForumError.AuthRequired) {
+                lastKnownUsername = null
+                throw e
+            }
+            val encodedUser = URLEncoder.encode(username, Charsets.UTF_8.name())
             val path = when (cursor) {
                 PageCursor.Initial -> "/u/$encodedUser/bookmarks.json"
                 is PageCursor.PageNumber -> "/u/$encodedUser/bookmarks.json?page=${cursor.page}"
@@ -158,7 +206,13 @@ class DiscourseForumSite(
                     "bookmark cursor PostIds",
                 )
             }
-            val payload = decode<DiscourseUserBookmarksPayload>(http.get(path))
+            val body = try {
+                http.get(path)
+            } catch (e: ForumError.AuthRequired) {
+                lastKnownUsername = null
+                throw e
+            }
+            val payload = decode<DiscourseUserBookmarksPayload>(body)
             val list = payload.user_bookmark_list
             val rawItems = list.bookmarks.filter { it.topic_id != null }
             ensureCategoriesLoadedFor(rawItems.map { it.category_id })
@@ -510,6 +564,10 @@ class DiscourseForumSite(
             return categoryLoadMutex.withLock {
                 if (!forceRefresh) {
                     boardGroupsCache.get()?.let { return@withLock it }
+                    loadBoardGroupsFromDisk()?.let { cached ->
+                        rememberLoadedBoardGroups(cached)
+                        return@withLock cached
+                    }
                 }
                 loadBoardGroups()
             }
@@ -690,11 +748,28 @@ class DiscourseForumSite(
             } else {
                 null
             }
+            if (cursor == PageCursor.Initial) {
+                rememberUnreadCount(items.count { !it.isRead })
+            }
             return PagedResult(items = items, nextCursor = nextCursor, totalCount = null)
         }
 
-        override suspend fun getUnreadCount(): Int =
-            getNotifications(PageCursor.Initial).items.count { !it.isRead }
+        override suspend fun getUnreadCount(): Int {
+            val now = System.currentTimeMillis()
+            val lastUpdated = lastUnreadUpdatedAtMs
+            if (lastUpdated > 0L &&
+                now >= lastUpdated &&
+                now - lastUpdated < UNREAD_CACHE_COOLDOWN_MS
+            ) {
+                return lastKnownUnreadCount
+            }
+            val account = auth.fetchCurrentAccount()
+            if (account == null) {
+                rememberUnreadCount(0)
+                return 0
+            }
+            return lastKnownUnreadCount
+        }
     }
 
     // ---------------------------------------------------------------------
@@ -714,20 +789,36 @@ class DiscourseForumSite(
             }
             val payload = decode<DiscourseCurrentSessionPayload>(body)
             http.seedCsrfToken(payload.csrf)
-            val user = payload.current_user ?: return null
+            val user = payload.current_user ?: run {
+                lastKnownUsername = null
+                return null
+            }
+            val previousUsername = lastKnownUsername
+            val currentUsername = user.username.takeIf { it.isNotBlank() }
+            if (previousUsername != null && previousUsername != user.username) {
+                bookmarkIds.clear()
+            }
+            lastKnownUsername = currentUsername
+            val unreadCount =
+                (user.unread_notifications ?: 0) + (user.unread_high_priority_notifications ?: 0)
+            rememberUnreadCount(unreadCount)
             return UserAccount(
                 siteId = siteId,
                 userId = user.id?.toString().orEmpty(),
                 username = user.username,
                 displayName = user.name?.takeIf { it.isNotBlank() } ?: user.username,
                 avatarUrl = avatarUrl(user.avatar_template),
-                unreadNotifications = user.unread_notifications ?: 0,
+                unreadNotifications = unreadCount,
             )
         }
 
         override suspend fun logout() {
+            userApiKeyAuth.cancel()
             http.clearCsrfToken()
             cookieStore.clearSite(siteId)
+            lastKnownUsername = null
+            lastKnownUnreadCount = 0
+            lastUnreadUpdatedAtMs = 0L
             topicStreamIds.clear()
             topicOpPostIds.clear()
             topicOpUsernames.clear()
@@ -947,6 +1038,61 @@ class DiscourseForumSite(
     private fun matchesBookmarkOwner(bookmark: DiscourseBookmarkDto, ownerId: Long?): Boolean =
         ownerId == null || bookmark.bookmarkable_id == null || bookmark.bookmarkable_id == ownerId
 
+    private suspend fun resolveBookmarkUsername(): String {
+        val provider = cachedUsernameProvider
+        if (provider != null) {
+            try {
+                provider()?.takeIf { it.isNotBlank() }?.let { return it }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // 缓存账号读取失败时退回内存缓存/当前会话。
+            }
+        }
+        lastKnownUsername?.takeIf { it.isNotBlank() }?.let { return it }
+        val account = auth.fetchCurrentAccount() ?: throw ForumError.AuthRequired(siteId)
+        account.username.takeIf { it.isNotBlank() }?.let { lastKnownUsername = it }
+        return account.username
+    }
+
+    private fun rememberUnreadCount(count: Int) {
+        lastKnownUnreadCount = count.coerceAtLeast(0)
+        lastUnreadUpdatedAtMs = System.currentTimeMillis()
+    }
+
+    private suspend fun loadBoardGroupsFromDisk(): List<BoardGroup>? {
+        val loader = boardGroupsDiskCacheLoad ?: return null
+        return try {
+            loader()?.takeIf { it.isNotEmpty() }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun rememberLoadedBoardGroups(groups: List<BoardGroup>) {
+        for (group in groups) {
+            for (board in group.boards) {
+                val id = board.id.toIntOrNull() ?: continue
+                val explicitName = board.name.removeSuffix(ALL_BOARDS_SUFFIX)
+                categoryCache[id] = board.copy(name = explicitName)
+            }
+        }
+        boardGroupsCache.set(groups)
+    }
+
+    private suspend fun saveBoardGroupsToDisk(groups: List<BoardGroup>) {
+        val saver = boardGroupsDiskCacheSave ?: return
+        try {
+            saver(groups)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // 快照落盘失败不影响本次板块加载结果。
+        }
+    }
+
     private suspend fun loadBoardGroups(): List<BoardGroup> {
         val payload = decode<DiscourseCategoriesPayload>(http.get("/categories.json"))
         val flat = LinkedHashMap<Int, Pair<DiscourseCategoryDto, Int?>>()
@@ -972,7 +1118,7 @@ class DiscourseForumSite(
             val children = parentId?.let { childrenByParent[it] }.orEmpty()
             val parentBoard = toBoardRef(parent, parent.parent_category_id)
             val boards = if (children.isNotEmpty()) {
-                listOf(parentBoard.copy(name = "${parentBoard.name} (全部)")) +
+                listOf(parentBoard.copy(name = "${parentBoard.name}$ALL_BOARDS_SUFFIX")) +
                     children.map { toBoardRef(it, parentId) }
             } else {
                 listOf(parentBoard)
@@ -980,6 +1126,7 @@ class DiscourseForumSite(
             BoardGroup(title = parent.name.orEmpty(), boards = boards)
         }
         boardGroupsCache.set(groups)
+        saveBoardGroupsToDisk(groups)
         return groups
     }
 
@@ -1001,6 +1148,16 @@ class DiscourseForumSite(
         if (categoryCache.isNotEmpty() || categoryLoadAttempted.get()) return
         categoryLoadMutex.withLock {
             if (categoryCache.isNotEmpty() || categoryLoadAttempted.get()) return
+            boardGroupsCache.get()?.let { cached ->
+                rememberLoadedBoardGroups(cached)
+                categoryLoadAttempted.set(true)
+                return
+            }
+            loadBoardGroupsFromDisk()?.let { cached ->
+                rememberLoadedBoardGroups(cached)
+                categoryLoadAttempted.set(true)
+                return
+            }
             categoryLoadAttempted.set(true)
             try {
                 loadBoardGroups()
@@ -1125,6 +1282,8 @@ class DiscourseForumSite(
         const val AVATAR_SIZE = "120"
         const val BOOKMARKABLE_TOPIC = "Topic"
         const val BOOKMARKABLE_POST = "Post"
+        const val UNREAD_CACHE_COOLDOWN_MS = 120_000L
+        const val ALL_BOARDS_SUFFIX = " (全部)"
         val PAGE_QUERY_REGEX = Regex("(?:^|&)page=(\\d+)")
     }
 }

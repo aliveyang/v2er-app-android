@@ -16,11 +16,13 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import me.ghui.v2er.v3.core.data.repository.SettingsRepository
 import me.ghui.v2er.v3.core.model.ProxyType
+import me.ghui.v2er.v3.core.model.suspendRunCatching
 import me.ghui.v2er.v4.core.data.MultiSitePreferencesStore
 import me.ghui.v2er.v4.core.data.SiteConfig
 import me.ghui.v2er.v4.core.data.SiteNetworkConfigSnapshotProvider
 import me.ghui.v2er.v4.core.data.SiteNetworkMode
 import me.ghui.v2er.v4.core.data.SiteSessionCoordinator
+import me.ghui.v2er.v4.core.data.cache.MultiSiteCacheCoordinator
 import me.ghui.v2er.v4.core.forum.SiteCapabilities
 import me.ghui.v2er.v4.core.forum.SiteId
 import me.ghui.v2er.v4.core.forum.SiteRegistry
@@ -82,6 +84,7 @@ class SiteSettingsViewModel @Inject constructor(
     private val siteNetworkConfigSnapshotProvider: SiteNetworkConfigSnapshotProvider,
     private val siteHttpClientFactory: SiteHttpClientFactory,
     private val siteCookieStore: SiteCookieStore,
+    private val cacheCoordinator: MultiSiteCacheCoordinator? = null,
 ) : ViewModel() {
 
     private val siteId: SiteId = savedStateHandle.get<String>("siteId")
@@ -294,7 +297,7 @@ class SiteSettingsViewModel @Inject constructor(
 
         viewModelScope.launch {
             _uiState.update { it.copy(isSaving = true) }
-            runCatching {
+            suspendRunCatching {
                 val allSiteIds = siteRegistry.sites.map { it.descriptor.id }
                 val allConfigs = preferencesStore.observeAllSiteConfigs(allSiteIds).first()
                 val otherEnabled = allSiteIds.filter { it != siteId && (allConfigs[it]?.enabled != false) }
@@ -339,9 +342,10 @@ class SiteSettingsViewModel @Inject constructor(
 
     fun clearSiteData() {
         viewModelScope.launch {
-            runCatching {
+            suspendRunCatching {
                 preferencesStore.clearReadHistory(siteId)
                 siteHttpClientFactory.evict(siteId)
+                cacheCoordinator?.onSessionChanged(siteId)
             }
             _events.send(SiteSettingsEvent.Message("已清理 ${_uiState.value.siteName} 已读记录与连接缓存"))
         }

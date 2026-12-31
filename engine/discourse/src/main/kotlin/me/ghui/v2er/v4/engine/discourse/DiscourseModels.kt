@@ -320,6 +320,7 @@ internal data class DiscourseCurrentUserDto(
     val name: String? = null,
     val avatar_template: String? = null,
     val unread_notifications: Int? = null,
+    val unread_high_priority_notifications: Int? = null,
 )
 
 @Serializable

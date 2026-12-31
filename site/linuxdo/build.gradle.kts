@@ -10,6 +10,8 @@ android {
 dependencies {
     implementation(projects.engine.discourse)
     implementation(projects.core.network)
+    implementation(projects.core.data)
+    implementation(libs.kotlinx.coroutines.android)
 
     testImplementation(libs.junit4)
 }

@@ -25,6 +25,7 @@ abstract class V4NetworkModule {
     companion object {
 
         private const val COOKIE_PREFS_NAME = "v4_site_cookies"
+        private const val SECRET_PREFS_NAME = "v4_site_secrets"
         private const val V2EX_BASE_URL = "https://www.v2ex.com"
         private const val LINUXDO_BASE_URL = "https://linux.do"
 
@@ -34,13 +35,23 @@ abstract class V4NetworkModule {
 
         @Provides
         @Singleton
+        fun provideSiteTrafficGate(): SiteTrafficGate = SiteTrafficGate()
+
+        @Provides
+        @Singleton
+        fun provideSiteSessionGeneration(): SiteSessionGeneration = SiteSessionGeneration()
+
+        @Provides
+        @Singleton
         fun provideSiteCookieStore(
             @ApplicationContext context: Context,
+            sessionGeneration: SiteSessionGeneration,
         ): SiteCookieStore = SiteCookieStore(
             persistence = EncryptedSiteCookiePersistence(
                 context.getSharedPreferences(COOKIE_PREFS_NAME, Context.MODE_PRIVATE),
             ),
             webViewBridge = AndroidSiteWebViewBridge(),
+            sessionGeneration = sessionGeneration,
         ).apply {
             registerSiteHost(SiteId.V2EX, V2EX_BASE_URL)
             registerSiteHost(SiteId.LINUX_DO, LINUXDO_BASE_URL)
@@ -48,7 +59,17 @@ abstract class V4NetworkModule {
 
         @Provides
         @Singleton
-        fun provideChallengeBridge(): ChallengeBridge = ChallengeBridge()
+        fun provideSiteSecretStore(
+            @ApplicationContext context: Context,
+        ): SiteSecretStore = SiteSecretStore(
+            context.getSharedPreferences(SECRET_PREFS_NAME, Context.MODE_PRIVATE),
+        )
+
+        @Provides
+        @Singleton
+        fun provideChallengeBridge(
+            sessionGeneration: SiteSessionGeneration,
+        ): ChallengeBridge = ChallengeBridge(sessionGeneration)
 
         @Provides
         @Singleton
@@ -56,6 +77,7 @@ abstract class V4NetworkModule {
             cookieStore: SiteCookieStore,
             userAgentProvider: SiteUserAgentProvider,
             httpClientFactory: HttpClientFactory,
+            sessionGeneration: SiteSessionGeneration,
             optionalSiteNetworkConfigProvider: Optional<SiteNetworkConfigProvider>,
         ): SiteHttpClientFactory {
             val perSiteProvider = optionalSiteNetworkConfigProvider.orElse(null)
@@ -63,7 +85,10 @@ abstract class V4NetworkModule {
                 SiteHttpClientFactory(
                     cookieStore = cookieStore,
                     userAgentProvider = userAgentProvider,
+                    proxySelector = httpClientFactory.sharedProxySelector,
+                    dns = httpClientFactory.sharedDns,
                     siteNetworkConfigProvider = perSiteProvider,
+                    sessionGeneration = sessionGeneration,
                 )
             } else {
                 SiteHttpClientFactory(
@@ -71,6 +96,7 @@ abstract class V4NetworkModule {
                     userAgentProvider = userAgentProvider,
                     proxySelector = httpClientFactory.sharedProxySelector,
                     dns = httpClientFactory.sharedDns,
+                    sessionGeneration = sessionGeneration,
                 )
             }
         }

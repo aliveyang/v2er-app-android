@@ -2,6 +2,8 @@ package me.ghui.v2er.v4.core.network
 
 import android.content.SharedPreferences
 import android.webkit.CookieManager
+import androidx.webkit.CookieManagerCompat
+import androidx.webkit.WebViewFeature
 import me.ghui.v2er.v4.core.forum.SiteId
 import okhttp3.Cookie
 import okhttp3.CookieJar
@@ -9,6 +11,11 @@ import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Abstraction over Android's [CookieManager] so [SiteCookieStore] can be unit-tested on the JVM.
@@ -20,26 +27,99 @@ interface SiteWebViewBridge {
     fun setCookie(url: String, cookieHeader: String)
 
     fun flush()
+
+    /**
+     * Optional structured cookie view exposing real Domain/Path/Secure/HttpOnly/Expires attributes.
+     * Implementations that cannot provide attributes return an empty list so callers fall back to
+     * [getCookie].
+     */
+    fun getCookieInfo(url: String): List<String> = emptyList()
 }
 
 /**
  * Default Android implementation. All calls are defensive because [CookieManager.getInstance]
  * throws when WebView is unavailable (including in local JVM unit tests).
+ *
+ * Cookie writes and flushes are dispatched to a single-threaded daemon executor with a 500ms
+ * debounced `flush()`, and reads use a 1500ms timeout, so caller threads never block on WebView IPC.
  */
-class AndroidSiteWebViewBridge : SiteWebViewBridge {
+class AndroidSiteWebViewBridge internal constructor(
+    private val ioExecutor: ScheduledExecutorService,
+) : SiteWebViewBridge {
+
+    constructor() : this(
+        Executors.newSingleThreadScheduledExecutor { runnable ->
+            Thread(runnable, "v4-webview-cookie-bridge").apply { isDaemon = true }
+        },
+    )
+
     private val manager: CookieManager? by lazy {
         runCatching { CookieManager.getInstance() }.getOrNull()
     }
 
+    private val flushFuture = AtomicReference<ScheduledFuture<*>?>(null)
+
     override fun getCookie(url: String): String? =
-        runCatching { manager?.getCookie(url) }.getOrNull()
+        runWithTimeout(GET_COOKIE_TIMEOUT_MS) {
+            runCatching { manager?.getCookie(url) }.getOrNull()
+        }
+
+    override fun getCookieInfo(url: String): List<String> {
+        val cookieManager = manager ?: return emptyList()
+        val supported = runCatching {
+            WebViewFeature.isFeatureSupported(WebViewFeature.GET_COOKIE_INFO)
+        }.getOrDefault(false)
+        if (!supported) return emptyList()
+        return runWithTimeout(GET_COOKIE_TIMEOUT_MS) {
+            runCatching { CookieManagerCompat.getCookieInfo(cookieManager, url) }
+                .getOrNull()
+                .orEmpty()
+        } ?: emptyList()
+    }
 
     override fun setCookie(url: String, cookieHeader: String) {
-        runCatching { manager?.setCookie(url, cookieHeader) }
+        runCatching {
+            ioExecutor.execute {
+                runCatching { manager?.setCookie(url, cookieHeader) }
+            }
+        }
+        scheduleDebouncedFlush()
     }
 
     override fun flush() {
-        runCatching { manager?.flush() }
+        scheduleDebouncedFlush()
+    }
+
+    private fun scheduleDebouncedFlush() {
+        val existing = flushFuture.get()
+        if (existing != null && !existing.isDone) return
+        val scheduled = runCatching {
+            ioExecutor.schedule(
+                { runCatching { manager?.flush() } },
+                FLUSH_DEBOUNCE_MS,
+                TimeUnit.MILLISECONDS,
+            )
+        }.getOrNull() ?: return
+        if (!flushFuture.compareAndSet(existing, scheduled)) {
+            scheduled.cancel(false)
+        }
+    }
+
+    private fun <T> runWithTimeout(timeoutMs: Long, block: () -> T?): T? {
+        val future = runCatching {
+            ioExecutor.submit(java.util.concurrent.Callable { block() })
+        }.getOrNull() ?: return null
+        return try {
+            future.get(timeoutMs, TimeUnit.MILLISECONDS)
+        } catch (_: Exception) {
+            future.cancel(true)
+            null
+        }
+    }
+
+    private companion object {
+        const val FLUSH_DEBOUNCE_MS = 500L
+        const val GET_COOKIE_TIMEOUT_MS = 1_500L
     }
 }
 
@@ -52,6 +132,15 @@ interface SiteCookiePersistence {
     fun save(siteId: SiteId, cookies: List<String>)
 
     fun clear(siteId: SiteId)
+
+    val requiresReauth: Boolean
+        get() = false
+
+    var onRequiresReauthChanged: ((Boolean) -> Unit)?
+        get() = null
+        set(value) = Unit
+
+    fun clearRequiresReauth() = Unit
 }
 
 class InMemorySiteCookiePersistence : SiteCookiePersistence {
@@ -110,6 +199,7 @@ class SharedPreferencesSiteCookiePersistence(
 class SiteCookieStore(
     private val persistence: SiteCookiePersistence = InMemorySiteCookiePersistence(),
     private val webViewBridge: SiteWebViewBridge = AndroidSiteWebViewBridge(),
+    private val sessionGeneration: SiteSessionGeneration? = null,
 ) {
 
     private val lock = Any()
@@ -123,6 +213,20 @@ class SiteCookieStore(
     private val hydrationLocks = ConcurrentHashMap<String, Any>()
     private val persistenceLocks = ConcurrentHashMap<String, Any>()
     private val clearGenerations = HashMap<String, Long>()
+    private val lastPersistedSnapshots = HashMap<String, List<String>>()
+
+    val requiresReauth: Boolean
+        get() = persistence.requiresReauth
+
+    var onRequiresReauthChanged: ((Boolean) -> Unit)?
+        get() = persistence.onRequiresReauthChanged
+        set(value) {
+            persistence.onRequiresReauthChanged = value
+        }
+
+    fun clearRequiresReauth() {
+        persistence.clearRequiresReauth()
+    }
 
     fun cookieJarFor(siteId: SiteId): CookieJar =
         jars.getOrPut(siteId.value) { SiteCookieJar(siteId) }
@@ -144,7 +248,16 @@ class SiteCookieStore(
             siteBaseUrls[siteId.value] = url
             aliases.forEach { hostToSite[it] = siteId }
         }
+    }
+
+    /** Warms the persisted cookie cache for [siteId] on a background IO thread. */
+    fun warmup(siteId: SiteId) {
+        val url = synchronized(lock) { siteBaseUrls[siteId.value] } ?: return
         hydrate(siteId, url)
+    }
+
+    internal fun canonicalHostFor(siteId: SiteId): String? = synchronized(lock) {
+        siteBaseUrls[siteId.value]?.host?.lowercase(Locale.ROOT)
     }
 
     /**
@@ -160,19 +273,36 @@ class SiteCookieStore(
                 ?: runCatching { "https://$trimmed".toHttpUrlOrNull() }.getOrNull()
         }
         synchronized(lock) {
-            val previousAliases = siteMirrorAliases.remove(siteId.value).orEmpty()
             val canonicalHost = siteBaseUrls[siteId.value]?.host?.lowercase(Locale.ROOT)
-            val canonicalRoot = canonicalHost?.removePrefix("www.")
+            val canonicalRoot = canonicalHost?.let { siteRootDomain(it) }
+            if (mirrorUrl != null) {
+                val host = mirrorUrl.host.lowercase(Locale.ROOT)
+                val candidateAliases = setOf(host, siteRootDomain(host))
+                val conflictsWithBase = siteBaseUrls.any { (otherId, otherUrl) ->
+                    if (otherId == siteId.value) {
+                        false
+                    } else {
+                        val otherHost = otherUrl.host.lowercase(Locale.ROOT)
+                        val otherAliases = setOf(otherHost, siteRootDomain(otherHost))
+                        candidateAliases.any { it in otherAliases }
+                    }
+                }
+                if (conflictsWithBase) return
+            }
+            val previousAliases = siteMirrorAliases.remove(siteId.value).orEmpty()
             for (alias in previousAliases) {
-                if (alias != canonicalHost && alias != canonicalRoot && hostToSite[alias] == siteId) {
-                    hostToSite.remove(alias)
+                if (alias == canonicalHost || alias == canonicalRoot) continue
+                val baseOwner = baseHostOwnerLocked(alias)
+                when {
+                    baseOwner != null -> hostToSite[alias] = baseOwner
+                    hostToSite[alias] == siteId -> hostToSite.remove(alias)
                 }
             }
             if (mirrorUrl != null) {
                 val host = mirrorUrl.host.lowercase(Locale.ROOT)
                 val aliases = buildSet {
                     add(host)
-                    if (host.startsWith("www.")) add(host.removePrefix("www."))
+                    add(siteRootDomain(host))
                 }
                 siteMirrorUrls[siteId.value] = mirrorUrl
                 siteMirrorAliases[siteId.value] = aliases
@@ -181,6 +311,16 @@ class SiteCookieStore(
                 siteMirrorUrls.remove(siteId.value)
             }
         }
+    }
+
+    private fun baseHostOwnerLocked(alias: String): SiteId? {
+        for ((siteKey, url) in siteBaseUrls) {
+            val host = url.host.lowercase(Locale.ROOT)
+            if (alias == host || alias == siteRootDomain(host)) {
+                return SiteId(siteKey)
+            }
+        }
+        return null
     }
 
     fun findSiteIdForHost(host: String): SiteId? {
@@ -206,18 +346,17 @@ class SiteCookieStore(
      */
     fun syncFromWebView(siteId: SiteId, url: String) {
         val httpUrl = url.trim().toHttpUrlOrNull() ?: return
+        if (!httpUrl.isHttps) return
         // 严格按站点域名隔离：OAuth/第三方人机验证跳转期间经过的其他域名不写入当前站点 Cookie 桶。
         val ownerSite = findSiteIdForHost(httpUrl.host)
         if (ownerSite != null && ownerSite != siteId) return
         val hasRegisteredHost = synchronized(lock) { siteBaseUrls[siteId.value] != null }
         if (hasRegisteredHost && ownerSite == null) return
 
-        val rawHeader = runCatching { webViewBridge.getCookie(httpUrl.toString()) }.getOrNull()
-        if (rawHeader.isNullOrBlank()) return
-        hydrate(siteId, httpUrl)
         val cookieDomain = resolveCookieDomain(siteId, httpUrl.host)
-        val parsed = parseWebViewHeader(httpUrl, rawHeader, cookieDomain)
+        val parsed = parseWebViewCookies(httpUrl, cookieDomain)
         if (parsed.isEmpty()) return
+        hydrate(siteId, httpUrl)
 
         val persistenceLock = persistenceLocks.getOrPut(siteId.value) { Any() }
         synchronized(persistenceLock) {
@@ -239,9 +378,12 @@ class SiteCookieStore(
                         entries[cookieKey(cookie)] = cookie
                     }
                 }
-                entries.values.map { it.toString() }
+                persistedSnapshot(entries.values)
             }
-            runCatching { persistence.save(siteId, snapshot) }
+            val hydrated = synchronized(lock) { hydratedSites.contains(siteId.value) }
+            if (hydrated) {
+                persistIfChanged(siteId, snapshot)
+            }
         }
     }
 
@@ -250,6 +392,7 @@ class SiteCookieStore(
      */
     fun syncToWebView(siteId: SiteId, url: String) {
         val httpUrl = url.trim().toHttpUrlOrNull() ?: return
+        if (!httpUrl.isHttps) return
         val cookies = cookieJarFor(siteId).loadForRequest(httpUrl)
         if (cookies.isEmpty()) return
         for (cookie in cookies) {
@@ -277,6 +420,7 @@ class SiteCookieStore(
                 clearGenerations[siteId.value] = (clearGenerations[siteId.value] ?: 0L) + 1L
                 // 清除期间并发的 hydrate/save 可能把旧数据写回内存，这里再次移除。
                 siteCookies.remove(siteId.value)
+                lastPersistedSnapshots.remove(siteId.value)
             }
         }
 
@@ -291,32 +435,20 @@ class SiteCookieStore(
                 .orEmpty()
         }.orEmpty()
 
-        val expirySet = LinkedHashSet<String>()
         val baseHost = baseUrl?.host?.lowercase(Locale.ROOT)
         val rootDomain = baseHost?.removePrefix("www.")
-        fun addExpirations(name: String, path: String, domain: String?) {
-            expirySet.add("$name=; Path=$path; Max-Age=0")
-            if (path != "/") {
-                expirySet.add("$name=; Path=/; Max-Age=0")
-            }
-            if (!domain.isNullOrBlank()) {
-                expirySet.add("$name=; Path=/; Domain=$domain; Max-Age=0")
-                if (!domain.startsWith(".")) {
-                    expirySet.add("$name=; Path=/; Domain=.$domain; Max-Age=0")
-                }
-            }
-            if (!rootDomain.isNullOrBlank() && rootDomain != domain) {
-                expirySet.add("$name=; Path=/; Domain=$rootDomain; Max-Age=0")
-                expirySet.add("$name=; Path=/; Domain=.$rootDomain; Max-Age=0")
-            }
-        }
+        val namesToClear = LinkedHashSet<String>()
+        val expirations = LinkedHashSet<String>()
         for (cookie in removed) {
-            addExpirations(cookie.name, cookie.path.ifEmpty { "/" }, cookie.domain)
+            namesToClear.add(cookie.name)
+            expirations.addAll(
+                buildExpiryHeaders(cookie.name, cookie.path.ifEmpty { "/" }, cookie.domain, rootDomain),
+            )
         }
         for (name in webViewNames) {
-            addExpirations(name, "/", baseHost)
+            namesToClear.add(name)
+            expirations.addAll(buildExpiryHeaders(name, "/", baseHost, rootDomain))
         }
-        val expirations = expirySet.toList()
 
         val urls = LinkedHashSet<String>()
         if (baseUrl != null) {
@@ -324,6 +456,9 @@ class SiteCookieStore(
             if (baseUrl.encodedPath != "/") {
                 urls.add(baseUrl.newBuilder().encodedPath("/").build().toString())
             }
+        }
+        if (baseHost != null && baseHost.startsWith("www.") && !rootDomain.isNullOrBlank()) {
+            urls.add("https://$rootDomain/")
         }
         val mirrorUrl = synchronized(lock) { siteMirrorUrls[siteId.value] }
         if (mirrorUrl != null) {
@@ -341,6 +476,79 @@ class SiteCookieStore(
         }
         if (targetUrls.isNotEmpty()) {
             runCatching { webViewBridge.flush() }
+            verifyWebViewCleared(targetUrls, namesToClear, baseHost, rootDomain)
+        }
+    }
+
+    private fun buildExpiryHeaders(
+        name: String,
+        path: String,
+        domain: String?,
+        rootDomain: String?,
+    ): List<String> {
+        val bases = LinkedHashSet<String>()
+        fun addBase(targetPath: String, targetDomain: String?) {
+            val base = "$name=; Path=$targetPath; Max-Age=0; Expires=$EPOCH_EXPIRES"
+            bases.add(
+                if (targetDomain.isNullOrBlank()) base else "$base; Domain=$targetDomain",
+            )
+        }
+        // 无条件追加 host-only 过期头（不带 Domain），确保 Android CookieManager 能清掉会话 Cookie。
+        addBase(path, null)
+        if (path != "/") {
+            addBase("/", null)
+        }
+        addBase(path, domain)
+        if (path != "/") {
+            addBase("/", domain)
+        }
+        if (!domain.isNullOrBlank()) {
+            addBase("/", domain)
+            if (!domain.startsWith(".")) {
+                addBase("/", ".$domain")
+            }
+        }
+        if (!rootDomain.isNullOrBlank() && rootDomain != domain) {
+            addBase("/", rootDomain)
+            addBase("/", ".$rootDomain")
+        }
+        val result = ArrayList<String>(bases.size * 2)
+        for (base in bases) {
+            result.add("$base; Secure; HttpOnly")
+            result.add(base)
+        }
+        return result
+    }
+
+    private fun verifyWebViewCleared(
+        targetUrls: List<String>,
+        names: Set<String>,
+        baseHost: String?,
+        rootDomain: String?,
+    ) {
+        if (targetUrls.isEmpty() || names.isEmpty()) return
+        repeat(2) { attempt ->
+            val residual = LinkedHashSet<String>()
+            for (url in targetUrls) {
+                val raw = runCatching { webViewBridge.getCookie(url) }.getOrNull() ?: continue
+                for (part in raw.split(';')) {
+                    val name = part.trim().substringBefore('=', "").trim()
+                    if (name.isNotEmpty() && name in names) {
+                        residual.add(name)
+                    }
+                }
+            }
+            if (residual.isEmpty()) return
+            if (attempt == 0) {
+                for (url in targetUrls) {
+                    for (name in residual) {
+                        for (header in buildExpiryHeaders(name, "/", baseHost, rootDomain)) {
+                            runCatching { webViewBridge.setCookie(url, header) }
+                        }
+                    }
+                }
+                runCatching { webViewBridge.flush() }
+            }
         }
     }
 
@@ -377,6 +585,9 @@ class SiteCookieStore(
 
         override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
             if (cookies.isEmpty()) return
+            if (!url.isHttps) return
+            if (findSiteIdForHost(url.host) != siteId) return
+            if (sessionGeneration?.isCurrentRequestStaleFor(siteId) == true) return
             hydrate(siteId, url)
             val persistenceLock = persistenceLocks.getOrPut(siteId.value) { Any() }
             synchronized(persistenceLock) {
@@ -394,13 +605,18 @@ class SiteCookieStore(
                             entries[key] = cookie
                         }
                     }
-                    entries.values.map { it.toString() }
+                    persistedSnapshot(entries.values)
                 }
-                runCatching { persistence.save(siteId, snapshot) }
+                val hydrated = synchronized(lock) { hydratedSites.contains(siteId.value) }
+                if (hydrated) {
+                    persistIfChanged(siteId, snapshot)
+                }
             }
         }
 
         override fun loadForRequest(url: HttpUrl): List<Cookie> {
+            if (!url.isHttps) return emptyList()
+            if (findSiteIdForHost(url.host) != siteId) return emptyList()
             hydrate(siteId, url)
             synchronized(lock) {
                 val entries = siteCookies[siteId.value] ?: return emptyList()
@@ -435,22 +651,32 @@ class SiteCookieStore(
             }
             val url = snapshot.first
             val generation = snapshot.second
-            val stored = runCatching { persistence.load(siteId) }.getOrNull().orEmpty()
+            val loaded = runCatching { persistence.load(siteId) }
+            val stored = loaded.getOrNull()
+            if (stored == null) {
+                // 读取失败（例如 Keystore 暂时不可用）时不标记 hydrated，待恢复后重试。
+                return
+            }
             synchronized(lock) {
                 if ((clearGenerations[siteId.value] ?: 0L) != generation) {
                     // 加载期间发生过 clearSite，丢弃旧磁盘数据，避免已清除 Cookie 复活。
                     return
                 }
                 hydratedSites.add(siteId.value)
-                if (stored.isEmpty()) return
                 val entries = siteCookies.getOrPut(siteId.value) { LinkedHashMap() }
+                if (stored.isEmpty()) {
+                    lastPersistedSnapshots[siteId.value] = emptyList()
+                    return
+                }
                 val now = System.currentTimeMillis()
                 for (raw in stored) {
+                    if (isTemporaryCfCookieName(extractRawCookieName(raw))) continue
                     val cookie = parseStoredCookie(url, raw) ?: continue
                     if (cookie.expiresAt > now) {
                         entries[cookieKey(cookie)] = cookie
                     }
                 }
+                lastPersistedSnapshots[siteId.value] = persistedSnapshot(entries.values)
             }
         }
     }
@@ -477,44 +703,141 @@ class SiteCookieStore(
         return "https://$formattedHost/".toHttpUrlOrNull()
     }
 
-    private fun parseWebViewHeader(
-        url: HttpUrl,
-        rawHeader: String,
-        cookieDomain: String? = null,
+    private fun parseWebViewCookies(
+        requestUrl: HttpUrl,
+        cookieDomain: String?,
     ): List<Cookie> {
-        // WebView getCookie() 返回的 Cookie 不带 Path 属性；若直接用带子路径的 URL 解析，
-        // OkHttp 会把 Cookie 绑定到该子路径，导致其他路径请求丢失 Cookie。这里统一按根路径解析。
-        val rootUrl = url.newBuilder()
+        val rootUrl = requestUrl.newBuilder()
             .encodedPath("/")
             .query(null)
             .fragment(null)
             .build()
-        return rawHeader.split(';').mapNotNull { part ->
+        val infoCookies = runCatching { webViewBridge.getCookieInfo(requestUrl.toString()) }
+            .getOrNull()
+            .orEmpty()
+            .mapNotNull { raw ->
+                parseInfoCookie(rootUrl, raw, requestUrl.host, cookieDomain)
+            }
+        if (infoCookies.isNotEmpty()) return infoCookies
+        val rawHeader = runCatching { webViewBridge.getCookie(requestUrl.toString()) }.getOrNull()
+        if (rawHeader.isNullOrBlank()) return emptyList()
+        return parseWebViewHeader(requestUrl.host, rootUrl, rawHeader, cookieDomain)
+    }
+
+    private fun parseInfoCookie(
+        rootUrl: HttpUrl,
+        raw: String,
+        requestHost: String,
+        cookieDomain: String?,
+    ): Cookie? {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty() || !trimmed.contains('=')) return null
+        val explicitDomain = DOMAIN_ATTRIBUTE_REGEX.containsMatchIn(trimmed)
+        val sanitized = sanitizeCookieInfo(trimmed)
+        val parsed = Cookie.parse(rootUrl, sanitized) ?: return null
+        return normalizeSyncedCookie(parsed, requestHost, cookieDomain, explicitDomain, preserveHostOnly = true)
+    }
+
+    private fun sanitizeCookieInfo(raw: String): String {
+        val parts = raw.split(';')
+        if (parts.isEmpty()) return raw
+        val kept = ArrayList<String>(parts.size)
+        for ((index, part) in parts.withIndex()) {
             val trimmed = part.trim()
-            if (!trimmed.contains('=')) return@mapNotNull null
-            val parsed = Cookie.parse(rootUrl, trimmed) ?: return@mapNotNull null
-            if (cookieDomain.isNullOrEmpty()) {
-                parsed
+            if (trimmed.isEmpty()) continue
+            if (index == 0) {
+                kept.add(trimmed)
+                continue
+            }
+            val attributeName = trimmed.substringBefore('=').trim().lowercase(Locale.ROOT)
+            if (attributeName in KNOWN_COOKIE_ATTRIBUTES) {
+                kept.add(trimmed)
+            }
+        }
+        return kept.joinToString("; ")
+    }
+
+    private fun parseWebViewHeader(
+        requestHost: String,
+        rootUrl: HttpUrl,
+        rawHeader: String,
+        cookieDomain: String? = null,
+    ): List<Cookie> = rawHeader.split(';').mapNotNull { part ->
+        val trimmed = part.trim()
+        if (!trimmed.contains('=')) return@mapNotNull null
+        val parsed = Cookie.parse(rootUrl, trimmed) ?: return@mapNotNull null
+        normalizeSyncedCookie(
+            parsed,
+            requestHost,
+            cookieDomain,
+            explicitDomain = false,
+            preserveHostOnly = false,
+        )
+    }
+
+    private fun normalizeSyncedCookie(
+        cookie: Cookie,
+        requestHost: String,
+        cookieDomain: String?,
+        explicitDomain: Boolean,
+        preserveHostOnly: Boolean,
+    ): Cookie? = runCatching {
+        val sensitive = cookie.name in SENSITIVE_SESSION_COOKIES
+        val builder = Cookie.Builder()
+            .name(cookie.name)
+            .value(cookie.value)
+            .path(cookie.path.ifEmpty { "/" })
+        if (sensitive) {
+            // Discourse 会话 Cookie 必须严格 host-only + Secure + HttpOnly，禁止改写为 rootDomain。
+            builder.hostOnlyDomain(requestHost)
+            builder.secure()
+            builder.httpOnly()
+        } else {
+            if (explicitDomain || !cookie.hostOnly) {
+                val domain = cookie.domain.trim().trimStart('.')
+                if (domain.isNotEmpty()) builder.domain(domain) else builder.hostOnlyDomain(requestHost)
+            } else if (!preserveHostOnly && !cookieDomain.isNullOrEmpty()) {
+                builder.domain(cookieDomain)
             } else {
-                bindCookieDomain(parsed, cookieDomain)
+                builder.hostOnlyDomain(requestHost)
+            }
+            if (cookie.secure) builder.secure()
+            if (cookie.httpOnly) builder.httpOnly()
+        }
+        // 只在原 Cookie 本就持久化时才写 expiresAt，避免把会话 Cookie 误变成永久 Cookie。
+        if (cookie.persistent) builder.expiresAt(cookie.expiresAt)
+        builder.build()
+    }.getOrNull()
+
+    private fun persistedSnapshot(cookies: Collection<Cookie>): List<String> =
+        cookies.asSequence()
+            .filterNot { isTemporaryCfCookieName(it.name) }
+            .map { it.toString() }
+            .sorted()
+            .toList()
+
+    private fun persistIfChanged(siteId: SiteId, snapshot: List<String>) {
+        val changed = synchronized(lock) {
+            lastPersistedSnapshots[siteId.value] != snapshot
+        }
+        if (!changed) return
+        val result = runCatching { persistence.save(siteId, snapshot) }
+        if (result.isSuccess) {
+            synchronized(lock) {
+                lastPersistedSnapshots[siteId.value] = snapshot
             }
         }
     }
 
-    private fun bindCookieDomain(cookie: Cookie, domain: String): Cookie? = runCatching {
-        val builder = Cookie.Builder()
-            .name(cookie.name)
-            .value(cookie.value)
-            .domain(domain)
-            .path(cookie.path)
-            .apply {
-                // 只在原 Cookie 本就持久化时才写 expiresAt，避免把会话 Cookie 误变成永久 Cookie。
-                if (cookie.persistent) expiresAt(cookie.expiresAt)
-                if (cookie.secure) secure()
-                if (cookie.httpOnly) httpOnly()
-            }
-        builder.build()
-    }.getOrNull()
+    private fun extractRawCookieName(raw: String): String =
+        raw.trim().substringBefore('=').trim()
+
+    private fun isTemporaryCfCookieName(name: String): Boolean {
+        val lower = name.trim().lowercase(Locale.ROOT)
+        return lower == CF_CLEARANCE_COOKIE ||
+            lower.startsWith("__cf") ||
+            lower.startsWith("_cf")
+    }
 
     /**
      * Resolves the non-host-only cookie domain for WebView-synced cookies. Registered sites are
@@ -564,7 +887,24 @@ class SiteCookieStore(
 
     companion object {
         const val CF_CLEARANCE_COOKIE = "cf_clearance"
+        const val EPOCH_EXPIRES = "Thu, 01 Jan 1970 00:00:00 GMT"
 
         private val DOMAIN_ATTRIBUTE_REGEX = Regex("(?i)(?:^|;)\\s*domain\\s*=\\s*([^;]+)")
+        private val SENSITIVE_SESSION_COOKIES = setOf(
+            "_t",
+            "_forum_session",
+            "A2",
+            "PB3_SESSION",
+        )
+        internal fun isSensitiveSessionCookie(name: String): Boolean =
+            name in SENSITIVE_SESSION_COOKIES
+        private val KNOWN_COOKIE_ATTRIBUTES = setOf(
+            "expires",
+            "max-age",
+            "domain",
+            "path",
+            "secure",
+            "httponly",
+        )
     }
 }

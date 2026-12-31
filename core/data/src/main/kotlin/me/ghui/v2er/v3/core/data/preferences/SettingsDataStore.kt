@@ -7,7 +7,10 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import me.ghui.v2er.v3.core.model.AppSettings
 import me.ghui.v2er.v3.core.model.DarkModeConfig
@@ -17,11 +20,17 @@ import me.ghui.v2er.v3.core.model.HomeTab
 import me.ghui.v2er.v3.core.model.NetworkExitConfig
 import me.ghui.v2er.v3.core.model.ProxyType
 import me.ghui.v2er.v3.core.model.ThemeStyle
+import me.ghui.v2er.v4.core.data.MultiSitePreferencesStore
+import me.ghui.v2er.v4.core.forum.SiteId
+import me.ghui.v2er.v4.core.network.SiteSecretStore
 
 class SettingsDataStore(
     private val dataStore: DataStore<Preferences>,
+    private val secretStore: SiteSecretStore? = null,
 ) {
-    val settings: Flow<AppSettings> = dataStore.data.map { prefs ->
+    private val secretRevision: Flow<Long> = secretStore?.revision ?: MutableStateFlow(0L)
+
+    val settings: Flow<AppSettings> = combine(dataStore.data, secretRevision) { prefs, _ ->
         AppSettings(
             themeStyle = parseEnum(prefs[KEY_THEME_STYLE], ThemeStyle.DYNAMIC),
             darkModeConfig = readDarkModeConfig(prefs),
@@ -46,9 +55,9 @@ class SettingsDataStore(
         .map(::readDarkModeConfig)
         .distinctUntilChanged()
 
-    val networkExitConfig: Flow<NetworkExitConfig> = dataStore.data
-        .map(::readNetworkExitConfig)
-        .distinctUntilChanged()
+    val networkExitConfig: Flow<NetworkExitConfig> = combine(dataStore.data, secretRevision) { prefs, _ ->
+        readNetworkExitConfig(prefs)
+    }.distinctUntilChanged()
 
     val lastSelectTab: Flow<HomeTab> = dataStore.data
         .map { prefs -> HomeTab.fromKey(prefs[KEY_LAST_SELECT_TAB]) }
@@ -131,6 +140,14 @@ class SettingsDataStore(
     }
 
     suspend fun setNetworkExitConfig(config: NetworkExitConfig) {
+        val token = config.v2exApiV2Token.trim()
+        secretStore?.let { store ->
+            if (token.isEmpty()) {
+                store.removeSecret(SiteId.V2EX, MultiSitePreferencesStore.SECRET_KEY_API_V2_TOKEN)
+            } else {
+                store.putSecret(SiteId.V2EX, MultiSitePreferencesStore.SECRET_KEY_API_V2_TOKEN, token)
+            }
+        }
         dataStore.edit { prefs ->
             prefs[KEY_PROXY_ENABLED] = config.proxyEnabled
             prefs[KEY_PROXY_TYPE] = config.proxyType.name
@@ -138,8 +155,41 @@ class SettingsDataStore(
             prefs[KEY_PROXY_PORT] = config.proxyPort
             prefs[KEY_MIRROR_ORIGIN] = config.mirrorOrigin.trim()
             prefs[KEY_DOH_URL] = config.dohUrl.trim()
-            prefs[KEY_V2EX_API_V2_TOKEN] = config.v2exApiV2Token.trim()
+            // 注入加密存储后绝不将 Token 明文写入 DataStore。
+            prefs[KEY_V2EX_API_V2_TOKEN] = if (secretStore == null) token else ""
         }
+    }
+
+    /**
+     * One-time migration of the legacy plaintext `v2ex_api_v2_token` key into [secretStore]
+     * (or the supplied [store]). Returns the resolved token. When migration fails (for example the
+     * Keystore is temporarily unavailable) the legacy key is preserved so no secret is lost.
+     */
+    suspend fun migrateLegacyApiV2Token(
+        store: SiteSecretStore? = secretStore,
+    ): String? {
+        val legacy = dataStore.data.first()[KEY_V2EX_API_V2_TOKEN]?.trim().orEmpty()
+        val target = store ?: return legacy.ifEmpty { null }
+        val existing = runCatching {
+            target.getSecret(SiteId.V2EX, MultiSitePreferencesStore.SECRET_KEY_API_V2_TOKEN)
+        }.getOrNull()?.trim().orEmpty()
+        if (existing.isNotEmpty()) {
+            if (legacy.isNotEmpty()) {
+                runCatching { dataStore.edit { it.remove(KEY_V2EX_API_V2_TOKEN) } }
+            }
+            return existing
+        }
+        if (legacy.isEmpty()) return null
+        runCatching {
+            target.putSecret(SiteId.V2EX, MultiSitePreferencesStore.SECRET_KEY_API_V2_TOKEN, legacy)
+            dataStore.edit { it.remove(KEY_V2EX_API_V2_TOKEN) }
+        }
+        return legacy
+    }
+
+    /** Removes the legacy plaintext Token key without touching anything else. */
+    suspend fun clearLegacyApiV2Token() {
+        dataStore.edit { it.remove(KEY_V2EX_API_V2_TOKEN) }
     }
 
     suspend fun setLastSelectTab(tab: HomeTab) {
@@ -164,15 +214,23 @@ class SettingsDataStore(
         nightStartTime = prefs[KEY_DARK_MODE_NIGHT_START] ?: "19:00",
     )
 
-    private fun readNetworkExitConfig(prefs: Preferences): NetworkExitConfig = NetworkExitConfig(
-        proxyEnabled = prefs[KEY_PROXY_ENABLED] ?: false,
-        proxyType = parseEnum(prefs[KEY_PROXY_TYPE], ProxyType.HTTP),
-        proxyHost = prefs[KEY_PROXY_HOST] ?: "",
-        proxyPort = prefs[KEY_PROXY_PORT] ?: 0,
-        mirrorOrigin = prefs[KEY_MIRROR_ORIGIN] ?: "",
-        dohUrl = prefs[KEY_DOH_URL] ?: "",
-        v2exApiV2Token = prefs[KEY_V2EX_API_V2_TOKEN] ?: "",
-    )
+    private fun readNetworkExitConfig(prefs: Preferences): NetworkExitConfig {
+        val legacyToken = prefs[KEY_V2EX_API_V2_TOKEN]?.trim().orEmpty()
+        val secretToken = secretStore?.let { store ->
+            runCatching {
+                store.getSecret(SiteId.V2EX, MultiSitePreferencesStore.SECRET_KEY_API_V2_TOKEN)
+            }.getOrNull()?.trim().orEmpty()
+        }.orEmpty()
+        return NetworkExitConfig(
+            proxyEnabled = prefs[KEY_PROXY_ENABLED] ?: false,
+            proxyType = parseEnum(prefs[KEY_PROXY_TYPE], ProxyType.HTTP),
+            proxyHost = prefs[KEY_PROXY_HOST] ?: "",
+            proxyPort = prefs[KEY_PROXY_PORT] ?: 0,
+            mirrorOrigin = prefs[KEY_MIRROR_ORIGIN] ?: "",
+            dohUrl = prefs[KEY_DOH_URL] ?: "",
+            v2exApiV2Token = secretToken.ifEmpty { legacyToken },
+        )
+    }
 
     private inline fun <reified T : Enum<T>> parseEnum(raw: String?, default: T): T {
         if (raw.isNullOrBlank()) return default

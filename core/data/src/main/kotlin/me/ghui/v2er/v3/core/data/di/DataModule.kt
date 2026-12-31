@@ -37,6 +37,7 @@ import me.ghui.v2er.v3.core.data.repository.SearchRepository
 import me.ghui.v2er.v3.core.data.repository.SettingsRepository
 import me.ghui.v2er.v3.core.data.repository.TopicRepository
 import me.ghui.v2er.v3.core.network.client.NetworkConfigProvider
+import me.ghui.v2er.v4.core.network.SiteSecretStore
 import javax.inject.Singleton
 
 @Module
@@ -115,10 +116,12 @@ abstract class DataModule {
         @Singleton
         fun provideSettingsDataStore(
             @ApplicationContext context: Context,
+            secretStore: SiteSecretStore,
         ): SettingsDataStore = SettingsDataStore(
             dataStore = PreferenceDataStoreFactory.create(
                 produceFile = { context.preferencesDataStoreFile("v2er_settings") },
             ),
+            secretStore = secretStore,
         )
 
         @Provides

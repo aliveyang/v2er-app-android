@@ -53,11 +53,14 @@ import me.ghui.v2er.v4.core.forum.UserAccount
 import me.ghui.v2er.v4.core.network.ChallengeDetector
 import me.ghui.v2er.v4.core.network.SiteCookieStore
 import me.ghui.v2er.v4.core.network.SiteHttpClientFactory
+import me.ghui.v2er.v4.core.network.SiteTrafficGate
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import java.io.IOException
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * V2EX 站点适配器：复用既有 HTML 解析服务（[V2exHtmlService]）与搜索服务（[SoV2exService]），
@@ -70,6 +73,7 @@ class V2exForumSite(
     baseUrl: String = V2exSiteConfig.BASE_URL,
     soV2exEndpointUrl: String = SoV2exService.DEFAULT_ENDPOINT,
     private val challengeDetector: ChallengeDetector = ChallengeDetector(),
+    private val trafficGate: SiteTrafficGate? = null,
 ) : ForumSite {
 
     private val siteId: SiteId = SiteId.V2EX
@@ -81,7 +85,8 @@ class V2exForumSite(
     )
     private val htmlService: V2exHtmlService = V2exHtmlService(client, this.baseUrl)
     private val soV2exService: SoV2exService = SoV2exService(
-        client = client,
+        // 第三方搜索服务绝不携带 V2EX 站点 CookieJar 或站点拦截器。
+        client = httpClientFactory.publicClient,
         json = Json { ignoreUnknownKeys = true },
         endpointUrl = soV2exEndpointUrl,
     )
@@ -90,6 +95,8 @@ class V2exForumSite(
     private val actionStates = BoundedTopicCache<TopicActionState>()
     private val opAuthors = BoundedTopicCache<String>()
     private val replyIndexes = BoundedTopicCache<ReplyIndex>()
+    private val lastKnownUnreadCount = AtomicInteger(0)
+    private val lastUnreadUpdatedAtMs = AtomicLong(0L)
 
     override val descriptor: SiteDescriptor = V2exSiteConfig.descriptor
     override val feed: FeedSource = V2exFeedSource()
@@ -122,6 +129,11 @@ class V2exForumSite(
                     isFollowing -> htmlService.fetchFollowingTopics(page)
                     else -> htmlService.fetchHomeNews(HomeTab.fromKey(tabId))
                 }
+            }
+            if (!isFollowing && newsPage.unreadCount > 0) {
+                // 首页/最新页解析结果顺带带有未读提醒数，搭便车刷新缓存，避免 getUnreadCount 单独抓首页；
+                // 无未读控件（默认 0）时不覆盖缓存，避免匿名浏览首页污染登录后的未读角标。
+                rememberUnreadCount(newsPage.unreadCount)
             }
             val supportsPagination = isRecent || isFollowing
             return PagedResult(
@@ -252,86 +264,94 @@ class V2exForumSite(
 
         override suspend fun reply(draft: ReplyDraft): PostItem {
             val content = buildReplyContent(draft)
-            return performWithOnceRetry(draft.topicId) { state ->
-                val page = htmlService.replyTopic(draft.topicId, content, state.once)
-                if (page.isLoginRedirect()) {
-                    throw ForumError.AuthRequired(siteId)
+            return writeAction("reply:${draft.topicId}") {
+                performWithOnceRetry(draft.topicId) { state ->
+                    val page = htmlService.replyTopic(draft.topicId, content, state.once)
+                    if (page.isLoginRedirect()) {
+                        throw ForumError.AuthRequired(siteId)
+                    }
+                    val problem = page.detail.problemTitle.trim()
+                    if (problem.isNotEmpty() || page.detail.problemTips.isNotEmpty()) {
+                        val message = problem.ifEmpty { page.detail.problemTips.joinToString("；") }
+                        if (isOnceInvalidMessage(message)) throw OnceInvalidMessageException(message)
+                        throw ForumError.NetworkFailure(siteId, message)
+                    }
+                    mergeActionState(draft.topicId, page, state)
+                    val opAuthor = page.detail.authorName.ifBlank { opAuthors[draft.topicId].orEmpty() }
+                    if (opAuthor.isNotBlank()) {
+                        opAuthors[draft.topicId] = opAuthor
+                    }
+                    rememberReplyIndex(draft.topicId, page, opAuthor)
+                    page.replies.lastOrNull()?.let { return@performWithOnceRetry it.toPostItem(opAuthor) }
+                    val nextFloor = (page.replies.maxOfOrNull { it.floor } ?: 0) + 1
+                    PostItem(
+                        id = "posted_${draft.topicId}",
+                        floor = nextFloor,
+                        author = authorFromName(UNKNOWN_USERNAME),
+                        blocks = listOf(
+                            ContentBlock.Paragraph(listOf(InlineSpan.Text(content))),
+                        ),
+                    )
                 }
-                val problem = page.detail.problemTitle.trim()
-                if (problem.isNotEmpty() || page.detail.problemTips.isNotEmpty()) {
-                    val message = problem.ifEmpty { page.detail.problemTips.joinToString("；") }
-                    if (isOnceInvalidMessage(message)) throw OnceInvalidMessageException(message)
-                    throw ForumError.NetworkFailure(siteId, message)
-                }
-                mergeActionState(draft.topicId, page, state)
-                val opAuthor = page.detail.authorName.ifBlank { opAuthors[draft.topicId].orEmpty() }
-                if (opAuthor.isNotBlank()) {
-                    opAuthors[draft.topicId] = opAuthor
-                }
-                rememberReplyIndex(draft.topicId, page, opAuthor)
-                page.replies.lastOrNull()?.let { return@performWithOnceRetry it.toPostItem(opAuthor) }
-                val nextFloor = (page.replies.maxOfOrNull { it.floor } ?: 0) + 1
-                PostItem(
-                    id = "posted_${draft.topicId}",
-                    floor = nextFloor,
-                    author = authorFromName(UNKNOWN_USERNAME),
-                    blocks = listOf(
-                        ContentBlock.Paragraph(listOf(InlineSpan.Text(content))),
-                    ),
-                )
             }
         }
 
         override suspend fun setBookmarked(topicId: String, bookmarked: Boolean): ActionFeedback =
-            performWithOnceRetry(topicId) { state ->
-                val page = if (bookmarked) {
-                    htmlService.starTopic(topicId, state.once)
-                } else {
-                    htmlService.unstarTopic(topicId, state.once)
-                }
-                if (page.isLoginRedirect()) {
-                    throw ForumError.AuthRequired(siteId)
-                }
-                val problem = page.detail.problemTitle.trim()
-                if (problem.isNotEmpty() || page.detail.problemTips.isNotEmpty()) {
-                    val message = problem.ifEmpty { page.detail.problemTips.joinToString("；") }
-                    if (isOnceInvalidMessage(message)) throw OnceInvalidMessageException(message)
-                    return@performWithOnceRetry ActionFeedback(
-                        success = false,
-                        message = message,
+            writeAction("bookmark:$topicId:$bookmarked") {
+                performWithOnceRetry(topicId) { state ->
+                    val page = if (bookmarked) {
+                        htmlService.starTopic(topicId, state.once)
+                    } else {
+                        htmlService.unstarTopic(topicId, state.once)
+                    }
+                    if (page.isLoginRedirect()) {
+                        throw ForumError.AuthRequired(siteId)
+                    }
+                    val problem = page.detail.problemTitle.trim()
+                    if (problem.isNotEmpty() || page.detail.problemTips.isNotEmpty()) {
+                        val message = problem.ifEmpty { page.detail.problemTips.joinToString("；") }
+                        if (isOnceInvalidMessage(message)) throw OnceInvalidMessageException(message)
+                        return@performWithOnceRetry ActionFeedback(
+                            success = false,
+                            message = message,
+                        )
+                    }
+                    mergeActionState(topicId, page, state)
+                    ActionFeedback(
+                        success = true,
+                        message = if (bookmarked) "已收藏" else "已取消收藏",
                     )
                 }
-                mergeActionState(topicId, page, state)
-                ActionFeedback(
-                    success = true,
-                    message = if (bookmarked) "已收藏" else "已取消收藏",
-                )
             }
 
         override suspend fun likeTopic(topicId: String): ActionFeedback =
-            performWithOnceRetry(topicId) { state ->
-                val outcome = htmlService.thankTopicOutcome(topicId, state.once)
-                if (outcome.result.success) {
-                    applyThankOutcome(topicId, outcome, markThanked = true)
-                    return@performWithOnceRetry ActionFeedback(success = true, message = "已感谢")
+            writeAction("thank:topic:$topicId") {
+                performWithOnceRetry(topicId) { state ->
+                    val outcome = htmlService.thankTopicOutcome(topicId, state.once)
+                    if (outcome.result.success) {
+                        applyThankOutcome(topicId, outcome, markThanked = true)
+                        return@performWithOnceRetry ActionFeedback(success = true, message = "已感谢")
+                    }
+                    if (isOnceInvalidMessage(outcome.result.message)) {
+                        throw OnceInvalidMessageException(outcome.result.message)
+                    }
+                    toFeedback(outcome.result, "已感谢")
                 }
-                if (isOnceInvalidMessage(outcome.result.message)) {
-                    throw OnceInvalidMessageException(outcome.result.message)
-                }
-                toFeedback(outcome.result, "已感谢")
             }
 
         override suspend fun likePost(topicId: String, postId: String): ActionFeedback =
-            performWithOnceRetry(topicId) { state ->
-                val outcome = htmlService.thankReplyOutcome(postId, state.once)
-                if (outcome.result.success) {
-                    applyThankOutcome(topicId, outcome, markThanked = false)
-                    return@performWithOnceRetry ActionFeedback(success = true, message = "已感谢")
+            writeAction("thank:post:$topicId:$postId") {
+                performWithOnceRetry(topicId) { state ->
+                    val outcome = htmlService.thankReplyOutcome(postId, state.once)
+                    if (outcome.result.success) {
+                        applyThankOutcome(topicId, outcome, markThanked = false)
+                        return@performWithOnceRetry ActionFeedback(success = true, message = "已感谢")
+                    }
+                    if (isOnceInvalidMessage(outcome.result.message)) {
+                        throw OnceInvalidMessageException(outcome.result.message)
+                    }
+                    toFeedback(outcome.result, "已感谢")
                 }
-                if (isOnceInvalidMessage(outcome.result.message)) {
-                    throw OnceInvalidMessageException(outcome.result.message)
-                }
-                toFeedback(outcome.result, "已感谢")
             }
     }
 
@@ -495,6 +515,11 @@ class V2exForumSite(
                     webUrl = item.topicLink,
                 )
             }
+            if (cursor == PageCursor.Initial) {
+                // 打开通知页即视为已查看，将未读数置 0 并刷新时间戳，
+                // 避免随后的 getUnreadCount() 立即抓取整页首页。
+                rememberUnreadCount(0)
+            }
             return PagedResult(
                 items = items,
                 nextCursor = if (page.hasMore) PageCursor.PageNumber(pageNumber + 1) else null,
@@ -502,8 +527,16 @@ class V2exForumSite(
             )
         }
 
-        override suspend fun getUnreadCount(): Int =
-            perform { htmlService.fetchHomeNews(HomeTab.ALL) }.unreadCount
+        override suspend fun getUnreadCount(): Int {
+            val now = System.currentTimeMillis()
+            val lastUpdated = lastUnreadUpdatedAtMs.get()
+            if (lastUpdated > 0L && now >= lastUpdated && now - lastUpdated < UNREAD_CACHE_COOLDOWN_MS) {
+                return lastKnownUnreadCount.get()
+            }
+            val page = perform { htmlService.fetchHomeNews(HomeTab.ALL) }
+            rememberUnreadCount(page.unreadCount)
+            return page.unreadCount
+        }
     }
 
     // ---------------------------------------------------------------------
@@ -537,6 +570,8 @@ class V2exForumSite(
             actionStates.clear()
             opAuthors.clear()
             replyIndexes.clear()
+            lastKnownUnreadCount.set(0)
+            lastUnreadUpdatedAtMs.set(0L)
             cookieStore.clearSite(siteId)
         }
     }
@@ -561,11 +596,15 @@ class V2exForumSite(
                 ResolvedSiteLink.Topic(siteId = siteId, topicId = topicId, floor = floor)
             }
             "go" -> {
-                val node = segments.getOrNull(1)?.takeIf { it.isNotBlank() } ?: return null
+                val node = segments.getOrNull(1)
+                    ?.takeIf { isValidPathSegment(it) }
+                    ?: return null
                 ResolvedSiteLink.Board(siteId = siteId, boardId = node)
             }
             "member" -> {
-                val username = segments.getOrNull(1)?.takeIf { it.isNotBlank() } ?: return null
+                val username = segments.getOrNull(1)
+                    ?.takeIf { isValidPathSegment(it) }
+                    ?: return null
                 ResolvedSiteLink.Member(siteId = siteId, usernameOrId = username)
             }
             else -> null
@@ -878,7 +917,30 @@ class V2exForumSite(
     private fun isSupportedLinkHost(host: String): Boolean =
         SUPPORTED_LINK_HOSTS.any { domain -> host == domain || host.endsWith(".$domain") }
 
-    private suspend inline fun <T> perform(crossinline block: suspend () -> T): T {
+    private fun isValidPathSegment(segment: String): Boolean =
+        segment.isNotBlank() &&
+            !segment.contains('/') &&
+            !segment.contains('\\') &&
+            !segment.contains('?') &&
+            !segment.contains('#') &&
+            !segment.contains("..")
+
+    private fun rememberUnreadCount(count: Int) {
+        lastKnownUnreadCount.set(count.coerceAtLeast(0))
+        lastUnreadUpdatedAtMs.set(System.currentTimeMillis())
+    }
+
+    private suspend fun <T> perform(block: suspend () -> T): T {
+        val gate = trafficGate ?: return performRaw(block)
+        gate.checkNotCoolingDown(siteId)
+        return gate.withReadPermit(siteId) {
+            val result = performRaw(block)
+            gate.recordSuccess(siteId)
+            result
+        }
+    }
+
+    private suspend fun <T> performRaw(block: suspend () -> T): T {
         try {
             return block()
         } catch (e: ForumError) {
@@ -893,6 +955,16 @@ class V2exForumSite(
                 e.message ?: "请求失败",
                 e,
             )
+        }
+    }
+
+    private suspend fun <T> writeAction(actionKey: String, block: suspend () -> T): T {
+        val gate = trafficGate ?: return block()
+        gate.checkNotCoolingDown(siteId)
+        return gate.withWriteAction(siteId, actionKey) {
+            val result = block()
+            gate.recordSuccess(siteId)
+            result
         }
     }
 
@@ -911,7 +983,11 @@ class V2exForumSite(
             return when (e.code) {
                 401, 403 -> ForumError.AuthRequired(siteId)
                 404 -> ForumError.NotFound(siteId, e.url)
-                429 -> ForumError.RateLimited(siteId)
+                429, 503 -> {
+                    val retryAfter = parseRetryAfterSeconds(e.headers)
+                    val cooldown = trafficGate?.recordRateLimit(siteId, retryAfter) ?: retryAfter
+                    ForumError.RateLimited(siteId, cooldown)
+                }
                 else -> ForumError.NetworkFailure(
                     siteId,
                     "网络请求失败: HTTP ${e.code}",
@@ -924,13 +1000,52 @@ class V2exForumSite(
         return when (code) {
             401, 403 -> ForumError.AuthRequired(siteId)
             404 -> ForumError.NotFound(siteId, message)
-            429 -> ForumError.RateLimited(siteId)
+            429, 503 -> {
+                val retryAfter = parseRetryAfterSecondsFromMessage(message)
+                val cooldown = trafficGate?.recordRateLimit(siteId, retryAfter) ?: retryAfter
+                ForumError.RateLimited(siteId, cooldown)
+            }
             else -> ForumError.NetworkFailure(
                 siteId,
                 "网络请求失败: ${message.ifBlank { e.javaClass.simpleName }}",
                 e,
             )
         }
+    }
+
+    private fun parseRetryAfterSeconds(headers: Map<String, String>): Long? {
+        val retryAfter = headers.entries
+            .firstOrNull { it.key.equals("retry-after", ignoreCase = true) }
+            ?.value
+        parseRetryAfterValue(retryAfter)?.let { return it }
+        val rateLimitReset = headers.entries
+            .firstOrNull { it.key.equals("x-ratelimit-reset", ignoreCase = true) }
+            ?.value
+        return parseRetryAfterValue(rateLimitReset)
+    }
+
+    private fun parseRetryAfterValue(raw: String?): Long? {
+        val trimmed = raw?.trim().orEmpty()
+        if (trimmed.isEmpty()) return null
+        trimmed.toLongOrNull()?.let { seconds ->
+            return seconds.takeIf { it >= 0L }
+        }
+        return runCatching {
+            java.time.ZonedDateTime.parse(
+                trimmed,
+                java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME,
+            ).toInstant().toEpochMilli()
+        }.getOrNull()?.let { targetMs ->
+            val seconds = (targetMs - System.currentTimeMillis()) / 1_000L
+            seconds.takeIf { it > 0L }
+        }
+    }
+
+    private fun parseRetryAfterSecondsFromMessage(message: String): Long? {
+        RETRY_AFTER_MESSAGE_REGEX.find(message)?.groupValues?.getOrNull(1)?.toLongOrNull()
+            ?.takeIf { it >= 0L }
+            ?.let { return it }
+        return null
     }
 
     private class OnceInvalidMessageException(message: String) : Exception(message)
@@ -940,12 +1055,14 @@ class V2exForumSite(
         const val SEARCH_PAGE_SIZE = 10
         const val ACTION_FAILED_MESSAGE = "操作失败"
         const val MAX_SERVER_MESSAGE_LENGTH = 120
+        const val UNREAD_CACHE_COOLDOWN_MS = 300_000L
 
         val SUPPORTED_LINK_HOSTS = setOf(
             "v2ex.com",
             "v2ex.co",
         )
         val HTTP_CODE_REGEX = Regex("HTTP\\s+(\\d{3})")
+        val RETRY_AFTER_MESSAGE_REGEX = Regex("retry[-_\\s]?after[:=\\s]+(\\d+)", RegexOption.IGNORE_CASE)
         val REPLY_FRAGMENT_REGEX = Regex("reply(\\d+)")
         val HTML_TAG_REGEX = Regex("<[^>]+>")
         val WHITESPACE_REGEX = Regex("\\s+")

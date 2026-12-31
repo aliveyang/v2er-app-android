@@ -8,12 +8,15 @@ import me.ghui.v2er.v4.core.network.SiteCookieStore
 import me.ghui.v2er.v4.core.network.SiteHttpClientFactory
 import me.ghui.v2er.v4.core.network.SiteUserAgentProvider
 import me.ghui.v2er.v4.navigation.GallerySessionStore
+import me.ghui.v2er.v4.navigation.DiscourseUserApiKeyAuthBridge
 import me.ghui.v2er.v4.navigation.V4Route
 import me.ghui.v2er.v4.navigation.resolveV4IntentRoute
 import me.ghui.v2er.v4.navigation.resolveV4Route
 import me.ghui.v2er.v4.site.linuxdo.LinuxDoSiteModule
 import me.ghui.v2er.v4.site.v2ex.V2exSiteModule
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -107,10 +110,22 @@ class V4LinkRoutingTest {
             V4Route.Home,
             resolveV4IntentRoute(registry, "v2er://me.ghui.v2er.v3/daily_hot"),
         )
-        assertEquals(
-            V4Route.WapBrowser(url = "https://example.com/article"),
-            resolveV4IntentRoute(registry, "https://example.com/article"),
+        assertNull(resolveV4IntentRoute(registry, "https://example.com/article"))
+    }
+
+    @Test
+    fun `rejects unknown external urls and path traversal segments`() {
+        assertNull(resolveV4IntentRoute(registry, "https://example.com/article"))
+        assertNull(resolveV4IntentRoute(registry, "javascript:alert(1)"))
+        assertNull(resolveV4IntentRoute(registry, "intent://example.com/#Intent;end"))
+        assertNull(resolveV4IntentRoute(registry, "file:///etc/passwd"))
+        assertNull(resolveV4Route(registry, "https://www.v2ex.com/go/%2E%2E"))
+        assertNull(resolveV4Route(registry, "https://www.v2ex.com/member/a%5Cb"))
+        assertNull(resolveV4Route(registry, "https://www.v2ex.com/member/a%2Fb"))
+        val parsed = me.ghui.v2er.v3.navigation.DeepLinkParser.parse(
+            "https://www.v2ex.com/member/..%2Fsecret",
         )
+        assertFalse(parsed?.route is me.ghui.v2er.v3.navigation.V2erRoute.Member)
     }
 
     @Test
@@ -132,6 +147,41 @@ class V4LinkRoutingTest {
             V4Route.Topic(siteId = SiteId.LINUX_DO.value, topicId = "67890", initialFloor = null),
             resolveV4Route(registry, "https://www.linux.do/t/topic/67890"),
         )
+    }
+
+    @Test
+    fun `discourse auth callback is not misrouted as topic link`() {
+        val callback = "v2er://me.ghui.v2er.v4/auth/discourse" +
+            "?siteId=${SiteId.LINUX_DO.value}&payload=abc&oneTimePassword=def"
+        assertNull(resolveV4Route(registry, callback))
+        assertNull(resolveV4IntentRoute(registry, callback))
+        assertNull(
+            resolveV4IntentRoute(
+                registry,
+                "v2er://me.ghui.v2er.v3/auth/discourse?siteId=${SiteId.LINUX_DO.value}",
+            ),
+        )
+        assertNull(resolveV4IntentRoute(registry, "v2er://me.ghui.v2er.v4/auth/discourse"))
+    }
+
+    @Test
+    fun `reflection bridge builds authorize url for discourse site only`() {
+        val linuxDo = registry.find(SiteId.LINUX_DO)
+        val v2ex = registry.find(SiteId.V2EX)
+        assertNotNull(linuxDo)
+        assertTrue(DiscourseUserApiKeyAuthBridge.supports(linuxDo))
+        assertFalse(DiscourseUserApiKeyAuthBridge.supports(v2ex))
+
+        val authUrl = DiscourseUserApiKeyAuthBridge.buildAuthorizeUrl(
+            site = linuxDo!!,
+            siteId = SiteId.LINUX_DO,
+            applicationName = "V2er",
+            authRedirect = "v2er://me.ghui.v2er.v4/auth/discourse?siteId=${SiteId.LINUX_DO.value}",
+            sessionGen = 0L,
+        )
+        assertNotNull(authUrl)
+        assertTrue(authUrl!!.startsWith("https://linux.do/user-api-key/new?"))
+        assertTrue(authUrl.contains("scopes=one_time_password"))
     }
 
     @Test

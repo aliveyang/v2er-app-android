@@ -1,5 +1,8 @@
 package me.ghui.v2er.v4.site.v2ex
 
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.test.runTest
 import me.ghui.v2er.v4.core.forum.AuthMethod
 import me.ghui.v2er.v4.core.forum.ContentBlock
@@ -12,15 +15,24 @@ import me.ghui.v2er.v4.core.forum.ResolvedSiteLink
 import me.ghui.v2er.v4.core.forum.SearchQuery
 import me.ghui.v2er.v4.core.forum.SearchSort
 import me.ghui.v2er.v4.core.forum.SiteId
+import me.ghui.v2er.v4.core.network.InMemorySiteCookiePersistence
 import me.ghui.v2er.v4.core.network.SiteCookieStore
 import me.ghui.v2er.v4.core.network.SiteHttpClientFactory
+import me.ghui.v2er.v4.core.network.SiteTrafficGate
 import me.ghui.v2er.v4.core.network.SiteUserAgentProvider
+import me.ghui.v2er.v4.core.network.SiteWebViewBridge
+import okhttp3.Cookie
+import okhttp3.CookieJar
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -753,7 +765,7 @@ class V2exForumSiteTest {
     }
 
     @Test
-    fun notifications_mapItemsAndUnreadCount() = runTest {
+    fun notifications_mapItemsAndResetUnreadCountWithoutImmediateHomeFetch() = runTest {
         val server = MockWebServer()
         server.start()
         try {
@@ -770,9 +782,208 @@ class V2exForumSiteTest {
             assertEquals(7, item.targetFloor)
             assertNull(page.nextCursor)
 
+            // 打开通知页后未读计数已置 0 且刷新冷却时间戳，不再立即抓取首页。
+            assertEquals(0, site.notifications.getUnreadCount())
+            assertEquals(1, server.requestCount)
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun unreadCount_piggybacksOnFeedAndReusesCacheWithinCooldown() = runTest {
+        val server = MockWebServer()
+        server.start()
+        try {
+            val site = newSite(server)
             server.enqueue(htmlResponse(feedHtml("100", "Topic One", hasNextPage = false)))
-            assertEquals(3, site.notifications.getUnreadCount())
+            site.feed.getFeed("all", PageCursor.Initial)
+            assertEquals(1, server.requestCount)
             assertEquals("/?tab=all", server.takeRequest().path)
+
+            assertEquals(3, site.notifications.getUnreadCount())
+            assertEquals(1, server.requestCount)
+
+            assertEquals(3, site.notifications.getUnreadCount())
+            assertEquals(1, server.requestCount)
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun rateLimit429_recordsCooldownAndBlocksSubsequentReads() = runTest {
+        val server = MockWebServer()
+        server.start()
+        try {
+            val gate = SiteTrafficGate()
+            val site = newSite(server, trafficGate = gate)
+            server.enqueue(MockResponse().setResponseCode(429).setBody("slow down"))
+
+            val first = runCatching {
+                site.feed.getFeed("all", PageCursor.Initial)
+            }.exceptionOrNull()
+            assertTrue("expected RateLimited, got $first", first is ForumError.RateLimited)
+            assertTrue((first as ForumError.RateLimited).retryAfterSeconds!! > 0L)
+            assertEquals(SiteId.V2EX, first.siteId)
+            assertTrue(gate.remainingCooldownSeconds(SiteId.V2EX) > 0L)
+            assertEquals("/?tab=all", server.takeRequest().path)
+
+            val second = runCatching {
+                site.feed.getFeed("all", PageCursor.Initial)
+            }.exceptionOrNull()
+            assertTrue("expected cooldown RateLimited, got $second", second is ForumError.RateLimited)
+            assertEquals(1, server.requestCount)
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun rateLimit503_recordsCooldownWithRetryAfterHeader() = runTest {
+        val server = MockWebServer()
+        server.start()
+        try {
+            val gate = SiteTrafficGate()
+            val site = newSite(server, trafficGate = gate)
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(503)
+                    .setHeader("Retry-After", "17")
+                    .setBody("service unavailable"),
+            )
+
+            val error = runCatching {
+                site.feed.getFeed("all", PageCursor.Initial)
+            }.exceptionOrNull()
+            assertTrue("expected RateLimited, got $error", error is ForumError.RateLimited)
+            assertEquals(17L, (error as ForumError.RateLimited).retryAfterSeconds)
+            assertTrue(gate.remainingCooldownSeconds(SiteId.V2EX) > 0L)
+            assertEquals("/?tab=all", server.takeRequest().path)
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun resolveUrl_andMemberApiRejectPathTraversalSegments() = runTest {
+        val server = MockWebServer()
+        server.start()
+        try {
+            val site = newSite(server)
+            assertNull(site.resolveUrl("https://www.v2ex.com/go/%2E%2E"))
+            assertNull(site.resolveUrl("https://www.v2ex.com/member/a%5Cb"))
+            assertNull(site.resolveUrl("https://www.v2ex.com/member/a%2Fb"))
+
+            val error = runCatching { site.members.getMemberProfile("../etc") }.exceptionOrNull()
+            assertNotNull(error)
+            assertEquals(0, server.requestCount)
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun search_soV2exUsesPublicClientAndNeverCarriesOrStoresV2exCookies() = runTest {
+        val server = MockWebServer()
+        server.start()
+        try {
+            val fakeBridge = FakeWebViewCookieBridge(initialHeader = "A2=session-cookie")
+            val store = SiteCookieStore(
+                persistence = InMemorySiteCookiePersistence(),
+                webViewBridge = fakeBridge,
+            )
+            store.registerSiteHost(SiteId.V2EX, "https://www.v2ex.com")
+            store.syncFromWebView(SiteId.V2EX, "https://www.v2ex.com/")
+            val cookieBefore = store.getCookieHeader(SiteId.V2EX, "https://www.v2ex.com/")
+            assertNotNull(cookieBefore)
+
+            val factory = SiteHttpClientFactory(store, SiteUserAgentProvider())
+            val site = V2exForumSite(
+                httpClientFactory = factory,
+                cookieStore = store,
+                baseUrl = "https://www.v2ex.com",
+                soV2exEndpointUrl = server.url("/api/search").toString(),
+            )
+
+            val soService = V2exForumSite::class.java
+                .getDeclaredField("soV2exService")
+                .apply { isAccessible = true }
+                .get(site)
+            val soClient = soService.javaClass
+                .getDeclaredField("client")
+                .apply { isAccessible = true }
+                .get(soService) as OkHttpClient
+            val siteClient = V2exForumSite::class.java
+                .getDeclaredField("client")
+                .apply { isAccessible = true }
+                .get(site) as OkHttpClient
+            assertSame(factory.publicClient, soClient)
+            assertNotSame(siteClient, soClient)
+            assertSame(CookieJar.NO_COOKIES, soClient.cookieJar)
+
+            server.enqueue(
+                jsonResponse(
+                    """
+                    {
+                      "total": 1,
+                      "hits": [
+                        {
+                          "_source": {
+                            "id": "100",
+                            "title": "Kotlin on V2EX",
+                            "content": "snippet",
+                            "node": "tech",
+                            "replies": 7,
+                            "created": "2025-01-02T03:04:05Z",
+                            "member": "alice"
+                          }
+                        }
+                      ]
+                    }
+                    """.trimIndent(),
+                ).addHeader("Set-Cookie", "A2=leaked; Path=/; Max-Age=3600"),
+            )
+            val result = site.search.search(SearchQuery(keyword = "kotlin"), PageCursor.Initial)
+            assertEquals(1, result.items.size)
+            val request = server.takeRequest()
+            assertTrue(request.path!!.startsWith("/api/search?"))
+            assertNull(request.getHeader("Cookie"))
+            assertEquals(cookieBefore, store.getCookieHeader(SiteId.V2EX, "https://www.v2ex.com/"))
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun writes_coalesceConcurrentDuplicateLikeByActionKey() = runTest {
+        val server = MockWebServer()
+        server.start()
+        try {
+            val gate = SiteTrafficGate()
+            val site = newSite(server, trafficGate = gate)
+            server.enqueue(
+                htmlResponse(
+                    defaultTopicHtml(
+                        once = "once-abc",
+                        favoriteHref = "/unfavorite/topic/123?t=abc",
+                    ),
+                ),
+            )
+            server.enqueue(jsonResponse("""{"success":true}"""))
+            server.enqueue(jsonResponse("""{"balance":"100"}"""))
+
+            val results = coroutineScope {
+                listOf(
+                    async { site.topic.likeTopic("123") },
+                    async { site.topic.likeTopic("123") },
+                ).awaitAll()
+            }
+            assertTrue(results.all { it.success })
+            assertEquals(3, server.requestCount)
+            assertEquals("/t/123?p=1", server.takeRequest().path)
+            assertEquals("/thank/topic/123?once=once-abc", server.takeRequest().path)
+            assertEquals("/ajax/money", server.takeRequest().path)
         } finally {
             server.shutdown()
         }
@@ -821,35 +1032,39 @@ class V2exForumSiteTest {
 
     @Test
     fun logout_clearsSiteCookies() = runTest {
-        val server = MockWebServer()
-        server.start()
-        try {
-            val store = SiteCookieStore()
-            store.registerSiteHost(SiteId.V2EX, server.url("/").toString())
-            val site = V2exForumSite(
-                httpClientFactory = SiteHttpClientFactory(store, SiteUserAgentProvider()),
-                cookieStore = store,
-                baseUrl = server.url("/").toString(),
-            )
-            val topicUrl = server.url("/t/123")
-            store.cookieJarFor(SiteId.V2EX).saveFromResponse(
-                topicUrl,
-                listOf(
-                    okhttp3.Cookie.Builder()
-                        .name("A2")
-                        .value("session-cookie")
-                        .domain(topicUrl.host)
-                        .path("/")
-                        .build(),
-                ),
-            )
-            assertNotNull(store.getCookieHeader(SiteId.V2EX, topicUrl.toString()))
+        val fakeBridge = FakeWebViewCookieBridge(initialHeader = "A2=session-cookie")
+        val store = SiteCookieStore(
+            persistence = InMemorySiteCookiePersistence(),
+            webViewBridge = fakeBridge,
+        )
+        store.registerSiteHost(SiteId.V2EX, "https://www.v2ex.com")
+        store.syncFromWebView(SiteId.V2EX, "https://www.v2ex.com/")
+        val topicUrl = "https://www.v2ex.com/t/123"
+        assertNotNull(store.getCookieHeader(SiteId.V2EX, topicUrl))
 
-            site.auth.logout()
-            assertNull(store.getCookieHeader(SiteId.V2EX, topicUrl.toString()))
-        } finally {
-            server.shutdown()
-        }
+        // 明文 HTTP 地址既不接收也不发送 Cookie，保持 HTTPS 安全边界。
+        val httpUrl = "http://www.v2ex.com/t/123".toHttpUrl()
+        store.cookieJarFor(SiteId.V2EX).saveFromResponse(
+            httpUrl,
+            listOf(
+                Cookie.Builder()
+                    .name("A2")
+                    .value("insecure-cookie")
+                    .domain(httpUrl.host)
+                    .path("/")
+                    .build(),
+            ),
+        )
+        assertNull(store.getCookieHeader(SiteId.V2EX, httpUrl.toString()))
+        assertNotNull(store.getCookieHeader(SiteId.V2EX, topicUrl))
+
+        val site = V2exForumSite(
+            httpClientFactory = SiteHttpClientFactory(store, SiteUserAgentProvider()),
+            cookieStore = store,
+            baseUrl = "https://www.v2ex.com",
+        )
+        site.auth.logout()
+        assertNull(store.getCookieHeader(SiteId.V2EX, topicUrl))
     }
 
     @Test
@@ -1092,7 +1307,10 @@ class V2exForumSiteTest {
         </body></html>
     """.trimIndent()
 
-    private fun newSite(server: MockWebServer): V2exForumSite {
+    private fun newSite(
+        server: MockWebServer,
+        trafficGate: SiteTrafficGate? = null,
+    ): V2exForumSite {
         val store = SiteCookieStore()
         val factory = SiteHttpClientFactory(store, SiteUserAgentProvider())
         return V2exForumSite(
@@ -1100,7 +1318,24 @@ class V2exForumSiteTest {
             cookieStore = store,
             baseUrl = server.url("/").toString(),
             soV2exEndpointUrl = server.url("/api/search").toString(),
+            trafficGate = trafficGate,
         )
+    }
+
+    private class FakeWebViewCookieBridge(
+        initialHeader: String? = null,
+    ) : SiteWebViewBridge {
+        private var header: String? = initialHeader
+        override fun getCookie(url: String): String? = header
+
+        override fun setCookie(url: String, cookieHeader: String) {
+            val lower = cookieHeader.lowercase()
+            if (lower.contains("max-age=0") || lower.contains("expires=thu, 01 jan 1970")) {
+                header = null
+            }
+        }
+
+        override fun flush() = Unit
     }
 
     private fun htmlResponse(body: String): MockResponse =

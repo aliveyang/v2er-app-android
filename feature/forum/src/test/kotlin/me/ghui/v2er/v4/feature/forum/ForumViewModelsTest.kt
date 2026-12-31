@@ -12,6 +12,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
@@ -20,6 +21,12 @@ import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withContext
 import me.ghui.v2er.v4.core.data.MultiSitePreferencesStore
 import me.ghui.v2er.v4.core.data.SiteSessionCoordinator
+import me.ghui.v2er.v4.core.data.cache.MultiSiteCacheCoordinator
+import me.ghui.v2er.v4.core.data.cache.MultiSiteCacheEpochManager
+import me.ghui.v2er.v4.core.data.cache.MultiSiteDiskSnapshotCache
+import me.ghui.v2er.v4.core.data.cache.MultiSiteFeedMemoryCache
+import me.ghui.v2er.v4.core.data.cache.MultiSiteInFlightDeduplicator
+import me.ghui.v2er.v4.core.data.cache.MultiSiteTopicMemoryCache
 import me.ghui.v2er.v4.core.forum.ActionFeedback
 import me.ghui.v2er.v4.core.forum.AuthSource
 import me.ghui.v2er.v4.core.forum.AuthorSummary
@@ -56,8 +63,10 @@ import me.ghui.v2er.v4.core.forum.UserAccount
 import me.ghui.v2er.v4.core.network.ChallengeBridge
 import me.ghui.v2er.v4.core.network.InMemorySiteCookiePersistence
 import me.ghui.v2er.v4.core.network.SiteCookieStore
+import me.ghui.v2er.v4.core.network.SiteSessionGeneration
 import me.ghui.v2er.v4.core.network.SiteUserAgentProvider
 import me.ghui.v2er.v4.core.network.SiteWebViewBridge
+import java.io.File
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -71,6 +80,7 @@ import org.junit.Test
 class ForumViewModelsTest {
 
     private val testDispatcher = StandardTestDispatcher()
+    private val tempFiles = mutableListOf<File>()
 
     @Before
     fun setUp() {
@@ -80,6 +90,49 @@ class ForumViewModelsTest {
     @After
     fun tearDown() {
         Dispatchers.resetMain()
+        tempFiles.forEach { file -> runCatching { file.delete() } }
+        tempFiles.clear()
+    }
+
+    private fun disabledDiskCacheDir(): File =
+        File.createTempFile("v4-forum-cache-", ".disabled").also { tempFiles += it }
+
+    /**
+     * 缓存协调器内部的磁盘快照读写会切换到真实 Dispatchers.IO；在虚拟时间测试中等待真实 IO
+     * 完成后回到测试调度器，避免残留续体在 tearDown 之后执行。
+     */
+    private fun TestScope.settleRealIo(rounds: Int = 10) {
+        repeat(rounds) {
+            Thread.sleep(10)
+            testScheduler.advanceUntilIdle()
+        }
+    }
+
+    private fun TestScope.awaitCondition(
+        timeoutMs: Long = 3_000L,
+        condition: () -> Boolean,
+    ) {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (!condition() && System.currentTimeMillis() < deadline) {
+            Thread.sleep(5)
+            testScheduler.advanceUntilIdle()
+        }
+        testScheduler.advanceUntilIdle()
+    }
+
+    private fun newCacheCoordinator(
+        clock: (() -> Long)? = null,
+        diskDir: File = disabledDiskCacheDir(),
+    ): MultiSiteCacheCoordinator {
+        val epochManager = MultiSiteCacheEpochManager()
+        val timeSource = clock ?: System::currentTimeMillis
+        return MultiSiteCacheCoordinator(
+            epochManager = epochManager,
+            feedCache = MultiSiteFeedMemoryCache(epochManager, timeSource),
+            topicCache = MultiSiteTopicMemoryCache(epochManager, timeSource),
+            diskCache = MultiSiteDiskSnapshotCache(diskDir),
+            deduplicator = MultiSiteInFlightDeduplicator(epochManager),
+        )
     }
 
     @Test
@@ -797,17 +850,404 @@ class ForumViewModelsTest {
         assertFalse(state.isLoadingMore)
     }
 
+    @Test
+    fun `feed applies topic reply events to in-memory topic list`() = runTest {
+        val v2ex = FakeForumSite(
+            descriptor = v2exDescriptor(),
+            tabs = listOf(FeedTab(id = "all", title = "全部")),
+        )
+        v2ex.feedHandler = { _, _, _ ->
+            PagedResult(items = listOf(topicCard(SiteId.V2EX, "100")))
+        }
+        val env = TestEnv(listOf(v2ex))
+        val cache = newCacheCoordinator()
+        val viewModel = ForumFeedViewModel(
+            env.registry,
+            env.session,
+            env.prefs,
+            env.bridge,
+            cache,
+            env.sessionGeneration,
+        )
+        awaitCondition { viewModel.state.value.topics.isNotEmpty() }
+        assertEquals(3, viewModel.state.value.topics.single().replyCount)
+
+        cache.onTopicReplied(SiteId.V2EX, "100", replyDelta = 1)
+        awaitCondition { viewModel.state.value.topics.single().replyCount == 4 }
+        assertEquals(4, viewModel.state.value.topics.single().replyCount)
+        settleRealIo()
+    }
+
+    @Test
+    fun `feed fresh cache hit serves topics without feed network request`() = runTest {
+        val feedCalls = mutableListOf<String>()
+        val v2ex = FakeForumSite(
+            descriptor = v2exDescriptor(),
+            tabs = listOf(
+                FeedTab(id = "all", title = "全部"),
+                FeedTab(id = "tech", title = "技术"),
+            ),
+        )
+        v2ex.feedHandler = { tabId, _, _ ->
+            feedCalls += tabId
+            PagedResult(items = listOf(topicCard(SiteId.V2EX, "$tabId-net")))
+        }
+        val env = TestEnv(listOf(v2ex))
+        val cache = newCacheCoordinator()
+        cache.feedCache.put(
+            SiteId.V2EX,
+            "all",
+            "initial",
+            PagedResult(items = listOf(topicCard(SiteId.V2EX, "all-cached"))),
+        )
+        val viewModel = ForumFeedViewModel(
+            env.registry,
+            env.session,
+            env.prefs,
+            env.bridge,
+            cache,
+            env.sessionGeneration,
+        )
+        advanceUntilIdle()
+        assertTrue(feedCalls.isEmpty())
+        assertEquals(listOf("all-cached"), viewModel.state.value.topics.map { it.id })
+
+        cache.feedCache.put(
+            SiteId.V2EX,
+            "tech",
+            "initial",
+            PagedResult(items = listOf(topicCard(SiteId.V2EX, "tech-cached"))),
+        )
+
+        viewModel.selectTab("tech")
+        advanceUntilIdle()
+
+        assertTrue(feedCalls.isEmpty())
+        assertEquals("tech", viewModel.state.value.selectedTabId)
+        assertEquals(listOf("tech-cached"), viewModel.state.value.topics.map { it.id })
+        assertFalse(viewModel.state.value.isLoading)
+    }
+
+    @Test
+    fun `feed stale cache renders snapshot while refreshing in background`() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        var now = 1_000_000L
+        var feedCalls = 0
+        val v2ex = FakeForumSite(
+            descriptor = v2exDescriptor(),
+            tabs = listOf(
+                FeedTab(id = "all", title = "全部"),
+                FeedTab(id = "tech", title = "技术"),
+            ),
+        )
+        v2ex.feedHandler = { tabId, _, _ ->
+            feedCalls++
+            if (tabId == "tech") {
+                withContext(NonCancellable) { gate.await() }
+                PagedResult(items = listOf(topicCard(SiteId.V2EX, "tech-net")))
+            } else {
+                PagedResult(items = listOf(topicCard(SiteId.V2EX, "all-net")))
+            }
+        }
+        val env = TestEnv(listOf(v2ex))
+        val cache = newCacheCoordinator(clock = { now })
+        cache.feedCache.put(
+            SiteId.V2EX,
+            "all",
+            "initial",
+            PagedResult(items = listOf(topicCard(SiteId.V2EX, "all-net"))),
+        )
+        val viewModel = ForumFeedViewModel(
+            env.registry,
+            env.session,
+            env.prefs,
+            env.bridge,
+            cache,
+            env.sessionGeneration,
+        )
+        advanceUntilIdle()
+        assertEquals(listOf("all-net"), viewModel.state.value.topics.map { it.id })
+        assertEquals(0, feedCalls)
+
+        cache.feedCache.put(
+            SiteId.V2EX,
+            "tech",
+            "initial",
+            PagedResult(items = listOf(topicCard(SiteId.V2EX, "tech-cached"))),
+        )
+        now += MultiSiteFeedMemoryCache.FEED_TTL_MS + 1L
+
+        viewModel.selectTab("tech")
+        runCurrent()
+
+        assertEquals("tech", viewModel.state.value.selectedTabId)
+        assertEquals(
+            listOf("tech-cached"),
+            viewModel.state.value.topics.map { it.id },
+        )
+        assertFalse(viewModel.state.value.isLoading)
+
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(1, feedCalls)
+        assertEquals(listOf("tech-net"), viewModel.state.value.topics.map { it.id })
+        settleRealIo()
+    }
+
+    @Test
+    fun `topic fresh cache hit avoids network and actions invalidate caches`() = runTest {
+        var detailCalls = 0
+        val v2ex = FakeForumSite(descriptor = v2exDescriptor(), tabs = emptyList())
+        v2ex.topicDetailHandler = { topicId, _ ->
+            detailCalls++
+            sampleTopicPage(topicId = topicId)
+        }
+        val env = TestEnv(listOf(v2ex))
+        val cache = newCacheCoordinator()
+        cache.topicCache.put(SiteId.V2EX, "100", sampleTopicPage(topicId = "100"))
+        cache.feedCache.put(
+            SiteId.V2EX,
+            "all",
+            "initial",
+            PagedResult(items = listOf(topicCard(SiteId.V2EX, "100"))),
+        )
+        val viewModel = ForumTopicViewModel(
+            savedStateHandle = SavedStateHandle(
+                mapOf("siteId" to SiteId.V2EX.value, "topicId" to "100"),
+            ),
+            siteRegistry = env.registry,
+            preferencesStore = env.prefs,
+            challengeBridge = env.bridge,
+            cacheCoordinator = cache,
+            sessionGeneration = env.sessionGeneration,
+        )
+        advanceUntilIdle()
+
+        assertEquals(0, detailCalls)
+        assertEquals("100", viewModel.state.value.detail?.id)
+        assertFalse(viewModel.state.value.isLoading)
+
+        viewModel.onReplyTextChange("hello")
+        viewModel.submitReply()
+        awaitCondition {
+            cache.topicCache.getStale(SiteId.V2EX, "100") == null &&
+                cache.feedCache.getFresh(SiteId.V2EX, "all", "initial")
+                    ?.items?.firstOrNull { it.id == "100" }?.replyCount == 4
+        }
+        assertNull(cache.topicCache.getStale(SiteId.V2EX, "100"))
+        assertEquals(
+            4,
+            cache.feedCache.getFresh(SiteId.V2EX, "all", "initial")
+                ?.items?.first { it.id == "100" }?.replyCount,
+        )
+        settleRealIo()
+
+        cache.topicCache.put(SiteId.V2EX, "100", sampleTopicPage(topicId = "100"))
+        viewModel.toggleBookmark()
+        advanceUntilIdle()
+        assertNull(cache.topicCache.getStale(SiteId.V2EX, "100"))
+        settleRealIo()
+
+        cache.topicCache.put(SiteId.V2EX, "100", sampleTopicPage(topicId = "100"))
+        viewModel.toggleTopicLike()
+        advanceUntilIdle()
+        assertNull(cache.topicCache.getStale(SiteId.V2EX, "100"))
+        settleRealIo()
+
+        cache.topicCache.put(SiteId.V2EX, "100", sampleTopicPage(topicId = "100"))
+        viewModel.likePost("p1")
+        advanceUntilIdle()
+        assertNull(cache.topicCache.getStale(SiteId.V2EX, "100"))
+        settleRealIo()
+    }
+
+    @Test
+    fun `logout clears ordinary tab topics and unread count then reloads anonymously`() = runTest {
+        val reloadGate = CompletableDeferred<Unit>()
+        var feedCalls = 0
+        val v2ex = FakeForumSite(
+            descriptor = v2exDescriptor(),
+            tabs = listOf(FeedTab(id = "all", title = "全部")),
+        )
+        v2ex.feedHandler = { _, _, _ ->
+            feedCalls++
+            withContext(NonCancellable) { reloadGate.await() }
+            PagedResult(items = listOf(topicCard(SiteId.V2EX, "anon-1")))
+        }
+        val cache = newCacheCoordinator()
+        val env = TestEnv(listOf(v2ex), cacheCoordinator = cache)
+        env.prefs.saveAccount(UserAccount(siteId = SiteId.V2EX, userId = "1", username = "alice"))
+        cache.feedCache.put(
+            SiteId.V2EX,
+            "all",
+            "initial",
+            PagedResult(items = listOf(topicCard(SiteId.V2EX, "member-1"))),
+        )
+        val viewModel = ForumFeedViewModel(
+            env.registry,
+            env.session,
+            env.prefs,
+            env.bridge,
+            cache,
+            env.sessionGeneration,
+        )
+        advanceUntilIdle()
+        assertEquals(listOf("member-1"), viewModel.state.value.topics.map { it.id })
+        assertEquals(0, feedCalls)
+        viewModel.updateUnreadCount(SiteId.V2EX, 3)
+        assertEquals(3, viewModel.state.value.unreadNotificationCount)
+
+        viewModel.logoutActiveSite()
+        awaitCondition {
+            val current = viewModel.state.value
+            current.topics.isEmpty() &&
+                current.unreadNotificationCount == 0 &&
+                current.account == null &&
+                cache.feedCache.getStale(SiteId.V2EX, "all", "initial") == null
+        }
+
+        val afterLogout = viewModel.state.value
+        assertTrue(afterLogout.topics.isEmpty())
+        assertEquals(0, afterLogout.unreadNotificationCount)
+        assertNull(afterLogout.account)
+        assertNull(cache.feedCache.getStale(SiteId.V2EX, "all", "initial"))
+
+        reloadGate.complete(Unit)
+        awaitCondition {
+            viewModel.state.value.topics.map { it.id } == listOf("anon-1")
+        }
+        assertEquals(listOf("anon-1"), viewModel.state.value.topics.map { it.id })
+        assertEquals(1, feedCalls)
+        settleRealIo()
+    }
+
+    @Test
+    fun `external account clearing resets personal feed state and reloads public tab`() = runTest {
+        val reloadGate = CompletableDeferred<Unit>()
+        var feedCalls = 0
+        val v2ex = FakeForumSite(
+            descriptor = v2exDescriptor(),
+            tabs = listOf(FeedTab(id = "all", title = "全部")),
+        )
+        v2ex.feedHandler = { _, _, _ ->
+            feedCalls++
+            withContext(NonCancellable) { reloadGate.await() }
+            PagedResult(items = listOf(topicCard(SiteId.V2EX, "anon-1")))
+        }
+        val cache = newCacheCoordinator()
+        val env = TestEnv(listOf(v2ex), cacheCoordinator = cache)
+        env.prefs.saveAccount(UserAccount(siteId = SiteId.V2EX, userId = "1", username = "alice"))
+        cache.feedCache.put(
+            SiteId.V2EX,
+            "all",
+            "initial",
+            PagedResult(items = listOf(topicCard(SiteId.V2EX, "member-1"))),
+        )
+        val viewModel = ForumFeedViewModel(
+            env.registry,
+            env.session,
+            env.prefs,
+            env.bridge,
+            cache,
+            env.sessionGeneration,
+        )
+        advanceUntilIdle()
+        assertEquals(listOf("member-1"), viewModel.state.value.topics.map { it.id })
+        viewModel.updateUnreadCount(SiteId.V2EX, 2)
+
+        // Simulates logout / expiry triggered outside ForumFeedViewModel (e.g., settings screen).
+        env.prefs.clearAccount(SiteId.V2EX)
+        awaitCondition {
+            val current = viewModel.state.value
+            current.topics.isEmpty() &&
+                current.unreadNotificationCount == 0 &&
+                current.account == null
+        }
+        assertTrue(viewModel.state.value.topics.isEmpty())
+        assertEquals(0, viewModel.state.value.unreadNotificationCount)
+        assertNull(viewModel.state.value.account)
+
+        reloadGate.complete(Unit)
+        awaitCondition {
+            viewModel.state.value.topics.map { it.id } == listOf("anon-1")
+        }
+        assertEquals(listOf("anon-1"), viewModel.state.value.topics.map { it.id })
+        assertEquals(1, feedCalls)
+        settleRealIo()
+    }
+
+    @Test
+    fun `account switch clears old personal feed and reloads for new account`() = runTest {
+        val v2ex = FakeForumSite(
+            descriptor = v2exDescriptor(),
+            tabs = listOf(FeedTab(id = "all", title = "全部")),
+        )
+        v2ex.feedHandler = { _, _, _ ->
+            PagedResult(items = listOf(topicCard(SiteId.V2EX, "bob-1")))
+        }
+        val cache = newCacheCoordinator()
+        val env = TestEnv(listOf(v2ex), cacheCoordinator = cache)
+        env.prefs.saveAccount(UserAccount(siteId = SiteId.V2EX, userId = "1", username = "alice"))
+        cache.feedCache.put(
+            SiteId.V2EX,
+            "all",
+            "initial",
+            PagedResult(items = listOf(topicCard(SiteId.V2EX, "alice-1"))),
+        )
+        val viewModel = ForumFeedViewModel(
+            env.registry,
+            env.session,
+            env.prefs,
+            env.bridge,
+            cache,
+            env.sessionGeneration,
+        )
+        advanceUntilIdle()
+        assertEquals(listOf("alice-1"), viewModel.state.value.topics.map { it.id })
+
+        env.prefs.saveAccount(UserAccount(siteId = SiteId.V2EX, userId = "2", username = "bob"))
+        awaitCondition {
+            viewModel.state.value.topics.map { it.id } == listOf("bob-1")
+        }
+        assertEquals(listOf("bob-1"), viewModel.state.value.topics.map { it.id })
+        assertEquals("bob", viewModel.state.value.account?.username)
+        assertTrue(cache.epochManager.currentEpoch(SiteId.V2EX) > 0L)
+        settleRealIo()
+    }
+
+    @Test
+    fun `rate limited user message includes remaining seconds`() {
+        assertEquals(
+            "操作过于频繁，请 42 秒后重试",
+            ForumError.RateLimited(SiteId.V2EX, retryAfterSeconds = 42L).toUserMessage(),
+        )
+        assertEquals(
+            "操作过于频繁，请稍后重试",
+            ForumError.RateLimited(SiteId.V2EX).toUserMessage(),
+        )
+    }
+
     // ---------------------------------------------------------------------
     // Fixtures
     // ---------------------------------------------------------------------
 
-    private class TestEnv(sites: List<ForumSite>) {
+    private class TestEnv(
+        sites: List<ForumSite>,
+        cacheCoordinator: MultiSiteCacheCoordinator? = null,
+    ) {
         val dataStore = InMemoryPreferencesDataStore()
         val prefs = MultiSitePreferencesStore(dataStore)
         val cookieStore = SiteCookieStore(InMemorySiteCookiePersistence())
         val registry: SiteRegistry = InMemorySiteRegistry(sites)
-        val session = SiteSessionCoordinator(registry, prefs, cookieStore)
-        val bridge = ChallengeBridge()
+        val sessionGeneration = SiteSessionGeneration()
+        val session = SiteSessionCoordinator(
+            siteRegistry = registry,
+            preferencesStore = prefs,
+            cookieStore = cookieStore,
+            sessionGeneration = sessionGeneration,
+            cacheCoordinator = cacheCoordinator,
+        )
+        val bridge = ChallengeBridge(sessionGeneration)
     }
 
     private class InMemoryPreferencesDataStore : DataStore<Preferences> {

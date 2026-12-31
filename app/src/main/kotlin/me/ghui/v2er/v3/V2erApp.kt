@@ -16,21 +16,27 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import me.ghui.v2er.v3.core.data.preferences.SettingsDataStore
 import me.ghui.v2er.v3.core.model.suspendRunCatching
-import me.ghui.v2er.v3.core.network.client.ImageClient
+import me.ghui.v2er.v4.core.forum.SiteRegistry
+import me.ghui.v2er.v4.core.network.SiteCookieStore
 import me.ghui.v2er.v4.core.network.SiteHttpClientFactory
-import okhttp3.OkHttpClient
 import javax.inject.Inject
 
 @HiltAndroidApp
 class V2erApp : Application(), SingletonImageLoader.Factory {
 
     @Inject
-    @ImageClient
-    lateinit var imageOkHttpClient: OkHttpClient
+    lateinit var siteHttpClientFactory: SiteHttpClientFactory
 
     @Inject
-    lateinit var siteHttpClientFactory: SiteHttpClientFactory
+    lateinit var settingsDataStore: SettingsDataStore
+
+    @Inject
+    lateinit var siteCookieStore: SiteCookieStore
+
+    @Inject
+    lateinit var siteRegistry: SiteRegistry
 
     private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -40,11 +46,20 @@ class V2erApp : Application(), SingletonImageLoader.Factory {
             suspendRunCatching {
                 getSystemService(ShortcutManager::class.java)?.removeAllDynamicShortcuts()
             }
+            suspendRunCatching {
+                settingsDataStore.migrateLegacyApiV2Token()
+            }
+            siteRegistry.sites.forEach { site ->
+                suspendRunCatching {
+                    siteCookieStore.registerSiteHost(site.descriptor.id, site.descriptor.baseUrl)
+                    siteCookieStore.warmup(site.descriptor.id)
+                }
+            }
         }
     }
 
     override fun newImageLoader(context: PlatformContext): ImageLoader {
-        val multiSiteImageClient = siteHttpClientFactory.createMultiSiteImageClient(imageOkHttpClient)
+        val multiSiteImageClient = siteHttpClientFactory.createMultiSiteImageClient()
         return ImageLoader.Builder(context)
             .components {
                 add(OkHttpNetworkFetcherFactory(callFactory = { multiSiteImageClient }))

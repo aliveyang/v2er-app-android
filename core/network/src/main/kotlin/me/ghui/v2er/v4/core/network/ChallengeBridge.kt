@@ -17,7 +17,9 @@ import javax.inject.Singleton
  * the same outcome. Requests for different sites queue behind the currently exposed challenge.
  */
 @Singleton
-class ChallengeBridge {
+class ChallengeBridge(
+    private val sessionGeneration: SiteSessionGeneration = SiteSessionGeneration(),
+) {
 
     data class ChallengeRequest(
         val id: String,
@@ -38,7 +40,25 @@ class ChallengeBridge {
      * Suspends until the UI calls [completeChallenge] for this site's challenge, returning
      * whether the challenge succeeded.
      */
-    suspend fun requestChallenge(siteId: SiteId, url: String, reason: String): Boolean {
+    suspend fun requestChallenge(siteId: SiteId, url: String, reason: String): Boolean =
+        requestChallenge(siteId, url, reason, usedClearanceGen = null)
+
+    /**
+     * Variant that carries the clearance generation the failed request was issued under. When that
+     * generation is older than the site's current clearance generation the 403 is a stale artifact
+     * of the previous clearance: no challenge UI is shown and the caller is told to retry silently.
+     */
+    suspend fun requestChallenge(
+        siteId: SiteId,
+        url: String,
+        reason: String,
+        usedClearanceGen: Long? = null,
+    ): Boolean {
+        if (usedClearanceGen != null &&
+            usedClearanceGen < sessionGeneration.currentClearanceGen(siteId)
+        ) {
+            return true
+        }
         val deferred: CompletableDeferred<Boolean>
         val requestId: String
         synchronized(lock) {

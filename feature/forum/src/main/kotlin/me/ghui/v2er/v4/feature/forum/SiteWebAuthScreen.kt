@@ -5,7 +5,9 @@ import android.os.Message
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
+import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
@@ -40,17 +42,21 @@ import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import me.ghui.v2er.v4.core.data.SiteSessionCoordinator
 import me.ghui.v2er.v4.core.forum.SiteId
+import me.ghui.v2er.v4.core.forum.SiteRegistry
 import me.ghui.v2er.v4.core.network.ChallengeBridge
 import me.ghui.v2er.v4.core.network.SiteCookieStore
+import me.ghui.v2er.v4.core.network.SiteSessionGeneration
 import me.ghui.v2er.v4.core.network.SiteUserAgentProvider
 import javax.inject.Inject
 
@@ -67,6 +73,8 @@ class SiteWebAuthViewModel internal constructor(
     private val sessionCoordinator: SiteSessionCoordinator,
     private val challengeBridge: ChallengeBridge,
     private val ioDispatcher: CoroutineDispatcher,
+    private val sessionGeneration: SiteSessionGeneration? = null,
+    private val siteRegistry: SiteRegistry? = null,
 ) : ViewModel() {
 
     @Inject
@@ -75,16 +83,22 @@ class SiteWebAuthViewModel internal constructor(
         userAgentProvider: SiteUserAgentProvider,
         sessionCoordinator: SiteSessionCoordinator,
         challengeBridge: ChallengeBridge,
+        sessionGeneration: SiteSessionGeneration,
+        siteRegistry: SiteRegistry,
     ) : this(
         cookieStore = cookieStore,
         userAgentProvider = userAgentProvider,
         sessionCoordinator = sessionCoordinator,
         challengeBridge = challengeBridge,
         ioDispatcher = Dispatchers.IO,
+        sessionGeneration = sessionGeneration,
+        siteRegistry = siteRegistry,
     )
 
     private val activeChallengeRequestIds: MutableSet<String> = ConcurrentHashMap.newKeySet()
     private val challengeBaselines = ConcurrentHashMap<String, ChallengeBaseline>()
+    private val loginTracking = ConcurrentHashMap<String, LoginTrackingState>()
+    private var pageFinishedJob: Job? = null
     private val completing = AtomicBoolean(false)
     private val _isCompleting = MutableStateFlow(false)
     val isCompleting: StateFlow<Boolean> = _isCompleting.asStateFlow()
@@ -94,7 +108,31 @@ class SiteWebAuthViewModel internal constructor(
         val initialCfClearance: String?,
     )
 
+    private class LoginTrackingState(
+        val baselineHeader: String?,
+    ) {
+        var hasRefreshed: Boolean = false
+        var lastRefreshedHeader: String? = null
+    }
+
     fun userAgentFor(siteId: SiteId): String = userAgentProvider.userAgentFor(siteId)
+
+    /** 判断 [url] 的域名是否属于 [siteId] 注册的站点主域名（含子域）。 */
+    fun isSitePage(siteId: SiteId, url: String): Boolean {
+        val siteBase = siteRegistry?.find(siteId)?.descriptor?.baseUrl?.trim().orEmpty()
+        if (siteBase.isEmpty()) return false
+        val baseCandidate = if ("://" in siteBase) siteBase else "https://$siteBase"
+        val baseHost = runCatching { java.net.URI(baseCandidate).host }
+            .getOrNull()
+            ?.lowercase(Locale.ROOT)
+            ?: return false
+        val pageHost = runCatching { java.net.URI(url.trim()).host }
+            .getOrNull()
+            ?.lowercase(Locale.ROOT)
+            ?: return false
+        val root = baseHost.removePrefix("www.")
+        return pageHost == baseHost || pageHost == root || pageHost.endsWith(".$root")
+    }
 
     fun syncToWebView(
         siteId: SiteId,
@@ -123,7 +161,18 @@ class SiteWebAuthViewModel internal constructor(
         if (challengeRequestId == null) return
         activeChallengeRequestIds.add(challengeRequestId)
         if (siteId != null) {
-            ensureBaseline(challengeRequestId, siteId, initialUrl.orEmpty())
+            viewModelScope.launch {
+                if (challengeRequestId in activeChallengeRequestIds) {
+                    ensureBaseline(challengeRequestId, siteId, initialUrl.orEmpty())
+                }
+            }
+        }
+    }
+
+    /** 登录模式进入时记录初始 Cookie Header 基线，用于判断登录后 Cookie 是否发生变化。 */
+    fun trackLogin(siteId: SiteId, initialUrl: String) {
+        viewModelScope.launch {
+            ensureLoginTracking(siteId, initialUrl)
         }
     }
 
@@ -136,22 +185,34 @@ class SiteWebAuthViewModel internal constructor(
     ) {
         if (!loginMode && challengeRequestId != null) {
             trackChallenge(challengeRequestId)
-            ensureBaseline(challengeRequestId, siteId, initialUrl)
         }
-        viewModelScope.launch {
+        // 单个可取消 Job：新的页面回调到来时取消旧 Job，避免多条 refreshAccount/过盾核验并发竞态。
+        pageFinishedJob?.cancel()
+        pageFinishedJob = viewModelScope.launch {
+            if (!loginMode && challengeRequestId != null) {
+                ensureBaseline(challengeRequestId, siteId, initialUrl)
+            }
+            val tracking = if (loginMode) ensureLoginTracking(siteId, currentUrl) else null
             withContext(ioDispatcher) {
                 cookieStore.syncFromWebView(siteId, currentUrl)
             }
             if (loginMode) {
-                refreshAccountSafely(siteId)
+                if (tracking != null) {
+                    maybeRefreshAccountAfterLogin(siteId, currentUrl, tracking)
+                }
             } else if (challengeRequestId != null) {
                 // 过盾模式必须真正观察到 cf_clearance 的新值才自动放行，避免库中残留旧值时死循环。
-                val initialClearance = challengeBaselines[challengeRequestId]?.initialCfClearance
-                val newClearance = cookieStore.cfClearanceValue(siteId, currentUrl)
+                val baseline = challengeBaselines[challengeRequestId] ?: return@launch
+                val initialClearance = baseline.initialCfClearance
+                val newClearance = withContext(ioDispatcher) {
+                    cookieStore.cfClearanceValue(siteId, currentUrl)
+                }
                 if (!looksLikeChallengeOrLogin(currentUrl) &&
                     !newClearance.isNullOrBlank() &&
-                    newClearance != initialClearance
+                    newClearance != initialClearance &&
+                    sessionGeneration?.isClearanceChallenged(newClearance) != true
                 ) {
+                    sessionGeneration?.advanceClearanceGen(siteId, newClearance)
                     settleChallenge(challengeRequestId, succeeded = true)
                 }
             }
@@ -164,18 +225,45 @@ class SiteWebAuthViewModel internal constructor(
         loginMode: Boolean,
         challengeRequestId: String?,
         onFinished: () -> Unit,
+        extraSyncUrl: String? = null,
     ) {
         if (!completing.compareAndSet(false, true)) return
+        pageFinishedJob?.cancel()
         _isCompleting.value = true
         viewModelScope.launch {
             try {
+                // 优先按站点注册主 URL（或父页 currentUrl）同步 Cookie；Popup 不会改写父页 URL。
+                val syncUrls = linkedSetOf(
+                    resolveMainUrl(siteId, currentUrl),
+                    currentUrl,
+                )
+                if (!extraSyncUrl.isNullOrBlank()) {
+                    syncUrls.add(extraSyncUrl)
+                }
                 withContext(ioDispatcher) {
-                    cookieStore.syncFromWebView(siteId, currentUrl)
+                    syncUrls.filter { it.isNotBlank() }.forEach { targetUrl ->
+                        cookieStore.syncFromWebView(siteId, targetUrl)
+                    }
                 }
                 if (loginMode) {
                     refreshAccountSafely(siteId)
                 } else if (challengeRequestId != null) {
-                    settleChallenge(challengeRequestId, succeeded = true)
+                    val baseline = challengeBaselines[challengeRequestId]
+                        ?: ensureBaseline(challengeRequestId, siteId, currentUrl)
+                    val initialClearance = baseline.initialCfClearance
+                    val newClearance = withContext(ioDispatcher) {
+                        cookieStore.cfClearanceValue(siteId, currentUrl)
+                    }
+                    val verified = !looksLikeChallengeOrLogin(currentUrl) &&
+                        !newClearance.isNullOrBlank() &&
+                        newClearance != initialClearance &&
+                        sessionGeneration?.isClearanceChallenged(newClearance) != true
+                    if (verified) {
+                        sessionGeneration?.advanceClearanceGen(siteId, newClearance)
+                        settleChallenge(challengeRequestId, succeeded = true)
+                    } else {
+                        settleChallenge(challengeRequestId, succeeded = false)
+                    }
                 }
                 onFinished()
             } finally {
@@ -192,22 +280,84 @@ class SiteWebAuthViewModel internal constructor(
     }
 
     override fun onCleared() {
+        pageFinishedJob?.cancel()
         activeChallengeRequestIds.toList().forEach { requestId ->
             challengeBridge.completeChallenge(requestId, succeeded = false)
         }
         activeChallengeRequestIds.clear()
         challengeBaselines.clear()
+        loginTracking.clear()
         super.onCleared()
     }
 
-    private fun ensureBaseline(challengeRequestId: String, siteId: SiteId, initialUrl: String) {
-        challengeBaselines.putIfAbsent(
-            challengeRequestId,
-            ChallengeBaseline(
+    private suspend fun ensureBaseline(
+        challengeRequestId: String,
+        siteId: SiteId,
+        initialUrl: String,
+    ): ChallengeBaseline {
+        val baseline = challengeBaselines[challengeRequestId] ?: run {
+            val initialCfClearance = withContext(ioDispatcher) {
+                cookieStore.cfClearanceValue(siteId, initialUrl)
+            }
+            val created = ChallengeBaseline(
                 siteId = siteId,
-                initialCfClearance = cookieStore.cfClearanceValue(siteId, initialUrl),
-            ),
-        )
+                initialCfClearance = initialCfClearance,
+            )
+            challengeBaselines.putIfAbsent(challengeRequestId, created) ?: created
+        }
+        val initialClearance = baseline.initialCfClearance
+        if (!initialClearance.isNullOrBlank()) {
+            sessionGeneration?.markClearanceChallenged(initialClearance)
+        }
+        return baseline
+    }
+
+    private suspend fun ensureLoginTracking(siteId: SiteId, url: String): LoginTrackingState {
+        loginTracking[siteId.value]?.let { return it }
+        val baselineHeader = withContext(ioDispatcher) {
+            cookieStore.getCookieHeader(siteId, url)
+        }
+        return loginTracking.putIfAbsent(
+            siteId.value,
+            LoginTrackingState(baselineHeader = baselineHeader),
+        ) ?: loginTracking.getValue(siteId.value)
+    }
+
+    private suspend fun maybeRefreshAccountAfterLogin(
+        siteId: SiteId,
+        currentUrl: String,
+        tracking: LoginTrackingState,
+    ) {
+        // 登录页、signin 与 CF 中间跳转页不刷新账号，避免反复请求 /session/current.json。
+        if (looksLikeChallengeOrLogin(currentUrl)) return
+        val (currentHeader, hasCoreCookie) = withContext(ioDispatcher) {
+            cookieStore.getCookieHeader(siteId, currentUrl) to hasCoreLoginCookie(siteId, currentUrl)
+        }
+        val headerChanged = tracking.baselineHeader != currentHeader
+        if (!hasCoreCookie && !headerChanged) return
+        val alreadyRefreshed = synchronized(tracking) {
+            tracking.hasRefreshed && tracking.lastRefreshedHeader == currentHeader
+        }
+        if (alreadyRefreshed) return
+        refreshAccountSafely(siteId)
+        synchronized(tracking) {
+            tracking.hasRefreshed = true
+            tracking.lastRefreshedHeader = currentHeader
+        }
+    }
+
+    private fun hasCoreLoginCookie(siteId: SiteId, url: String): Boolean {
+        val names = when (siteId) {
+            SiteId.V2EX -> listOf("A2")
+            SiteId.LINUX_DO -> listOf("_t", "_forum_session")
+            else -> emptyList()
+        }
+        return names.any { name -> !cookieStore.cookieValue(siteId, url, name).isNullOrBlank() }
+    }
+
+    private fun resolveMainUrl(siteId: SiteId, fallbackUrl: String): String {
+        val baseUrl = siteRegistry?.find(siteId)?.descriptor?.baseUrl?.trim().orEmpty()
+        return baseUrl.ifBlank { fallbackUrl }
     }
 
     private fun settleChallenge(challengeRequestId: String, succeeded: Boolean) {
@@ -266,14 +416,24 @@ fun SiteWebAuthScreen(
     challengeRequestId: String? = null,
     onDone: () -> Unit,
     onCancel: () -> Unit,
+    onBrowserAuthClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     viewModel: SiteWebAuthViewModel = hiltViewModel(),
 ) {
     val loginMode = challengeRequestId == null
     var currentUrl by remember(url) { mutableStateOf(url) }
+    var popupUrl by remember(url) { mutableStateOf<String?>(null) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var popupWebView by remember { mutableStateOf<WebView?>(null) }
     val isCompleting by viewModel.isCompleting.collectAsStateWithLifecycle()
+
+    fun isAllowedNavigationUrl(targetUrl: String?): Boolean {
+        val scheme = targetUrl?.trim()?.substringBefore(':', "")?.lowercase(Locale.ROOT)
+        return scheme == "https"
+    }
+
+    fun shouldBlockNavigation(request: WebResourceRequest?): Boolean =
+        !isAllowedNavigationUrl(request?.url?.toString())
 
     @Suppress("DEPRECATION")
     fun configureAuthWebView(target: WebView) {
@@ -286,7 +446,7 @@ fun SiteWebAuthScreen(
             useWideViewPort = true
             setSupportMultipleWindows(true)
             javaScriptCanOpenWindowsAutomatically = true
-            mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
             allowFileAccess = false
             allowContentAccess = false
             allowFileAccessFromFileURLs = false
@@ -297,9 +457,11 @@ fun SiteWebAuthScreen(
     }
 
     fun destroyWebViewSafely(target: WebView) {
+        runCatching { target.clearCache(false) }
+        runCatching { target.clearFormData() }
         (target.parent as? ViewGroup)?.removeView(target)
-        target.stopLoading()
-        target.destroy()
+        runCatching { target.stopLoading() }
+        runCatching { target.destroy() }
     }
 
     fun closePopup() {
@@ -307,6 +469,7 @@ fun SiteWebAuthScreen(
             destroyWebViewSafely(popup)
         }
         popupWebView = null
+        popupUrl = null
     }
 
     BackHandler {
@@ -335,6 +498,9 @@ fun SiteWebAuthScreen(
 
     DisposableEffect(challengeRequestId) {
         viewModel.trackChallenge(challengeRequestId, siteId, url)
+        if (loginMode) {
+            viewModel.trackLogin(siteId, url)
+        }
         onDispose {
             viewModel.cancel(challengeRequestId)
         }
@@ -361,6 +527,14 @@ fun SiteWebAuthScreen(
                     }
                 },
                 actions = {
+                    if (loginMode && onBrowserAuthClick != null) {
+                        TextButton(
+                            onClick = onBrowserAuthClick,
+                            enabled = !isCompleting,
+                        ) {
+                            Text("浏览器授权")
+                        }
+                    }
                     TextButton(
                         onClick = {
                             viewModel.complete(
@@ -369,6 +543,7 @@ fun SiteWebAuthScreen(
                                 loginMode = loginMode,
                                 challengeRequestId = challengeRequestId,
                                 onFinished = onDone,
+                                extraSyncUrl = popupUrl,
                             )
                         },
                         enabled = !isCompleting,
@@ -406,16 +581,23 @@ fun SiteWebAuthScreen(
                                         }
                                     }
                                     webViewClient = object : WebViewClient() {
+                                        override fun shouldOverrideUrlLoading(
+                                            view: WebView?,
+                                            request: WebResourceRequest?,
+                                        ): Boolean = shouldBlockNavigation(request)
+
                                         override fun onPageFinished(childView: WebView?, pageUrl: String?) {
                                             if (!pageUrl.isNullOrBlank()) {
-                                                currentUrl = pageUrl
-                                                viewModel.onPageFinished(
-                                                    siteId = siteId,
-                                                    currentUrl = pageUrl,
-                                                    initialUrl = url,
-                                                    loginMode = loginMode,
-                                                    challengeRequestId = challengeRequestId,
-                                                )
+                                                popupUrl = pageUrl
+                                                if (viewModel.isSitePage(siteId, pageUrl)) {
+                                                    viewModel.onPageFinished(
+                                                        siteId = siteId,
+                                                        currentUrl = pageUrl,
+                                                        initialUrl = url,
+                                                        loginMode = loginMode,
+                                                        challengeRequestId = challengeRequestId,
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -427,6 +609,11 @@ fun SiteWebAuthScreen(
                             }
                         }
                         webViewClient = object : WebViewClient() {
+                            override fun shouldOverrideUrlLoading(
+                                view: WebView?,
+                                request: WebResourceRequest?,
+                            ): Boolean = shouldBlockNavigation(request)
+
                             override fun onPageFinished(view: WebView?, pageUrl: String?) {
                                 val finishedUrl = pageUrl ?: currentUrl
                                 currentUrl = finishedUrl
@@ -485,5 +672,22 @@ fun SiteWebAuthScreen(
                 }
             }
         }
+    }
+}
+
+/**
+ * 仅清理指定站点源的 WebStorage（localStorage / IndexedDB 等），失败时静默忽略以兼容 JVM 单测。
+ */
+object SiteWebStorageCleaner {
+    fun clearOrigin(origin: String) {
+        val normalized = origin.trim().trimEnd('/')
+        if (normalized.isEmpty()) return
+        runCatching { WebStorage.getInstance().deleteOrigin(normalized) }
+    }
+
+    fun clearForBaseUrl(baseUrl: String) {
+        val normalized = baseUrl.trim().trimEnd('/')
+        if (normalized.isEmpty()) return
+        clearOrigin(normalized)
     }
 }

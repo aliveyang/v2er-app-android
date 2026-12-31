@@ -1,6 +1,8 @@
 package me.ghui.v2er.v4.engine.discourse
 
 import kotlinx.coroutines.test.runTest
+import me.ghui.v2er.v4.core.forum.BoardGroup
+import me.ghui.v2er.v4.core.forum.BoardRef
 import me.ghui.v2er.v4.core.forum.ContentBlock
 import me.ghui.v2er.v4.core.forum.ForumError
 import me.ghui.v2er.v4.core.forum.PageCursor
@@ -11,7 +13,9 @@ import me.ghui.v2er.v4.core.forum.SiteId
 import me.ghui.v2er.v4.core.network.ChallengeDetector
 import me.ghui.v2er.v4.core.network.SiteCookieStore
 import me.ghui.v2er.v4.core.network.SiteHttpClientFactory
+import me.ghui.v2er.v4.core.network.SiteTrafficGate
 import me.ghui.v2er.v4.core.network.SiteUserAgentProvider
+import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.Assert.assertEquals
@@ -20,6 +24,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.IOException
 
 class DiscourseForumSiteTest {
 
@@ -1329,7 +1334,377 @@ class DiscourseForumSiteTest {
         }
     }
 
-    private fun newSite(server: MockWebServer, postsPerChunk: Int = 20): DiscourseForumSite {
+    @Test
+    fun resolveUrl_rejectsThirdPartyAndHttpsDowngrade() {
+        val client = DiscourseHttpClient(
+            siteId = SiteId.LINUX_DO,
+            baseUrl = "https://linux.do",
+            okHttpClient = OkHttpClient(),
+            challengeDetector = ChallengeDetector(),
+        )
+        assertEquals("https://linux.do/latest.json", client.resolveUrl("/latest.json"))
+        assertEquals("https://linux.do/latest.json", client.resolveUrl("latest.json"))
+        assertEquals(
+            "https://linux.do/latest.json",
+            client.resolveUrl("https://linux.do/latest.json"),
+        )
+        assertEquals(
+            "https://www.linux.do/latest.json",
+            client.resolveUrl("https://www.linux.do/latest.json"),
+        )
+
+        val thirdParty = runCatching {
+            client.resolveUrl("https://evil.example/latest.json")
+        }.exceptionOrNull()
+        assertTrue("expected NetworkFailure, got $thirdParty", thirdParty is ForumError.NetworkFailure)
+        assertTrue(thirdParty!!.message!!.contains("拒绝访问非当前站点地址"))
+
+        val downgrade = runCatching {
+            client.resolveUrl("http://linux.do/latest.json")
+        }.exceptionOrNull()
+        assertTrue("expected NetworkFailure, got $downgrade", downgrade is ForumError.NetworkFailure)
+
+        val lookalike = runCatching {
+            client.resolveUrl("https://linux.do.evil.example/latest.json")
+        }.exceptionOrNull()
+        assertTrue("expected NetworkFailure, got $lookalike", lookalike is ForumError.NetworkFailure)
+
+        val portMismatch = runCatching {
+            client.resolveUrl("https://linux.do:8443/latest.json")
+        }.exceptionOrNull()
+        assertTrue("expected NetworkFailure, got $portMismatch", portMismatch is ForumError.NetworkFailure)
+
+        val localClient = DiscourseHttpClient(
+            siteId = testSiteId,
+            baseUrl = "http://localhost:8080",
+            okHttpClient = OkHttpClient(),
+            challengeDetector = ChallengeDetector(),
+        )
+        assertEquals("http://localhost:8080/latest.json", localClient.resolveUrl("/latest.json"))
+        assertEquals(
+            "http://localhost:8080/latest.json",
+            localClient.resolveUrl("http://localhost:8080/latest.json"),
+        )
+        val otherPort = runCatching {
+            localClient.resolveUrl("http://localhost:9090/latest.json")
+        }.exceptionOrNull()
+        assertTrue("expected NetworkFailure, got $otherPort", otherPort is ForumError.NetworkFailure)
+        val otherHost = runCatching {
+            localClient.resolveUrl("http://127.0.0.1:8080/latest.json")
+        }.exceptionOrNull()
+        assertTrue("expected NetworkFailure, got $otherHost", otherHost is ForumError.NetworkFailure)
+    }
+
+    @Test
+    fun bookmarks_reuseCachedUsernameWithoutSessionRequest() = runTest {
+        val server = MockWebServer()
+        server.start()
+        try {
+            val site = newSite(server, cachedUsernameProvider = { "alice" })
+            server.enqueue(
+                jsonResponse(
+                    """
+                    {
+                      "user_bookmark_list": {
+                        "bookmarks": [
+                          {
+                            "id": 1,
+                            "topic_id": 100,
+                            "title": "Saved Topic",
+                            "highest_post_number": 3,
+                            "user": {"id": 5, "username": "alice"}
+                          }
+                        ]
+                      }
+                    }
+                    """.trimIndent(),
+                ),
+            )
+            val page = site.bookmarks.getBookmarkedTopics(PageCursor.Initial)
+            assertEquals("100", page.items.single().id)
+            assertEquals(1, server.requestCount)
+            assertEquals("/u/alice/bookmarks.json", server.takeRequest().path)
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun bookmarks_clearCachedUsernameWhenBookmarkEndpointRequiresAuth() = runTest {
+        val server = MockWebServer()
+        server.start()
+        try {
+            val site = newSite(server)
+            server.enqueue(
+                jsonResponse(
+                    """{"current_user":{"id":1,"username":"alice","unread_notifications":2},"csrf":"t"}""",
+                ),
+            )
+            server.enqueue(
+                MockResponse().setResponseCode(403)
+                    .setBody("""{"errors":["请先登录"],"error_type":"not_logged_in"}"""),
+            )
+            val error = runCatching {
+                site.bookmarks.getBookmarkedTopics(PageCursor.Initial)
+            }.exceptionOrNull()
+            assertTrue("expected AuthRequired, got $error", error is ForumError.AuthRequired)
+            assertEquals("/session/current.json", server.takeRequest().path)
+            assertEquals("/u/alice/bookmarks.json", server.takeRequest().path)
+
+            server.enqueue(
+                jsonResponse(
+                    """{"current_user":{"id":1,"username":"alice","unread_notifications":2},"csrf":"t"}""",
+                ),
+            )
+            server.enqueue(jsonResponse("""{"user_bookmark_list":{"bookmarks":[]}}"""))
+            site.bookmarks.getBookmarkedTopics(PageCursor.Initial)
+            assertEquals("/session/current.json", server.takeRequest().path)
+            assertEquals("/u/alice/bookmarks.json", server.takeRequest().path)
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun unreadCount_usesSessionCacheWithinCooldownWithoutNotificationsRequest() = runTest {
+        val server = MockWebServer()
+        server.start()
+        try {
+            val site = newSite(server)
+            server.enqueue(
+                jsonResponse(
+                    """
+                    {
+                      "current_user": {
+                        "id": 1,
+                        "username": "alice",
+                        "unread_notifications": 2,
+                        "unread_high_priority_notifications": 1
+                      },
+                      "csrf": "token"
+                    }
+                    """.trimIndent(),
+                ),
+            )
+            assertEquals(3, site.notifications.getUnreadCount())
+            assertEquals("/session/current.json", server.takeRequest().path)
+            assertEquals(1, server.requestCount)
+
+            assertEquals(3, site.notifications.getUnreadCount())
+            assertEquals(1, server.requestCount)
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun unreadCount_returnsZeroWithoutNotificationsRequestWhenSessionMissing() = runTest {
+        val server = MockWebServer()
+        server.start()
+        try {
+            val site = newSite(server)
+            server.enqueue(MockResponse().setResponseCode(404).setBody("{}"))
+            assertEquals(0, site.notifications.getUnreadCount())
+            assertEquals("/session/current.json", server.takeRequest().path)
+            assertEquals(1, server.requestCount)
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun rateLimit503_mapsToRateLimitedUsingRateLimitResetHeader() = runTest {
+        val server = MockWebServer()
+        server.start()
+        try {
+            val gate = SiteTrafficGate()
+            val site = newSite(server, trafficGate = gate)
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(503)
+                    .setHeader("x-ratelimit-reset", "23")
+                    .setBody("{}"),
+            )
+            val error = runCatching { site.feed.getFeed("latest") }.exceptionOrNull()
+            assertTrue("expected RateLimited, got $error", error is ForumError.RateLimited)
+            assertEquals(23L, (error as ForumError.RateLimited).retryAfterSeconds)
+            assertEquals(testSiteId, error.siteId)
+            assertTrue(gate.remainingCooldownSeconds(testSiteId) > 0L)
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun accountSwitch_clearsCachedBookmarkIds() = runTest {
+        val server = MockWebServer()
+        server.start()
+        try {
+            val site = newSite(server)
+            server.enqueue(
+                jsonResponse(
+                    """{"current_user":{"id":1,"username":"alice"},"csrf":"t"}""",
+                ),
+            )
+            assertEquals("alice", site.auth.fetchCurrentAccount()?.username)
+            server.takeRequest()
+
+            server.enqueue(jsonResponse("""{"id":555}"""))
+            assertTrue(site.topic.setBookmarked("42", true).success)
+            assertEquals("/bookmarks.json", server.takeRequest().path)
+
+            server.enqueue(
+                jsonResponse(
+                    """{"current_user":{"id":2,"username":"bob"},"csrf":"t2"}""",
+                ),
+            )
+            assertEquals("bob", site.auth.fetchCurrentAccount()?.username)
+            assertEquals("/session/current.json", server.takeRequest().path)
+
+            server.enqueue(
+                jsonResponse(
+                    """
+                    {
+                      "id": 42,
+                      "title": "T",
+                      "slug": "t",
+                      "posts_count": 1,
+                      "bookmarked": false,
+                      "bookmarks": [],
+                      "post_stream": {"posts": [], "stream": [1001]}
+                    }
+                    """.trimIndent(),
+                ),
+            )
+            val feedback = site.topic.setBookmarked("42", false)
+            assertFalse(feedback.success)
+            assertEquals("/t/42.json", server.takeRequest().path)
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun boardGroups_useDiskCacheCallbackWithoutNetworkAndSaveOnNetworkRefresh() = runTest {
+        val server = MockWebServer()
+        server.start()
+        try {
+            val diskGroups = listOf(
+                BoardGroup(
+                    title = "开发",
+                    boards = listOf(
+                        BoardRef(id = "1", name = "开发 (全部)"),
+                        BoardRef(id = "11", name = "Android", parentId = "1"),
+                    ),
+                ),
+            )
+            var saved: List<BoardGroup>? = null
+            val site = newSite(
+                server,
+                boardGroupsDiskCacheLoad = { diskGroups },
+                boardGroupsDiskCacheSave = { saved = it },
+            )
+            val groups = site.boards.getBoardGroups()
+            assertEquals(diskGroups, groups)
+            assertEquals(0, server.requestCount)
+
+            server.enqueue(
+                jsonResponse(
+                    """
+                    {
+                      "users": [{"id": 1, "username": "alice"}],
+                      "topic_list": {
+                        "topics": [
+                          {
+                            "id": 100,
+                            "title": "Cached Cat",
+                            "slug": "cached-cat",
+                            "posts_count": 1,
+                            "category_id": 11,
+                            "posters": [{"user_id": 1}]
+                          }
+                        ]
+                      }
+                    }
+                    """.trimIndent(),
+                ),
+            )
+            val feed = site.feed.getFeed("latest")
+            assertEquals("Android", feed.items.single().board?.name)
+            assertEquals("/latest.json", server.takeRequest().path)
+            assertEquals(1, server.requestCount)
+            assertNull(saved)
+
+            server.enqueue(
+                jsonResponse(
+                    """{"category_list":{"categories":[{"id":2,"name":"Tech","slug":"tech"}]}}""",
+                ),
+            )
+            val refreshed = site.boards.getBoardGroups(forceRefresh = true)
+            assertEquals("Tech", refreshed.single().title)
+            assertEquals("Tech", refreshed.single().boards.single().name)
+            assertEquals(refreshed, saved)
+            assertEquals("/categories.json", server.takeRequest().path)
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun rateLimit429_recordsCooldownAndBlocksSubsequentRequests() = runTest {
+        val server = MockWebServer()
+        server.start()
+        try {
+            val gate = SiteTrafficGate()
+            val site = newSite(server, trafficGate = gate)
+            server.enqueue(
+                MockResponse().setResponseCode(429).setHeader("Retry-After", "7").setBody("{}"),
+            )
+            val first = runCatching { site.feed.getFeed("latest") }.exceptionOrNull()
+            assertTrue("expected RateLimited, got $first", first is ForumError.RateLimited)
+            assertEquals(7L, (first as ForumError.RateLimited).retryAfterSeconds)
+            assertEquals(testSiteId, first.siteId)
+            assertTrue(gate.remainingCooldownSeconds(testSiteId) > 0L)
+            assertEquals(1, server.requestCount)
+
+            val second = runCatching { site.feed.getFeed("latest") }.exceptionOrNull()
+            assertTrue("expected cooldown RateLimited, got $second", second is ForumError.RateLimited)
+            assertTrue((second as ForumError.RateLimited).retryAfterSeconds!! > 0L)
+            assertEquals(1, server.requestCount)
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun networkFailure_doesNotLeakUnderlyingIOExceptionMessage() = runTest {
+        val sensitive = "sensitive-proxy http://user:pass@10.0.0.1:7890"
+        val failingClient = OkHttpClient.Builder()
+            .addInterceptor { throw IOException(sensitive) }
+            .build()
+        val client = DiscourseHttpClient(
+            siteId = testSiteId,
+            baseUrl = "https://linux.do",
+            okHttpClient = failingClient,
+            challengeDetector = ChallengeDetector(),
+        )
+        val error = runCatching { client.get("/latest.json") }.exceptionOrNull()
+        assertTrue("expected NetworkFailure, got $error", error is ForumError.NetworkFailure)
+        val failure = error as ForumError.NetworkFailure
+        assertFalse(failure.message!!.contains("sensitive-proxy"))
+        assertFalse(failure.message!!.contains("7890"))
+        assertTrue(failure.message!!.contains("网络请求失败"))
+        assertTrue(failure.cause is IOException)
+    }
+
+    private fun newSite(
+        server: MockWebServer,
+        postsPerChunk: Int = 20,
+        trafficGate: SiteTrafficGate? = null,
+        cachedUsernameProvider: (suspend () -> String?)? = null,
+        boardGroupsDiskCacheLoad: (suspend () -> List<BoardGroup>?)? = null,
+        boardGroupsDiskCacheSave: (suspend (List<BoardGroup>) -> Unit)? = null,
+    ): DiscourseForumSite {
         val config = DiscourseSiteConfig(
             siteId = testSiteId,
             displayName = "Discourse Test",
@@ -1343,6 +1718,10 @@ class DiscourseForumSiteTest {
             httpClientFactory = factory,
             challengeDetector = ChallengeDetector(),
             cookieStore = store,
+            trafficGate = trafficGate,
+            cachedUsernameProvider = cachedUsernameProvider,
+            boardGroupsDiskCacheLoad = boardGroupsDiskCacheLoad,
+            boardGroupsDiskCacheSave = boardGroupsDiskCacheSave,
         )
     }
 

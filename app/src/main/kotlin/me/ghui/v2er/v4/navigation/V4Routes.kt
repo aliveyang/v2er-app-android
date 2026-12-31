@@ -111,7 +111,8 @@ fun resolveV4Route(siteRegistry: SiteRegistry, url: String): V4Route? {
 }
 
 /**
- * 外部 Intent / 站内链接的完整路由解析：站点深链优先，其次兼容 v2er:// 快捷方式与未知 https 链接。
+ * 外部 Intent / 站内链接的完整路由解析：站点深链优先，其次仅接受 [DeepLinkParser] 合法路由。
+ * 未知外部第三方 URL 返回 null，避免 exported Activity 把任意链接当兜底内置浏览器打开。
  */
 fun resolveV4IntentRoute(
     siteRegistry: SiteRegistry,
@@ -130,16 +131,7 @@ fun resolveV4IntentRoute(
         resolveV4Route(siteRegistry, candidate)?.let { return it }
     }
 
-    val parsed = DeepLinkParser.parse(trimmed, mirrorOrigin)
-    if (parsed == null) {
-        val browserUrl = when {
-            trimmed.startsWith("http://", ignoreCase = true) ||
-                trimmed.startsWith("https://", ignoreCase = true) -> trimmed
-            trimmed.startsWith("//") -> "https:$trimmed"
-            else -> null
-        }
-        return browserUrl?.let { V4Route.WapBrowser(url = it) }
-    }
+    val parsed = DeepLinkParser.parse(trimmed, mirrorOrigin) ?: return null
     return when (val route = parsed.route) {
         V2erRoute.DailyHot,
         is V2erRoute.Star,

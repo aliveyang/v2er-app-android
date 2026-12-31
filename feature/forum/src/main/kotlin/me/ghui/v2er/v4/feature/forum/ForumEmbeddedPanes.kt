@@ -44,9 +44,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.hilt.navigation.compose.hiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import me.ghui.v2er.v3.core.model.suspendRunCatching
 import me.ghui.v2er.v4.core.forum.AuthorSummary
 import me.ghui.v2er.v4.core.forum.BoardGroup
 import me.ghui.v2er.v4.core.forum.BoardRef
@@ -65,8 +67,10 @@ internal fun ForumBoardsPane(
     challengeBridge: ChallengeBridge,
     onBoardClick: (SiteId, BoardRef) -> Unit,
     modifier: Modifier = Modifier,
+    feedViewModel: ForumFeedViewModel = hiltViewModel(),
 ) {
     val siteId = site?.descriptor?.id
+    val sessionGeneration = feedViewModel.sessionGeneration
     val scope = rememberCoroutineScope()
     var groups by remember(siteId) { mutableStateOf<List<BoardGroup>>(emptyList()) }
     var isLoading by remember(siteId) { mutableStateOf(false) }
@@ -85,7 +89,7 @@ internal fun ForumBoardsPane(
             if (forceRefresh) isRefreshing = true else isLoading = true
             errorMessage = null
             try {
-                groups = runWithChallengeRetry(challengeBridge) {
+                groups = runWithChallengeRetry(challengeBridge, sessionGeneration, siteId) {
                     site.boards.getBoardGroups(forceRefresh)
                 }
             } catch (cancel: CancellationException) {
@@ -196,9 +200,11 @@ internal fun ForumNotificationsPane(
     onOpenUrl: (String) -> Unit,
     onLoginClick: (SiteId) -> Unit,
     modifier: Modifier = Modifier,
+    feedViewModel: ForumFeedViewModel = hiltViewModel(),
 ) {
     val siteId = site?.descriptor?.id
     val notificationSource = site?.notifications
+    val sessionGeneration = feedViewModel.sessionGeneration
     val scope = rememberCoroutineScope()
 
     var items by remember(siteId) { mutableStateOf<List<NotificationItem>>(emptyList()) }
@@ -237,10 +243,10 @@ internal fun ForumNotificationsPane(
             errorMessage = null
             requiresLogin = false
             try {
-                val page = runWithChallengeRetry(challengeBridge) {
+                val page = runWithChallengeRetry(challengeBridge, sessionGeneration, siteId) {
                     notificationSource.getNotifications(PageCursor.Initial)
                 }
-                val unread = runCatching { notificationSource.getUnreadCount() }
+                val unread = suspendRunCatching { notificationSource.getUnreadCount() }
                     .getOrElse { page.items.count { !it.isRead } }
                 items = page.items
                 nextCursor = page.nextCursor
@@ -271,7 +277,7 @@ internal fun ForumNotificationsPane(
         loadMoreJob = scope.launch {
             isLoadingMore = true
             try {
-                val page = runWithChallengeRetry(challengeBridge) {
+                val page = runWithChallengeRetry(challengeBridge, sessionGeneration, siteId) {
                     notificationSource.getNotifications(cursor)
                 }
                 if (nextCursor == cursor) {

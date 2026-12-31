@@ -5,20 +5,27 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import me.ghui.v2er.v4.core.forum.SiteId
 import me.ghui.v2er.v4.core.forum.UserAccount
+import me.ghui.v2er.v4.core.network.SiteSecretStore
 import java.io.IOException
 
 /**
  * DataStore-backed multi-site preferences. Every per-site key is namespaced with
  * `${siteId.value}:` so accounts and read history never leak across sites.
+ *
+ * When [secretStore] is provided, sensitive `apiV2Token` values are stored only in the encrypted
+ * [SiteSecretStore] and never written in plaintext to DataStore.
  */
 class MultiSitePreferencesStore(
     private val dataStore: DataStore<Preferences>,
@@ -26,6 +33,7 @@ class MultiSitePreferencesStore(
         ignoreUnknownKeys = true
         encodeDefaults = true
     },
+    private val secretStore: SiteSecretStore? = null,
 ) {
 
     private val safeData: Flow<Preferences> = dataStore.data.catch { throwable ->
@@ -35,6 +43,8 @@ class MultiSitePreferencesStore(
             throw throwable
         }
     }
+
+    private val secretRevision: Flow<Long> = secretStore?.revision ?: MutableStateFlow(0L)
 
     val activeSiteId: Flow<SiteId> = safeData.map { prefs ->
         val raw = prefs[KEY_ACTIVE_SITE_ID]
@@ -108,45 +118,90 @@ class MultiSitePreferencesStore(
         }
     }
 
-    fun observeSiteConfig(siteId: SiteId): Flow<SiteConfig> = safeData.map { prefs ->
-        decodeSiteConfig(prefs[siteConfigKey(siteId)])
-    }
+    fun observeSiteConfig(siteId: SiteId): Flow<SiteConfig> =
+        combine(safeData, secretRevision) { prefs, _ ->
+            resolveSiteConfig(siteId, prefs[siteConfigKey(siteId)])
+        }.flowOn(Dispatchers.IO)
 
-    fun observeAllSiteConfigs(siteIds: List<SiteId>): Flow<Map<SiteId, SiteConfig>> = safeData.map { prefs ->
-        siteIds.associateWith { siteId ->
-            decodeSiteConfig(prefs[siteConfigKey(siteId)])
-        }
-    }
+    fun observeAllSiteConfigs(siteIds: List<SiteId>): Flow<Map<SiteId, SiteConfig>> =
+        combine(safeData, secretRevision) { prefs, _ ->
+            val result = LinkedHashMap<SiteId, SiteConfig>(siteIds.size)
+            for (siteId in siteIds) {
+                result[siteId] = resolveSiteConfig(siteId, prefs[siteConfigKey(siteId)])
+            }
+            result
+        }.flowOn(Dispatchers.IO)
 
-    fun observeAllStoredSiteConfigs(): Flow<Map<SiteId, SiteConfig>> = safeData.map { prefs ->
-        val result = LinkedHashMap<SiteId, SiteConfig>()
-        for ((key, value) in prefs.asMap()) {
-            val name = key.name
-            if (name.endsWith(SITE_CONFIG_SUFFIX) && value is String) {
-                val rawSiteId = name.removeSuffix(SITE_CONFIG_SUFFIX)
-                runCatching { SiteId(rawSiteId) }.getOrNull()?.let { id ->
-                    result[id] = decodeSiteConfig(value)
+    fun observeAllStoredSiteConfigs(): Flow<Map<SiteId, SiteConfig>> =
+        combine(safeData, secretRevision) { prefs, _ ->
+            val result = LinkedHashMap<SiteId, SiteConfig>()
+            for ((key, value) in prefs.asMap()) {
+                val name = key.name
+                if (name.endsWith(SITE_CONFIG_SUFFIX) && value is String) {
+                    val rawSiteId = name.removeSuffix(SITE_CONFIG_SUFFIX)
+                    runCatching { SiteId(rawSiteId) }.getOrNull()?.let { id ->
+                        result[id] = resolveSiteConfig(id, value)
+                    }
                 }
             }
-        }
-        result
-    }
+            result
+        }.flowOn(Dispatchers.IO)
 
     fun hasSavedSiteConfig(siteId: SiteId): Flow<Boolean> = safeData.map { prefs ->
         !prefs[siteConfigKey(siteId)].isNullOrBlank()
     }
 
     suspend fun updateSiteConfig(siteId: SiteId, config: SiteConfig) {
+        val token = config.apiV2Token.trim()
         val normalized = config.copy(
             proxyHost = config.proxyHost.trim(),
             dohUrl = config.dohUrl.trim(),
             mirrorOrigin = config.mirrorOrigin.trim().trimEnd('/'),
-            apiV2Token = config.apiV2Token.trim(),
+            // 明文 Token 绝不写入 DataStore；仅在未注入 secretStore（旧测试/降级路径）时保留旧行为。
+            apiV2Token = if (secretStore == null) token else "",
         )
+        secretStore?.let { store ->
+            if (token.isEmpty()) {
+                store.removeSecret(siteId, SECRET_KEY_API_V2_TOKEN)
+            } else {
+                store.putSecret(siteId, SECRET_KEY_API_V2_TOKEN, token)
+            }
+        }
         val encoded = json.encodeToString(normalized)
         dataStore.edit { prefs ->
             prefs[siteConfigKey(siteId)] = encoded
         }
+    }
+
+    private suspend fun resolveSiteConfig(siteId: SiteId, raw: String?): SiteConfig {
+        val decoded = decodeSiteConfig(raw)
+        val store = secretStore ?: return decoded
+        val secret = runCatching { store.getSecret(siteId, SECRET_KEY_API_V2_TOKEN) }
+            .getOrNull()
+            ?.trim()
+            .orEmpty()
+        if (secret.isNotEmpty()) {
+            if (decoded.apiV2Token.isNotEmpty()) {
+                runCatching {
+                    val sanitized = decoded.copy(apiV2Token = "")
+                    dataStore.edit { prefs ->
+                        prefs[siteConfigKey(siteId)] = json.encodeToString(sanitized)
+                    }
+                }
+            }
+            return decoded.copy(apiV2Token = secret)
+        }
+        val legacyToken = decoded.apiV2Token.trim()
+        if (legacyToken.isEmpty()) return decoded
+        // 兼容历史版本写入 DataStore 的明文 Token：读取时返回，并尝试迁移到加密存储后清空明文。
+        runCatching {
+            store.putSecret(siteId, SECRET_KEY_API_V2_TOKEN, legacyToken)
+            val sanitized = decoded.copy(apiV2Token = "")
+            dataStore.edit { prefs ->
+                prefs[siteConfigKey(siteId)] = json.encodeToString(sanitized)
+            }
+        }
+        return decoded.copy(apiV2Token = legacyToken)
     }
 
     fun observeBottomTabs(): Flow<List<HomeNavTab>> = safeData.map { prefs ->
@@ -203,6 +258,7 @@ class MultiSitePreferencesStore(
 
     companion object {
         const val MAX_READ_TOPICS = 500
+        const val SECRET_KEY_API_V2_TOKEN = "apiV2Token"
         private const val SITE_CONFIG_SUFFIX = ":site_config"
 
         // Global (non site-scoped) keys.

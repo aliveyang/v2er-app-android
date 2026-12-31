@@ -60,6 +60,7 @@ import me.ghui.v2er.v4.core.forum.SiteId
 import me.ghui.v2er.v4.core.forum.SiteRegistry
 import me.ghui.v2er.v4.core.forum.UserAccount
 import me.ghui.v2er.v4.core.network.ChallengeBridge
+import me.ghui.v2er.v4.core.network.SiteSessionGeneration
 import javax.inject.Inject
 
 @HiltViewModel
@@ -68,6 +69,7 @@ class ForumNotificationViewModel @Inject constructor(
     private val siteRegistry: SiteRegistry,
     private val preferencesStore: MultiSitePreferencesStore,
     private val challengeBridge: ChallengeBridge,
+    private val sessionGeneration: SiteSessionGeneration? = null,
 ) : ViewModel() {
 
     val siteId: SiteId = savedStateHandle.get<String>(ARG_SITE_ID)
@@ -156,7 +158,7 @@ class ForumNotificationViewModel @Inject constructor(
         }
         loadJob = viewModelScope.launch {
             try {
-                val page = runWithChallengeRetry(challengeBridge) {
+                val page = runWithChallengeRetry(challengeBridge, sessionGeneration, siteId) {
                     notificationSource.getNotifications(PageCursor.Initial)
                 }
                 val unread = try {
@@ -208,7 +210,7 @@ class ForumNotificationViewModel @Inject constructor(
         _state.update { it.copy(isLoadingMore = true) }
         loadMoreJob = viewModelScope.launch {
             try {
-                val page = runWithChallengeRetry(challengeBridge) {
+                val page = runWithChallengeRetry(challengeBridge, sessionGeneration, siteId) {
                     notificationSource.getNotifications(cursor)
                 }
                 _state.update { state ->

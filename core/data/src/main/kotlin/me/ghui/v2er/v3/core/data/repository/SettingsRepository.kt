@@ -123,9 +123,6 @@ class DefaultSettingsRepository @Inject constructor(
         if (oldMirror.isNotEmpty() && !oldMirror.equals(newMirror, ignoreCase = true)) {
             cookieJar.clearMirrorCookies(oldMirror)
         }
-        if (newMirror.isNotEmpty()) {
-            cookieJar.mirrorLoginCookiesTo(newMirror)
-        }
 
         httpClientFactory.evictConnections()
         siteHttpClientFactory.evictAll()

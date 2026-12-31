@@ -7,12 +7,18 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import me.ghui.v2er.v3.core.model.NetworkExitConfig
 import me.ghui.v2er.v4.core.forum.SiteId
 import okhttp3.Cookie
+import okhttp3.CookieJar
 import okhttp3.Dns
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
 import okhttp3.Request
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.Assert.assertEquals
@@ -218,7 +224,7 @@ class SiteNetworkIsolationTest {
     }
 
     @Test
-    fun siteImageInterceptor_injectsOwningSiteCookieAndUserAgentByHost() {
+    fun siteImageInterceptor_neverInjectsCookiesOverHttpButStillSetsUserAgent() {
         val server = MockWebServer()
         server.start()
         try {
@@ -229,14 +235,14 @@ class SiteNetworkIsolationTest {
             val store = SiteCookieStore()
             store.registerSiteHost(SiteId.V2EX, baseUrl)
             store.cookieJarFor(SiteId.V2EX).saveFromResponse(
-                server.url("/"),
+                "https://$host/".toHttpUrl(),
                 listOf(cookie("cf_clearance", "img-cookie", host)),
             )
 
             val userAgentProvider = SiteUserAgentProvider()
             userAgentProvider.setUserAgent(SiteId.V2EX, "V2EX-Image-UA/1.0")
             val factory = SiteHttpClientFactory(store, userAgentProvider)
-            val imageClient = factory.createMultiSiteImageClient(OkHttpClient.Builder().build())
+            val imageClient = factory.createMultiSiteImageClient()
 
             imageClient.newCall(
                 Request.Builder().url(server.url("/avatar.png")).build(),
@@ -245,11 +251,62 @@ class SiteNetworkIsolationTest {
             }
 
             val recorded = server.takeRequest()
-            assertEquals("cf_clearance=img-cookie", recorded.getHeader("Cookie"))
+            assertNull(recorded.getHeader("Cookie"))
             assertEquals("V2EX-Image-UA/1.0", recorded.getHeader("User-Agent"))
         } finally {
             server.shutdown()
         }
+    }
+
+    @Test
+    fun siteImageInterceptor_injectsHostOnlyCookiesOnlyOverHttpsAndMapsMirrorHost() {
+        val store = SiteCookieStore()
+        store.registerSiteHost(SiteId.V2EX, "https://www.v2ex.com")
+        store.setSiteMirrorHost(SiteId.V2EX, "https://mirror.example.com")
+        val cookieStoreUrl = "https://www.v2ex.com/".toHttpUrl()
+        store.cookieJarFor(SiteId.V2EX).saveFromResponse(
+            cookieStoreUrl,
+            listOf(
+                cookie("A2", "v2ex-session", "www.v2ex.com"),
+                cookie("_t", "discourse-session", "www.v2ex.com"),
+            ),
+        )
+        val userAgentProvider = SiteUserAgentProvider()
+        userAgentProvider.setUserAgent(SiteId.V2EX, "V2EX-Image-UA/1.0")
+        val provider = SiteNetworkConfigProvider {
+            NetworkExitConfig(mirrorOrigin = "https://mirror.example.com")
+        }
+        val interceptor = SiteImageInterceptor(store, userAgentProvider, provider)
+
+        fun capture(url: String): Request {
+            var captured: Request? = null
+            val client = OkHttpClient.Builder()
+                .addInterceptor(interceptor)
+                .addInterceptor { chain ->
+                    captured = chain.request()
+                    Response.Builder()
+                        .request(chain.request())
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(200)
+                        .message("OK")
+                        .body("".toResponseBody())
+                        .build()
+                }
+                .build()
+            client.newCall(Request.Builder().url(url).build()).execute().use { }
+            return captured!!
+        }
+
+        val mirrorRequest = capture("https://mirror.example.com/avatar.png")
+        assertEquals("A2=v2ex-session; _t=discourse-session", mirrorRequest.header("Cookie"))
+        assertEquals("V2EX-Image-UA/1.0", mirrorRequest.header("User-Agent"))
+
+        val subdomainRequest = capture("https://api.v2ex.com/avatar.png")
+        assertNull(subdomainRequest.header("Cookie"))
+        assertEquals("V2EX-Image-UA/1.0", subdomainRequest.header("User-Agent"))
+
+        val httpRequest = capture("http://mirror.example.com/avatar.png")
+        assertNull(httpRequest.header("Cookie"))
     }
 
     @Test
@@ -304,7 +361,11 @@ class SiteNetworkIsolationTest {
             val imageClient = factory.createMultiSiteImageClient(baseClient)
 
             assertTrue(imageClient.followRedirects)
-            assertTrue(imageClient.followSslRedirects)
+            assertFalse(imageClient.followSslRedirects)
+            assertEquals(
+                SiteHttpClientFactory.IMAGE_MAX_REQUESTS_PER_HOST,
+                imageClient.dispatcher.maxRequestsPerHost,
+            )
 
             imageClient.newCall(
                 Request.Builder().url(server.url("/uploads/short-url/abc")).build(),
@@ -340,9 +401,14 @@ class SiteNetworkIsolationTest {
 
             val store = SiteCookieStore()
             store.registerSiteHost(SiteId.V2EX, siteServer.url("/").toString())
+            val siteHost = siteServer.url("/").host
             store.cookieJarFor(SiteId.V2EX).saveFromResponse(
-                siteServer.url("/"),
-                listOf(cookie("cf_clearance", "img-cookie", siteServer.url("/").host)),
+                "https://$siteHost/".toHttpUrl(),
+                listOf(cookie("cf_clearance", "img-cookie", siteHost)),
+            )
+            assertEquals(
+                "cf_clearance=img-cookie",
+                store.getCookieHeader(SiteId.V2EX, "https://$siteHost/"),
             )
             val userAgentProvider = SiteUserAgentProvider()
             userAgentProvider.setUserAgent(SiteId.V2EX, "V2EX-Image-UA/1.0")
@@ -368,7 +434,8 @@ class SiteNetworkIsolationTest {
 
             val siteRequest = siteServer.takeRequest()
             assertEquals("/uploads/short-url/abc", siteRequest.path)
-            assertTrue(siteRequest.getHeader("Cookie")?.contains("cf_clearance=img-cookie") == true)
+            // Plain HTTP must never receive site cookies, even for a registered site host.
+            assertNull(siteRequest.getHeader("Cookie"))
             assertEquals("V2EX-Image-UA/1.0", siteRequest.getHeader("User-Agent"))
 
             val trackerRequest = trackerServer.takeRequest()
@@ -422,8 +489,9 @@ class SiteNetworkIsolationTest {
         val url = "https://www.v2ex.com/".toHttpUrl()
         val executor = Executors.newFixedThreadPool(2)
         try {
-            val firstLoad = executor.submit<List<Cookie>> {
-                store.cookieJarFor(SiteId.V2EX).loadForRequest(url)
+            store.registerSiteHost(SiteId.V2EX, "https://www.v2ex.com")
+            val registration = executor.submit {
+                store.warmup(SiteId.V2EX)
             }
             assertTrue(persistence.loadStarted.await(5, TimeUnit.SECONDS))
 
@@ -440,12 +508,13 @@ class SiteNetworkIsolationTest {
             assertTrue(timedOut)
 
             persistence.releaseLoad.countDown()
+            registration.get(5, TimeUnit.SECONDS)
 
+            assertEquals("A2=persisted", secondLoad.get(5, TimeUnit.SECONDS))
             assertEquals(
                 listOf("A2" to "persisted"),
-                firstLoad.get(5, TimeUnit.SECONDS).map { it.name to it.value },
+                store.cookieJarFor(SiteId.V2EX).loadForRequest(url).map { it.name to it.value },
             )
-            assertEquals("A2=persisted", secondLoad.get(5, TimeUnit.SECONDS))
         } finally {
             persistence.releaseLoad.countDown()
             executor.shutdownNow()
@@ -463,8 +532,9 @@ class SiteNetworkIsolationTest {
         val url = "https://www.v2ex.com/".toHttpUrl()
         val executor = Executors.newSingleThreadExecutor()
         try {
-            val hydrateFuture = executor.submit<List<Cookie>> {
-                store.cookieJarFor(SiteId.V2EX).loadForRequest(url)
+            store.registerSiteHost(SiteId.V2EX, "https://www.v2ex.com")
+            val hydrateFuture = executor.submit {
+                store.warmup(SiteId.V2EX)
             }
             assertTrue(persistence.loadStarted.await(5, TimeUnit.SECONDS))
 
@@ -502,7 +572,9 @@ class SiteNetworkIsolationTest {
         assertFalse(wwwHeader.contains("stale-cf"))
         assertEquals(1, Regex("cf_clearance=").findAll(wwwHeader).count())
         assertTrue(rootHeader!!.contains("cf_clearance=fresh-cf"))
-        assertTrue(rootHeader.contains("_t=session"))
+        // Discourse 会话 Cookie 必须保持 host-only，不得改写为 rootDomain 暴露给根域/子域。
+        assertFalse(rootHeader.contains("_t=session"))
+        assertTrue(wwwHeader.contains("_t=session"))
 
         assertEquals("fresh-cf", store.cookieValue(SiteId.V2EX, "https://www.v2ex.com/", "cf_clearance"))
         assertEquals("fresh-cf", store.cfClearanceValue(SiteId.V2EX, "https://v2ex.com/"))
@@ -510,6 +582,12 @@ class SiteNetworkIsolationTest {
         // WebView 会话 Cookie 绑定根域后仍应保持 session（非持久）语义。
         val synced = store.cookieJarFor(SiteId.V2EX).loadForRequest("https://www.v2ex.com/".toHttpUrl())
         assertTrue(synced.any { it.name == "cf_clearance" && !it.persistent })
+        val sessionCookie = synced.single { it.name == "_t" }
+        assertTrue(sessionCookie.hostOnly)
+        assertEquals("www.v2ex.com", sessionCookie.domain)
+        assertTrue(sessionCookie.secure)
+        assertTrue(sessionCookie.httpOnly)
+        assertFalse(sessionCookie.persistent)
     }
 
     @Test
@@ -660,14 +738,505 @@ class SiteNetworkIsolationTest {
     }
 
     @Test
-    fun encryptedSiteCookiePersistence_degradesSafelyWhenKeystoreUnavailable() {
+    fun encryptedSiteCookiePersistence_failsClosedWhenKeystoreUnavailable() {
         val preferences = FakeSharedPreferences()
         val persistence = EncryptedSiteCookiePersistence(preferences)
         val cookie = "A2=plain-fallback; Domain=www.v2ex.com; Path=/"
 
-        persistence.save(SiteId.V2EX, listOf(cookie))
+        val error = runCatching { persistence.save(SiteId.V2EX, listOf(cookie)) }.exceptionOrNull()
 
-        assertEquals(listOf(cookie), persistence.load(SiteId.V2EX))
+        assertTrue(error is EncryptedStorageUnavailableException)
+        assertTrue(preferences.getStringSet("${SiteId.V2EX.value}:cookies", mutableSetOf()).isNullOrEmpty())
+        assertTrue(persistence.load(SiteId.V2EX).isEmpty())
+    }
+
+    @Test
+    fun siteCookieJar_rejectsHttpAndCrossSiteCookieAccess() {
+        val store = SiteCookieStore()
+        store.registerSiteHost(SiteId.V2EX, "https://www.v2ex.com")
+        store.registerSiteHost(SiteId.LINUX_DO, "https://linux.do")
+        val jar = store.cookieJarFor(SiteId.V2EX)
+
+        jar.saveFromResponse(
+            "http://www.v2ex.com/".toHttpUrl(),
+            listOf(cookie("A2", "insecure", "www.v2ex.com")),
+        )
+        assertTrue(jar.loadForRequest("http://www.v2ex.com/".toHttpUrl()).isEmpty())
+        assertNull(store.getCookieHeader(SiteId.V2EX, "http://www.v2ex.com/"))
+
+        jar.saveFromResponse(
+            "https://linux.do/".toHttpUrl(),
+            listOf(cookie("_t", "cross-site", "linux.do")),
+        )
+        assertTrue(jar.loadForRequest("https://linux.do/".toHttpUrl()).isEmpty())
+        assertTrue(jar.loadForRequest("https://www.v2ex.com/".toHttpUrl()).isEmpty())
+
+        jar.saveFromResponse(
+            "https://www.v2ex.com/".toHttpUrl(),
+            listOf(cookie("A2", "ok", "www.v2ex.com")),
+        )
+        assertEquals(
+            listOf("A2" to "ok"),
+            jar.loadForRequest("https://www.v2ex.com/".toHttpUrl()).map { it.name to it.value },
+        )
+        assertTrue(jar.loadForRequest("http://www.v2ex.com/".toHttpUrl()).isEmpty())
+    }
+
+    @Test
+    fun siteCookieStore_syncFromWebView_usesCookieInfoAttributes_andKeepsSessionCookiesHostOnly() {
+        val info = mapOf(
+            "https://www.v2ex.com/" to listOf(
+                "A2=v2ex-token; domain=www.v2ex.com; path=/; secure; httponly; samesite=lax",
+                "_t=session; domain=www.v2ex.com; path=/; secure; httponly; expires=Fri, 01 Jan 2100 00:00:00 GMT",
+                "_forum_session=forum; path=/; secure",
+                "pref=normal; path=/; secure",
+            ),
+        )
+        val bridge = object : SiteWebViewBridge {
+            override fun getCookie(url: String): String? = null
+            override fun setCookie(url: String, cookieHeader: String) = Unit
+            override fun flush() = Unit
+            override fun getCookieInfo(url: String): List<String> = info[url].orEmpty()
+        }
+        val store = SiteCookieStore(webViewBridge = bridge)
+        store.registerSiteHost(SiteId.V2EX, "https://www.v2ex.com")
+
+        store.syncFromWebView(SiteId.V2EX, "https://www.v2ex.com/")
+
+        val cookies = store.cookieJarFor(SiteId.V2EX)
+            .loadForRequest("https://www.v2ex.com/".toHttpUrl())
+        val a2 = cookies.single { it.name == "A2" }
+        // A2 is a sensitive V2EX session cookie and must be pinned host-only.
+        assertTrue(a2.hostOnly)
+        assertEquals("www.v2ex.com", a2.domain)
+        assertTrue(a2.secure)
+        assertTrue(a2.httpOnly)
+
+        val session = cookies.single { it.name == "_t" }
+        assertTrue(session.hostOnly)
+        assertEquals("www.v2ex.com", session.domain)
+        assertTrue(session.secure)
+        assertTrue(session.httpOnly)
+        assertTrue(session.persistent)
+
+        val forumSession = cookies.single { it.name == "_forum_session" }
+        assertTrue(forumSession.hostOnly)
+        assertEquals("www.v2ex.com", forumSession.domain)
+        assertTrue(forumSession.secure)
+        assertTrue(forumSession.httpOnly)
+
+        val normal = cookies.single { it.name == "pref" }
+        assertTrue(normal.hostOnly)
+        assertEquals("www.v2ex.com", normal.domain)
+        assertTrue(normal.secure)
+
+        val rootHeader = store.getCookieHeader(SiteId.V2EX, "https://v2ex.com/")
+        assertNull(rootHeader)
+    }
+
+    @Test
+    fun siteCookieStore_doesNotPersistTemporaryCfCookies_andIgnoresLegacyPersistedCf() {
+        val persistence = InMemorySiteCookiePersistence()
+        val store = SiteCookieStore(persistence)
+        store.registerSiteHost(SiteId.V2EX, "https://www.v2ex.com")
+        val url = "https://www.v2ex.com/".toHttpUrl()
+        store.cookieJarFor(SiteId.V2EX).saveFromResponse(
+            url,
+            listOf(
+                cookie("cf_clearance", "cf-token", "www.v2ex.com"),
+                cookie("__cf_bm", "cf-bm", "www.v2ex.com"),
+                cookie("_cfuvid", "cf-uvid", "www.v2ex.com"),
+                cookie("A2", "business-session", "www.v2ex.com"),
+            ),
+        )
+
+        val persisted = persistence.load(SiteId.V2EX)
+        assertEquals(1, persisted.size)
+        assertTrue(persisted.single().contains("A2=business-session"))
+        assertFalse(persisted.single().contains("cf_clearance"))
+        assertFalse(persisted.single().contains("__cf_bm"))
+        assertFalse(persisted.single().contains("_cfuvid"))
+
+        val inMemoryHeader = store.getCookieHeader(SiteId.V2EX, url.toString())!!
+        assertTrue(inMemoryHeader.contains("cf_clearance=cf-token"))
+        assertTrue(inMemoryHeader.contains("A2=business-session"))
+
+        val legacyPersistence = InMemorySiteCookiePersistence()
+        legacyPersistence.save(
+            SiteId.V2EX,
+            listOf(
+                "cf_clearance=zombie; path=/; domain=www.v2ex.com",
+                "A2=live; path=/; domain=www.v2ex.com",
+            ),
+        )
+        val restored = SiteCookieStore(legacyPersistence)
+        restored.registerSiteHost(SiteId.V2EX, "https://www.v2ex.com")
+        val restoredHeader = restored.getCookieHeader(SiteId.V2EX, url.toString())!!
+        assertFalse(restoredHeader.contains("cf_clearance=zombie"))
+        assertTrue(restoredHeader.contains("A2=live"))
+    }
+
+    @Test
+    fun siteCookieStore_skipsPersistenceWriteWhenBusinessCookiesUnchanged() {
+        val saves = mutableListOf<List<String>>()
+        val persistence = object : SiteCookiePersistence {
+            override fun load(siteId: SiteId): List<String> = emptyList()
+            override fun save(siteId: SiteId, cookies: List<String>) {
+                saves += cookies
+            }
+            override fun clear(siteId: SiteId) = Unit
+        }
+        val store = SiteCookieStore(persistence)
+        store.registerSiteHost(SiteId.V2EX, "https://www.v2ex.com")
+        val url = "https://www.v2ex.com/".toHttpUrl()
+        val jar = store.cookieJarFor(SiteId.V2EX)
+
+        jar.saveFromResponse(url, listOf(cookie("A2", "one", "www.v2ex.com")))
+        assertEquals(1, saves.size)
+
+        jar.saveFromResponse(url, listOf(cookie("cf_clearance", "cf-a", "www.v2ex.com")))
+        jar.saveFromResponse(url, listOf(cookie("__cf_bm", "cf-b", "www.v2ex.com")))
+        assertEquals(1, saves.size)
+
+        jar.saveFromResponse(url, listOf(cookie("A2", "one", "www.v2ex.com")))
+        assertEquals(1, saves.size)
+
+        jar.saveFromResponse(url, listOf(cookie("A2", "two", "www.v2ex.com")))
+        assertEquals(2, saves.size)
+    }
+
+    @Test
+    fun siteCookieStore_clearSite_usesCompleteExpiryHeaders_andVerifiesWebView() {
+        val cookiesByUrl = mutableMapOf<String, MutableMap<String, String>>()
+        cookiesByUrl["https://www.v2ex.com/"] = linkedMapOf("A2" to "old", "legacy" to "x")
+        var ignoreFirstA2Expiry = true
+        val setCalls = mutableListOf<String>()
+        val bridge = object : SiteWebViewBridge {
+            override fun getCookie(url: String): String? =
+                cookiesByUrl[url]?.entries?.joinToString("; ") { "${it.key}=${it.value}" }
+
+            override fun setCookie(url: String, cookieHeader: String) {
+                setCalls += cookieHeader
+                val name = cookieHeader.substringBefore('=').trim()
+                val bucket = cookiesByUrl.getOrPut(url) { linkedMapOf() }
+                if (cookieHeader.contains("Max-Age=0")) {
+                    if (name == "A2" && ignoreFirstA2Expiry) {
+                        ignoreFirstA2Expiry = false
+                        return
+                    }
+                    bucket.remove(name)
+                } else {
+                    val pair = cookieHeader.substringBefore(';')
+                    bucket[pair.substringBefore('=').trim()] = pair.substringAfter('=').trim()
+                }
+            }
+
+            override fun flush() = Unit
+        }
+        val store = SiteCookieStore(webViewBridge = bridge)
+        store.registerSiteHost(SiteId.V2EX, "https://www.v2ex.com")
+        store.cookieJarFor(SiteId.V2EX).saveFromResponse(
+            "https://www.v2ex.com/".toHttpUrl(),
+            listOf(cookie("A2", "old", "www.v2ex.com")),
+        )
+
+        store.clearSite(SiteId.V2EX)
+
+        assertTrue(
+            setCalls.any {
+                it.startsWith("A2=;") &&
+                    it.contains("Expires=Thu, 01 Jan 1970 00:00:00 GMT") &&
+                    it.contains("Secure; HttpOnly")
+            },
+        )
+        assertTrue(
+            setCalls.any {
+                it.startsWith("A2=;") &&
+                    it.contains("Expires=Thu, 01 Jan 1970 00:00:00 GMT") &&
+                    !it.contains("Secure")
+            },
+        )
+        assertTrue(
+            setCalls.any {
+                it.startsWith("A2=;") &&
+                    it.contains("Path=/") &&
+                    !it.contains("Domain=")
+            },
+        )
+        // First A2 expiry was ignored by the bridge; read-back verification must retry it.
+        val a2Expiries = setCalls.count {
+            it.startsWith("A2=;") && it.contains("Max-Age=0")
+        }
+        assertTrue(a2Expiries >= 2)
+        assertFalse(bridge.getCookie("https://www.v2ex.com/")?.contains("A2=") == true)
+        assertTrue(bridge.getCookie("https://www.v2ex.com/")?.contains("legacy=") != true)
+    }
+
+    @Test
+    fun mirrorAwareCookieJar_preservesSessionCookie_andRejectsHttp() {
+        val store = SiteCookieStore()
+        store.registerSiteHost(SiteId.V2EX, "https://www.v2ex.com")
+        val provider = SiteNetworkConfigProvider {
+            NetworkExitConfig(mirrorOrigin = "https://mirror.example.com")
+        }
+        val factory = SiteHttpClientFactory(store, SiteUserAgentProvider(), provider)
+        var savedUrl: HttpUrl? = null
+        var savedCookies: List<Cookie> = emptyList()
+        val delegate = object : CookieJar {
+            override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
+                savedUrl = url
+                savedCookies = cookies
+            }
+
+            override fun loadForRequest(url: HttpUrl): List<Cookie> = emptyList()
+        }
+        val jar = factory.createMirrorAwareCookieJar(SiteId.V2EX, delegate, provider)
+        val session = Cookie.Builder()
+            .name("A2")
+            .value("mirror-session")
+            .hostOnlyDomain("mirror.example.com")
+            .path("/")
+            .build()
+        assertFalse(session.persistent)
+
+        jar.saveFromResponse("https://mirror.example.com/t/1".toHttpUrl(), listOf(session))
+        assertEquals("www.v2ex.com", savedUrl?.host)
+        val normalized = savedCookies.single()
+        assertFalse(normalized.persistent)
+        assertTrue(normalized.hostOnly)
+        assertEquals("www.v2ex.com", normalized.domain)
+
+        savedUrl = null
+        jar.saveFromResponse("http://mirror.example.com/t/1".toHttpUrl(), listOf(session))
+        assertNull(savedUrl)
+        assertTrue(jar.loadForRequest("http://mirror.example.com/t/1".toHttpUrl()).isEmpty())
+    }
+
+    @Test
+    fun siteCookieStore_registerSiteHost_doesNotHydrateSynchronously_andWarmupLoadsLazily() {
+        val loadedSites = mutableListOf<SiteId>()
+        val persistence = object : SiteCookiePersistence {
+            override fun load(siteId: SiteId): List<String> {
+                loadedSites += siteId
+                return emptyList()
+            }
+
+            override fun save(siteId: SiteId, cookies: List<String>) = Unit
+
+            override fun clear(siteId: SiteId) = Unit
+        }
+        val store = SiteCookieStore(persistence)
+        store.registerSiteHost(SiteId.V2EX, "https://www.v2ex.com")
+        assertTrue(loadedSites.isEmpty())
+
+        store.warmup(SiteId.V2EX)
+        assertEquals(listOf(SiteId.V2EX), loadedSites)
+
+        store.registerSiteHost(SiteId.LINUX_DO, "https://linux.do")
+        assertFalse(SiteId.LINUX_DO in loadedSites)
+        store.getCookieHeader(SiteId.LINUX_DO, "https://linux.do/")
+        assertTrue(SiteId.LINUX_DO in loadedSites)
+    }
+
+    @Test
+    fun siteCookieStore_skipsPersistenceWriteUntilInitialHydrationSucceeds() {
+        val saves = mutableListOf<List<String>>()
+        val persistence = object : SiteCookiePersistence {
+            override fun load(siteId: SiteId): List<String> =
+                throw EncryptedStorageUnavailableException("keystore temporarily unavailable")
+
+            override fun save(siteId: SiteId, cookies: List<String>) {
+                saves += cookies
+            }
+
+            override fun clear(siteId: SiteId) = Unit
+        }
+        val store = SiteCookieStore(persistence)
+        store.registerSiteHost(SiteId.V2EX, "https://www.v2ex.com")
+        val url = "https://www.v2ex.com/".toHttpUrl()
+        store.cookieJarFor(SiteId.V2EX).saveFromResponse(
+            url,
+            listOf(cookie("A2", "memory-only", "www.v2ex.com")),
+        )
+        // Transient load failure must not overwrite the persisted login state.
+        assertTrue(saves.isEmpty())
+        assertNotNull(store.getCookieHeader(SiteId.V2EX, url.toString()))
+
+        val bridge = FakeSiteWebViewBridge()
+        bridge.cookies["https://www.v2ex.com/"] = "A2=webview-session"
+        val webStore = SiteCookieStore(persistence, bridge)
+        webStore.registerSiteHost(SiteId.V2EX, "https://www.v2ex.com")
+        webStore.syncFromWebView(SiteId.V2EX, "https://www.v2ex.com/")
+        assertTrue(saves.isEmpty())
+        assertNotNull(webStore.getCookieHeader(SiteId.V2EX, url.toString()))
+    }
+
+    @Test
+    fun siteCookieStore_mirrorHost_cannotHijackAnotherSitesBaseDomain() {
+        val store = SiteCookieStore()
+        store.registerSiteHost(SiteId.V2EX, "https://www.v2ex.com")
+        store.registerSiteHost(SiteId.LINUX_DO, "https://linux.do")
+
+        store.setSiteMirrorHost(SiteId.V2EX, "https://linux.do")
+        assertEquals(SiteId.LINUX_DO, store.findSiteIdForHost("linux.do"))
+
+        store.setSiteMirrorHost(SiteId.V2EX, "https://www.linux.do")
+        assertEquals(SiteId.LINUX_DO, store.findSiteIdForHost("linux.do"))
+        assertEquals(SiteId.LINUX_DO, store.findSiteIdForHost("www.linux.do"))
+
+        store.setSiteMirrorHost(SiteId.V2EX, "https://mirror.example.com")
+        assertEquals(SiteId.V2EX, store.findSiteIdForHost("mirror.example.com"))
+    }
+
+    @Test
+    fun siteCookieStore_clearMirrorHost_restoresBaseDomainOwner() {
+        val store = SiteCookieStore()
+        store.registerSiteHost(SiteId.V2EX, "https://www.v2ex.com")
+        store.setSiteMirrorHost(SiteId.V2EX, "https://shared.example.com")
+        assertEquals(SiteId.V2EX, store.findSiteIdForHost("shared.example.com"))
+
+        store.registerSiteHost(SiteId.LINUX_DO, "https://shared.example.com")
+        assertEquals(SiteId.LINUX_DO, store.findSiteIdForHost("shared.example.com"))
+
+        store.setSiteMirrorHost(SiteId.V2EX, null)
+        assertEquals(SiteId.LINUX_DO, store.findSiteIdForHost("shared.example.com"))
+    }
+
+    @Test
+    fun siteCookieStore_clearSite_alsoExpiresRootDomainForWwwBase() {
+        val targets = mutableListOf<String>()
+        val bridge = object : SiteWebViewBridge {
+            override fun getCookie(url: String): String? = null
+
+            override fun setCookie(url: String, cookieHeader: String) {
+                targets += url
+            }
+
+            override fun flush() = Unit
+        }
+        val store = SiteCookieStore(webViewBridge = bridge)
+        store.registerSiteHost(SiteId.V2EX, "https://www.v2ex.com")
+        store.cookieJarFor(SiteId.V2EX).saveFromResponse(
+            "https://www.v2ex.com/".toHttpUrl(),
+            listOf(cookie("A2", "old", "www.v2ex.com")),
+        )
+        targets.clear()
+
+        store.clearSite(SiteId.V2EX)
+
+        assertTrue(targets.any { it == "https://v2ex.com/" })
+    }
+
+    @Test
+    fun siteImageInterceptor_neverSendsSensitiveSessionCookiesToSubdomains() {
+        val store = SiteCookieStore()
+        store.registerSiteHost(SiteId.V2EX, "https://www.v2ex.com")
+        store.cookieJarFor(SiteId.V2EX).saveFromResponse(
+            "https://www.v2ex.com/".toHttpUrl(),
+            listOf(
+                Cookie.Builder()
+                    .name("A2")
+                    .value("v2ex-session")
+                    .domain("v2ex.com")
+                    .path("/")
+                    .build(),
+                Cookie.Builder()
+                    .name("PB3_SESSION")
+                    .value("pb3-session")
+                    .domain("v2ex.com")
+                    .path("/")
+                    .build(),
+                Cookie.Builder()
+                    .name("theme")
+                    .value("dark")
+                    .domain("v2ex.com")
+                    .path("/")
+                    .build(),
+            ),
+        )
+        val interceptor = SiteImageInterceptor(store, SiteUserAgentProvider())
+
+        fun capture(url: String): Request {
+            var captured: Request? = null
+            val client = OkHttpClient.Builder()
+                .addInterceptor(interceptor)
+                .addInterceptor { chain ->
+                    captured = chain.request()
+                    Response.Builder()
+                        .request(chain.request())
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(200)
+                        .message("OK")
+                        .body("".toResponseBody())
+                        .build()
+                }
+                .build()
+            client.newCall(Request.Builder().url(url).build()).execute().use { }
+            return captured!!
+        }
+
+        val subdomainCookie = capture("https://cdn.v2ex.com/avatar.png")
+            .header("Cookie")
+            .orEmpty()
+        assertFalse(subdomainCookie.contains("A2="))
+        assertFalse(subdomainCookie.contains("PB3_SESSION="))
+        assertTrue(subdomainCookie.contains("theme=dark"))
+
+        val canonicalCookie = capture("https://www.v2ex.com/avatar.png")
+            .header("Cookie")
+            .orEmpty()
+        assertTrue(canonicalCookie.contains("A2=v2ex-session"))
+        assertTrue(canonicalCookie.contains("PB3_SESSION=pb3-session"))
+    }
+
+    @Test
+    fun publicClient_hasNoSiteCookieJar() {
+        val store = SiteCookieStore()
+        val factory = SiteHttpClientFactory(store, SiteUserAgentProvider())
+        assertNotSame(store.cookieJarFor(SiteId.V2EX), factory.publicClient.cookieJar)
+        assertEquals(CookieJar.NO_COOKIES, factory.publicClient.cookieJar)
+    }
+
+    @Test
+    fun siteHttpClientFactory_verboseLoggingRedactsCredentialsAndCookies() {
+        val server = MockWebServer()
+        server.start()
+        try {
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setHeader("Set-Cookie", "A2=response-cookie-secret; Path=/; HttpOnly")
+                    .setBody("ok"),
+            )
+            val logs = mutableListOf<String>()
+            val factory = SiteHttpClientFactory(
+                cookieStore = SiteCookieStore(),
+                userAgentProvider = SiteUserAgentProvider(),
+                proxySelector = null,
+                dns = null,
+                siteNetworkConfigProvider = null,
+                sessionGeneration = SiteSessionGeneration(),
+                enableVerboseLogging = true,
+                logger = { logs += it },
+            )
+            val client = factory.clientFor(SiteId.V2EX, server.url("/").toString())
+            client.newCall(
+                Request.Builder()
+                    .url(server.url("/redact"))
+                    .header("Authorization", "Bearer request-token-secret")
+                    .header("Cookie", "A2=request-cookie-secret")
+                    .build(),
+            ).execute().use { response ->
+                assertEquals(200, response.code)
+            }
+
+            assertTrue(logs.any { it.contains("/redact") })
+            assertFalse(logs.any { it.contains("request-token-secret") })
+            assertFalse(logs.any { it.contains("request-cookie-secret") })
+            assertFalse(logs.any { it.contains("response-cookie-secret") })
+        } finally {
+            server.shutdown()
+        }
     }
 
     private fun cookie(name: String, value: String, host: String): Cookie =
@@ -717,8 +1286,13 @@ class SiteNetworkIsolationTest {
         override fun encrypt(plaintext: String): String =
             Base64.getEncoder().encodeToString(plaintext.toByteArray(Charsets.UTF_8))
 
-        override fun decrypt(payload: String): String? =
-            runCatching { String(Base64.getDecoder().decode(payload), Charsets.UTF_8) }.getOrNull()
+        override fun decrypt(payload: String): String = try {
+            String(Base64.getDecoder().decode(payload), Charsets.UTF_8)
+        } catch (error: IllegalArgumentException) {
+            throw SiteCiphertextCorruptedException(null, "invalid payload", error)
+        }
+
+        override fun rotateKey() = Unit
     }
 
     private class FakeSharedPreferences : SharedPreferences {

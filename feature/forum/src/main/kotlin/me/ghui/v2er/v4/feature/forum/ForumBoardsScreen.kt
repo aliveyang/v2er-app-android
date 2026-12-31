@@ -50,6 +50,7 @@ import me.ghui.v2er.v4.core.forum.BoardRef
 import me.ghui.v2er.v4.core.forum.SiteId
 import me.ghui.v2er.v4.core.forum.SiteRegistry
 import me.ghui.v2er.v4.core.network.ChallengeBridge
+import me.ghui.v2er.v4.core.network.SiteSessionGeneration
 import javax.inject.Inject
 
 @HiltViewModel
@@ -57,6 +58,7 @@ class ForumBoardsViewModel @Inject constructor(
     savedStateHandle: SavedStateHandle,
     private val siteRegistry: SiteRegistry,
     private val challengeBridge: ChallengeBridge,
+    private val sessionGeneration: SiteSessionGeneration? = null,
 ) : ViewModel() {
 
     val siteId: SiteId = savedStateHandle.get<String>(ARG_SITE_ID)
@@ -101,7 +103,7 @@ class ForumBoardsViewModel @Inject constructor(
         }
         loadJob = viewModelScope.launch {
             try {
-                val groups = runWithChallengeRetry(challengeBridge) {
+                val groups = runWithChallengeRetry(challengeBridge, sessionGeneration, siteId) {
                     site.boards.getBoardGroups(forceRefresh)
                 }
                 _state.update {

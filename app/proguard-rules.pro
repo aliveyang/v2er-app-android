@@ -38,6 +38,11 @@
 -keep class me.ghui.v2er.v3.navigation.V2erRoute** { *; }
 -keep class me.ghui.v2er.v4.navigation.V4Route** { *; }
 
+# Discourse 引擎反射桥（:app 通过反射调用用户 API Key 授权与读取站点字段）
+-keep class me.ghui.v2er.v4.engine.discourse.DiscourseForumSite { *; }
+-keep class me.ghui.v2er.v4.engine.discourse.DiscourseUserApiKeyAuthService { *; }
+-keep class me.ghui.v2er.v4.engine.discourse.DiscourseUserApiKeyAuthResult { *; }
+
 # BuildConfig
 -keep class me.ghui.v2er.v3.BuildConfig { *; }
 

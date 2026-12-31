@@ -14,7 +14,9 @@ import me.ghui.v2er.v4.core.forum.ForumError
 import me.ghui.v2er.v4.core.forum.SiteId
 import me.ghui.v2er.v4.core.network.ChallengeDetector
 import me.ghui.v2er.v4.core.network.SiteHttpClientFactory
+import me.ghui.v2er.v4.core.network.SiteTrafficGate
 import okhttp3.Headers
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -39,8 +41,18 @@ class DiscourseHttpClient(
     private val okHttpClient: OkHttpClient,
     private val challengeDetector: ChallengeDetector,
     private val json: Json = DiscourseJson,
+    trafficGate: SiteTrafficGate? = null,
 ) {
     private val baseUrl: String = baseUrl.trimEnd('/')
+    private val baseHttpUrl: HttpUrl? = this.baseUrl.toHttpUrlOrNull()
+
+    internal var trafficGate: SiteTrafficGate? = trafficGate
+
+    internal fun attachTrafficGate(gate: SiteTrafficGate?) {
+        if (gate != null) {
+            trafficGate = gate
+        }
+    }
 
     private val csrfMutex = Mutex()
 
@@ -52,18 +64,55 @@ class DiscourseHttpClient(
         baseUrl: String,
         httpClientFactory: SiteHttpClientFactory,
         challengeDetector: ChallengeDetector,
+        trafficGate: SiteTrafficGate? = null,
     ) : this(
         siteId = siteId,
         baseUrl = baseUrl,
         okHttpClient = httpClientFactory.clientFor(siteId, baseUrl),
         challengeDetector = challengeDetector,
+        trafficGate = trafficGate,
     )
 
-    /** Resolves `pathOrUrl` (relative path or absolute URL) against the site's base URL. */
-    fun resolveUrl(pathOrUrl: String): String = when {
-        pathOrUrl.startsWith("http://") || pathOrUrl.startsWith("https://") -> pathOrUrl
-        pathOrUrl.startsWith("/") -> "$baseUrl$pathOrUrl"
-        else -> "$baseUrl/$pathOrUrl"
+    /**
+     * Resolves `pathOrUrl` (relative path or absolute URL) against the site's base URL.
+     * Only relative paths or same-scheme, same-site (same host or root domain) absolute URLs are
+     * accepted; third-party hosts and HTTPS -> HTTP downgrades are rejected.
+     */
+    fun resolveUrl(pathOrUrl: String): String {
+        val trimmed = pathOrUrl.trim()
+        val resolved = when {
+            trimmed.startsWith("http://", ignoreCase = true) ||
+                trimmed.startsWith("https://", ignoreCase = true) -> trimmed
+            trimmed.startsWith("//") -> throw rejectNonSiteUrl()
+            trimmed.startsWith("/") -> "$baseUrl$trimmed"
+            else -> "$baseUrl/$trimmed"
+        }
+        val parsed = resolved.toHttpUrlOrNull() ?: throw rejectNonSiteUrl()
+        if (!isAllowedSiteUrl(parsed)) {
+            throw rejectNonSiteUrl()
+        }
+        return resolved
+    }
+
+    private fun rejectNonSiteUrl(): ForumError =
+        ForumError.NetworkFailure(siteId, "拒绝访问非当前站点地址")
+
+    private fun isAllowedSiteUrl(url: HttpUrl): Boolean {
+        val base = baseHttpUrl ?: return false
+        if (url.scheme != base.scheme) return false
+        if (base.scheme.equals("https", ignoreCase = true) && !url.isHttps) return false
+        val baseHost = base.host.lowercase(Locale.ROOT)
+        val host = url.host.lowercase(Locale.ROOT)
+        val localHttpBase = base.scheme.equals("http", ignoreCase = true) &&
+            (baseHost == "127.0.0.1" || baseHost == "localhost")
+        if (localHttpBase) {
+            // 仅本地 MockWebServer/调试场景放宽到同 Host+Port。
+            return host == baseHost && url.port == base.port
+        }
+        if (url.port != base.port) return false
+        if (host == baseHost) return true
+        val rootDomain = if (baseHost.startsWith("www.")) baseHost.removePrefix("www.") else baseHost
+        return host == rootDomain || host.endsWith(".$rootDomain")
     }
 
     /**
@@ -72,16 +121,18 @@ class DiscourseHttpClient(
      */
     suspend fun get(pathOrUrl: String): String {
         val url = resolveUrl(pathOrUrl)
-        val request = Request.Builder()
-            .url(url)
-            .get()
-            .applyCommonHeaders()
-            .build()
-        val response = execute(request)
-        if (response.code !in 200..299) {
-            throw mapError(response, url, pathOrUrl)
+        return gatedRead {
+            val request = Request.Builder()
+                .url(url)
+                .get()
+                .applyCommonHeaders()
+                .build()
+            val response = execute(request)
+            if (response.code !in 200..299) {
+                throw mapError(response, url, pathOrUrl)
+            }
+            handleSuccess(response, url, pathOrUrl)
         }
-        return handleSuccess(response, url, pathOrUrl)
     }
 
     /** POST a JSON payload, automatically attaching and refreshing the CSRF token. */
@@ -103,16 +154,18 @@ class DiscourseHttpClient(
             }
             val path = "/session/csrf.json"
             val url = resolveUrl(path)
-            val request = Request.Builder()
-                .url(url)
-                .get()
-                .applyCommonHeaders()
-                .build()
-            val response = execute(request)
-            if (response.code !in 200..299) {
-                throw mapError(response, url, path)
+            val body = gatedRead {
+                val request = Request.Builder()
+                    .url(url)
+                    .get()
+                    .applyCommonHeaders()
+                    .build()
+                val response = execute(request)
+                if (response.code !in 200..299) {
+                    throw mapError(response, url, path)
+                }
+                handleSuccess(response, url, path)
             }
-            val body = handleSuccess(response, url, path)
             val token = runCatching {
                 json.parseToJsonElement(body)
                     .jsonObject["csrf"]
@@ -157,6 +210,31 @@ class DiscourseHttpClient(
         body: String?,
     ): String {
         val url = resolveUrl(path)
+        val gate = trafficGate ?: return sendWriteLoop(method, path, url, body)
+        gate.checkNotCoolingDown(siteId)
+        return gate.withWriteAction(siteId, "$method:$path") {
+            val result = sendWriteLoop(method, path, url, body)
+            gate.recordSuccess(siteId)
+            result
+        }
+    }
+
+    private suspend fun <T> gatedRead(block: suspend () -> T): T {
+        val gate = trafficGate ?: return block()
+        gate.checkNotCoolingDown(siteId)
+        return gate.withReadPermit(siteId) {
+            val result = block()
+            gate.recordSuccess(siteId)
+            result
+        }
+    }
+
+    private suspend fun sendWriteLoop(
+        method: String,
+        path: String,
+        url: String,
+        body: String?,
+    ): String {
         var csrfRetried = false
         while (true) {
             val token = ensureCsrfToken(forceRefresh = false)
@@ -199,7 +277,8 @@ class DiscourseHttpClient(
                 )
             }
         } catch (e: IOException) {
-            throw ForumError.NetworkFailure(siteId, "网络请求失败: ${e.message}", e)
+            // 不向用户透传底层异常 message，避免泄露代理地址、凭据或内部路径。
+            throw ForumError.NetworkFailure(siteId, "网络请求失败，请检查网络或代理设置", e)
         }
     }
 
@@ -241,7 +320,11 @@ class DiscourseHttpClient(
                 details.isNotLoggedIn() -> ForumError.AuthRequired(siteId)
                 else -> ForumError.NetworkFailure(siteId, details.describe(response.code))
             }
-            429 -> ForumError.RateLimited(siteId, parseRetryAfterSeconds(response.headers))
+            429, 503 -> {
+                val retryAfter = parseRetryAfterSeconds(response.headers)
+                val cooldown = trafficGate?.recordRateLimit(siteId, retryAfter) ?: retryAfter
+                ForumError.RateLimited(siteId, cooldown)
+            }
             404 -> ForumError.NotFound(siteId, resource)
             else -> ForumError.NetworkFailure(siteId, "HTTP ${response.code}")
         }
@@ -303,12 +386,27 @@ class DiscourseHttpClient(
             .firstOrNull { it.key.equals(name, ignoreCase = true) }
             ?.value
 
-    private fun parseRetryAfterSeconds(headers: Map<String, String>): Long? =
-        headers.entries
-            .firstOrNull { it.key.equals("retry-after", ignoreCase = true) }
-            ?.value
-            ?.trim()
-            ?.toLongOrNull()
+    private fun parseRetryAfterSeconds(headers: Map<String, String>): Long? {
+        parseRetryAfterValue(headerValue(headers, "retry-after"))?.let { return it }
+        return parseRetryAfterValue(headerValue(headers, "x-ratelimit-reset"))
+    }
+
+    private fun parseRetryAfterValue(raw: String?): Long? {
+        val trimmed = raw?.trim().orEmpty()
+        if (trimmed.isEmpty()) return null
+        trimmed.toLongOrNull()?.let { seconds ->
+            return seconds.takeIf { it >= 0L }
+        }
+        return runCatching {
+            java.time.ZonedDateTime.parse(
+                trimmed,
+                java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME,
+            ).toInstant().toEpochMilli()
+        }.getOrNull()?.let { targetMs ->
+            val seconds = (targetMs - System.currentTimeMillis()) / 1_000L
+            seconds.takeIf { it > 0L }
+        }
+    }
 
     private fun Headers.toMap(): Map<String, String> =
         toMultimap().mapValues { (_, values) -> values.firstOrNull().orEmpty() }
