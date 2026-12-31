@@ -1,17 +1,35 @@
 package me.ghui.v2er.v4.feature.forum
 
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Explore
@@ -30,49 +48,64 @@ import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalNavigationDrawer
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
-import androidx.compose.material3.Tab
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import me.ghui.v2er.v3.core.ui.component.V2erDivider
 import me.ghui.v2er.v3.core.ui.component.V2erTopBar
 import me.ghui.v2er.v4.core.data.HomeNavTab
+import me.ghui.v2er.v4.core.forum.FeedTab
 import me.ghui.v2er.v4.core.forum.SiteId
+
+internal val CompactBottomBarContentHeight = 54.dp
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -98,9 +131,120 @@ fun ForumFeedScreen(
     val scope = rememberCoroutineScope()
     var showSiteDropdown by remember { mutableStateOf(false) }
 
-    val scrollBehavior = TopAppBarDefaults.enterAlwaysScrollBehavior()
     val activeSiteName = state.activeSite?.displayName ?: "论坛"
     val activeForumSite = viewModel.activeForumSite()
+
+    // 顶栏 + 频道 Tab 一体叠层平移折叠与紧凑底栏随滚自动隐藏：
+    // - chromeScrollConnection 挂在各子 LazyColumn 上，完全隔离 PullToRefreshBox 下拉/取消消费
+    // - 同步更新 mutableFloatStateOf 消除协程竞态，仅在 fling 吸合 / 回顶时做平滑动画
+    // - 列表处于顶部附近时强制展开顶栏与底栏，杜绝顶部露出空白或半截悬停
+    val density = LocalDensity.current
+    val hideThresholdPx = with(density) { 28.dp.toPx() }
+    val showThresholdPx = with(density) { 12.dp.toPx() }
+    var headerHeightPx by remember { mutableFloatStateOf(0f) }
+    var headerOffsetPx by remember { mutableFloatStateOf(0f) }
+    var snapJob by remember { mutableStateOf<Job?>(null) }
+    var bottomBarVisible by remember { mutableStateOf(true) }
+    var verticalScrollAccumulator by remember { mutableFloatStateOf(0f) }
+    var scrollToTopSignal by remember { mutableIntStateOf(0) }
+    var isCurrentListNearTop by remember { mutableStateOf(true) }
+
+    val allowChromeCollapse = when (state.selectedBottomTab) {
+        HomeNavTab.PROFILE -> false
+        HomeNavTab.FEED -> state.topics.isNotEmpty() && !state.isLoading && state.errorMessage == null
+        else -> true
+    }
+
+    fun animateHeaderTo(target: Float) {
+        snapJob?.cancel()
+        val start = headerOffsetPx
+        if (start == target) return
+        snapJob = scope.launch {
+            animate(
+                initialValue = start,
+                targetValue = target,
+                animationSpec = tween(160),
+            ) { value, _ ->
+                headerOffsetPx = value
+            }
+        }
+    }
+
+    LaunchedEffect(state.selectedBottomTab, state.activeSiteId, state.selectedTabId, allowChromeCollapse) {
+        snapJob?.cancel()
+        headerOffsetPx = 0f
+        bottomBarVisible = true
+        verticalScrollAccumulator = 0f
+        isCurrentListNearTop = true
+    }
+
+    LaunchedEffect(isCurrentListNearTop) {
+        if (isCurrentListNearTop) {
+            if (headerOffsetPx < 0f) {
+                animateHeaderTo(0f)
+            }
+            bottomBarVisible = true
+            verticalScrollAccumulator = 0f
+        }
+    }
+
+    val listChromeScrollConnection = remember(allowChromeCollapse, hideThresholdPx, showThresholdPx) {
+        object : NestedScrollConnection {
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource,
+            ): Offset {
+                if (!allowChromeCollapse) return Offset.Zero
+                val dy = consumed.y
+                if (dy == 0f) return Offset.Zero
+
+                snapJob?.cancel()
+
+                if ((dy < 0f && verticalScrollAccumulator > 0f) || (dy > 0f && verticalScrollAccumulator < 0f)) {
+                    verticalScrollAccumulator = 0f
+                }
+                verticalScrollAccumulator += dy
+                if (verticalScrollAccumulator < -hideThresholdPx && bottomBarVisible && !isCurrentListNearTop) {
+                    bottomBarVisible = false
+                    verticalScrollAccumulator = 0f
+                } else if (verticalScrollAccumulator > showThresholdPx && !bottomBarVisible) {
+                    bottomBarVisible = true
+                    verticalScrollAccumulator = 0f
+                }
+
+                if (headerHeightPx > 0f) {
+                    val nextOffset = (headerOffsetPx + dy).coerceIn(-headerHeightPx, 0f)
+                    headerOffsetPx = if (isCurrentListNearTop && dy < 0f) {
+                        headerOffsetPx
+                    } else {
+                        nextOffset
+                    }
+                }
+                return Offset.Zero
+            }
+
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                if (!allowChromeCollapse || headerHeightPx <= 0f) return Velocity.Zero
+                val current = headerOffsetPx
+                if (isCurrentListNearTop) {
+                    if (current < 0f) animateHeaderTo(0f)
+                    bottomBarVisible = true
+                } else if (current < 0f && current > -headerHeightPx) {
+                    val snapTarget = if (current < -headerHeightPx * 0.45f) -headerHeightPx else 0f
+                    animateHeaderTo(snapTarget)
+                }
+                return Velocity.Zero
+            }
+        }
+    }
+
+    val triggerScrollToTop: () -> Unit = {
+        animateHeaderTo(0f)
+        bottomBarVisible = true
+        verticalScrollAccumulator = 0f
+        scrollToTopSignal++
+    }
 
     LaunchedEffect(state.notice) {
         val notice = state.notice ?: return@LaunchedEffect
@@ -154,218 +298,479 @@ fun ForumFeedScreen(
             )
         },
     ) {
+        val hasBottomBar = state.bottomTabs.size > 1
+        val navBarBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        val bottomContentInset = navBarBottomPadding + if (hasBottomBar) CompactBottomBarContentHeight + 12.dp else 10.dp
+        val headerHeightDp = with(density) { headerHeightPx.toDp() }
+        val visibleHeaderHeightDp = with(density) {
+            val effectiveOffset = if (allowChromeCollapse) headerOffsetPx.coerceIn(-headerHeightPx, 0f) else 0f
+            (headerHeightPx + effectiveOffset).coerceAtLeast(0f).toDp()
+        }
+
         Scaffold(
-            modifier = Modifier
-                .fillMaxSize()
-                .nestedScroll(scrollBehavior.nestedScrollConnection),
-            snackbarHost = { SnackbarHost(snackbarHostState) },
-            topBar = {
-                V2erTopBar(
-                    scrollBehavior = scrollBehavior,
-                    navigationIcon = {
-                        IconButton(onClick = { scope.launch { drawerState.open() } }) {
-                            Icon(
-                                imageVector = Icons.Rounded.Menu,
-                                contentDescription = "打开菜单",
-                            )
-                        }
-                    },
-                    title = {
-                        Box {
-                            Row(
-                                modifier = Modifier
-                                    .clickable(enabled = state.sites.size > 1) {
-                                        showSiteDropdown = true
-                                    }
-                                    .padding(vertical = 4.dp, horizontal = 2.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = if (state.selectedBottomTab == HomeNavTab.FEED) {
-                                        activeSiteName
-                                    } else {
-                                        "$activeSiteName · ${state.selectedBottomTab.label}"
-                                    },
-                                    style = MaterialTheme.typography.titleLarge,
-                                    fontWeight = FontWeight.Medium,
-                                )
-                                if (state.sites.size > 1) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.ArrowDropDown,
-                                        contentDescription = "切换站点",
-                                        modifier = Modifier.size(22.dp),
-                                    )
-                                }
-                            }
-                            DropdownMenu(
-                                expanded = showSiteDropdown,
-                                onDismissRequest = { showSiteDropdown = false },
-                            ) {
-                                state.sites.forEach { option ->
-                                    val isActive = option.descriptor.id == state.activeSiteId
-                                    DropdownMenuItem(
-                                        text = {
-                                            Column {
-                                                Text(
-                                                    text = option.descriptor.displayName,
-                                                    fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
-                                                )
-                                                Text(
-                                                    text = option.account?.let {
-                                                        "已登录 · ${it.displayName.ifBlank { it.username }}"
-                                                    } ?: "未登录",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                )
-                                            }
-                                        },
-                                        trailingIcon = if (isActive) {
-                                            {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.Check,
-                                                    contentDescription = null,
-                                                    modifier = Modifier.size(18.dp),
-                                                )
-                                            }
-                                        } else {
-                                            null
-                                        },
-                                        onClick = {
-                                            showSiteDropdown = false
-                                            viewModel.switchSite(option.descriptor.id)
-                                        },
-                                    )
-                                }
-                            }
-                        }
-                    },
-                    actions = {
-                        val siteId = state.activeSiteId
-                        if (siteId != null && state.supportsSearch) {
-                            IconButton(onClick = { onSearchClick(siteId) }) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Search,
-                                    contentDescription = "搜索",
-                                )
-                            }
-                        }
-                    },
+            modifier = Modifier.fillMaxSize(),
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+            snackbarHost = {
+                SnackbarHost(
+                    hostState = snackbarHostState,
+                    modifier = Modifier
+                        .navigationBarsPadding()
+                        .padding(bottom = if (hasBottomBar && bottomBarVisible) CompactBottomBarContentHeight else 0.dp),
                 )
             },
-            bottomBar = {
-                if (state.bottomTabs.size > 1) {
-                    NavigationBar(
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        tonalElevation = 2.dp,
-                    ) {
-                        state.bottomTabs.forEach { tab ->
-                            val selected = tab == state.selectedBottomTab
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = { viewModel.selectBottomTab(tab) },
-                                icon = {
-                                    val iconVector = when (tab) {
-                                        HomeNavTab.FEED -> if (selected) Icons.Rounded.Home else Icons.Outlined.Home
-                                        HomeNavTab.BOARDS -> if (selected) Icons.Rounded.Explore else Icons.Outlined.Explore
-                                        HomeNavTab.NOTIFICATIONS -> if (selected) Icons.Rounded.Notifications else Icons.Outlined.Notifications
-                                        HomeNavTab.BOOKMARKS -> if (selected) Icons.Rounded.Bookmark else Icons.Outlined.BookmarkBorder
-                                        HomeNavTab.PROFILE -> if (selected) Icons.Rounded.Person else Icons.Outlined.PersonOutline
-                                    }
-                                    if (tab == HomeNavTab.NOTIFICATIONS && state.unreadNotificationCount > 0) {
-                                        BadgedBox(
-                                            badge = {
-                                                Badge {
-                                                    val badgeText = if (state.unreadNotificationCount > 99) {
-                                                        "99+"
-                                                    } else {
-                                                        state.unreadNotificationCount.toString()
-                                                    }
-                                                    Text(badgeText)
-                                                }
-                                            },
-                                        ) {
-                                            Icon(iconVector, contentDescription = tab.label)
-                                        }
-                                    } else {
-                                        Icon(iconVector, contentDescription = tab.label)
-                                    }
-                                },
-                                label = { Text(text = tab.label, maxLines = 1) },
-                            )
-                        }
-                    }
-                }
-            },
         ) { innerPadding ->
-            Box(
+            Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding),
             ) {
-                when (state.selectedBottomTab) {
-                    HomeNavTab.FEED -> {
-                        FeedTabContent(
-                            state = state,
-                            onSelectTab = viewModel::selectTab,
-                            onRefresh = viewModel::refresh,
-                            onLoadMore = viewModel::loadMore,
-                            onTopicClick = { siteId, topicId ->
-                                viewModel.markTopicRead(topicId)
-                                onTopicClick(siteId, topicId)
+                // 状态栏安全区底色始终覆盖，确保滚上去的头部与列表不穿过系统图标
+                Surface(
+                    color = MaterialTheme.colorScheme.surface,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .zIndex(2f),
+                ) {
+                    Spacer(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .statusBarsPadding(),
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .clipToBounds(),
+                ) {
+                    // 内容主区：顶部留出头部初始高度，底部边缘沉浸直达手势条下方
+                    when (state.selectedBottomTab) {
+                        HomeNavTab.FEED -> {
+                            FeedTabContent(
+                                state = state,
+                                scrollToTopSignal = scrollToTopSignal,
+                                topContentPadding = headerHeightDp,
+                                indicatorTopPadding = visibleHeaderHeightDp,
+                                bottomContentPadding = bottomContentInset,
+                                listScrollConnection = listChromeScrollConnection,
+                                headerHeightPx = headerHeightPx,
+                                onNearTopChanged = { isCurrentListNearTop = it },
+                                onRefresh = viewModel::refresh,
+                                onLoadMore = viewModel::loadMore,
+                                onTopicClick = { siteId, topicId ->
+                                    viewModel.markTopicRead(topicId)
+                                    onTopicClick(siteId, topicId)
+                                },
+                                onMemberClick = onMemberClick,
+                                onBoardClick = onBoardClick,
+                            )
+                        }
+
+                        HomeNavTab.BOARDS -> {
+                            ForumBoardsPane(
+                                site = activeForumSite,
+                                challengeBridge = viewModel.activeChallengeBridge,
+                                scrollToTopSignal = scrollToTopSignal,
+                                topContentPadding = headerHeightDp,
+                                indicatorTopPadding = visibleHeaderHeightDp,
+                                bottomContentPadding = bottomContentInset,
+                                listScrollConnection = listChromeScrollConnection,
+                                headerHeightPx = headerHeightPx,
+                                onNearTopChanged = { isCurrentListNearTop = it },
+                                onBoardClick = { siteId, board ->
+                                    onBoardClick(siteId, board.id, board.name)
+                                },
+                            )
+                        }
+
+                        HomeNavTab.NOTIFICATIONS -> {
+                            ForumNotificationsPane(
+                                site = activeForumSite,
+                                account = state.account,
+                                challengeBridge = viewModel.activeChallengeBridge,
+                                scrollToTopSignal = scrollToTopSignal,
+                                topContentPadding = headerHeightDp,
+                                indicatorTopPadding = visibleHeaderHeightDp,
+                                bottomContentPadding = bottomContentInset,
+                                listScrollConnection = listChromeScrollConnection,
+                                headerHeightPx = headerHeightPx,
+                                onNearTopChanged = { isCurrentListNearTop = it },
+                                onUnreadCountChanged = viewModel::updateUnreadCount,
+                                onOpenTopic = onTopicFloorClick,
+                                onOpenUrl = onOpenUrl,
+                                onLoginClick = onLoginClick,
+                            )
+                        }
+
+                        HomeNavTab.BOOKMARKS -> {
+                            ForumBookmarksPane(
+                                site = activeForumSite,
+                                account = state.account,
+                                readTopicIds = state.readTopicIds,
+                                challengeBridge = viewModel.activeChallengeBridge,
+                                scrollToTopSignal = scrollToTopSignal,
+                                topContentPadding = headerHeightDp,
+                                indicatorTopPadding = visibleHeaderHeightDp,
+                                bottomContentPadding = bottomContentInset,
+                                listScrollConnection = listChromeScrollConnection,
+                                headerHeightPx = headerHeightPx,
+                                onNearTopChanged = { isCurrentListNearTop = it },
+                                onTopicClick = { siteId, topicId ->
+                                    viewModel.markTopicRead(topicId)
+                                    onTopicClick(siteId, topicId)
+                                },
+                                onAuthorClick = if (state.supportsMembers) onMemberClick else null,
+                                onBoardClick = onBoardClick,
+                                onLoginClick = onLoginClick,
+                            )
+                        }
+
+                        HomeNavTab.PROFILE -> {
+                            ForumProfilePane(
+                                site = state.activeSite,
+                                account = state.account,
+                                supportsMembers = state.supportsMembers,
+                                topContentPadding = headerHeightDp,
+                                bottomContentPadding = bottomContentInset,
+                                onLoginClick = onLoginClick,
+                                onOpenMember = onMemberClick,
+                                onOpenSiteSettings = onSiteSettingsClick,
+                                onOpenSettings = onSettingsClick,
+                                onLogout = viewModel::logoutActiveSite,
+                            )
+                        }
+                    }
+
+                    // 叠层平移折叠顶栏 + 频道 Tab（不改变列表尺寸，滚动零抖动）
+                    Surface(
+                        color = MaterialTheme.colorScheme.surface,
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .fillMaxWidth()
+                            .zIndex(1f)
+                            .onSizeChanged { size ->
+                                val h = size.height.toFloat()
+                                if (h > 0f && headerHeightPx != h) {
+                                    headerHeightPx = h
+                                    headerOffsetPx = headerOffsetPx.coerceIn(-h, 0f)
+                                }
+                            }
+                            .graphicsLayer {
+                                translationY = if (allowChromeCollapse) {
+                                    headerOffsetPx.coerceIn(-headerHeightPx, 0f)
+                                } else {
+                                    0f
+                                }
                             },
-                            onMemberClick = onMemberClick,
-                            onBoardClick = onBoardClick,
-                        )
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            V2erTopBar(
+                                windowInsets = WindowInsets(0, 0, 0, 0),
+                                onDoubleTap = triggerScrollToTop,
+                                navigationIcon = {
+                                    IconButton(onClick = { scope.launch { drawerState.open() } }) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Menu,
+                                            contentDescription = "打开菜单",
+                                        )
+                                    }
+                                },
+                                title = {
+                                    Box {
+                                        Row(
+                                            modifier = Modifier
+                                                .clickable(enabled = state.sites.size > 1) {
+                                                    showSiteDropdown = true
+                                                }
+                                                .padding(vertical = 4.dp, horizontal = 2.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text(
+                                                text = if (state.selectedBottomTab == HomeNavTab.FEED) {
+                                                    activeSiteName
+                                                } else {
+                                                    "$activeSiteName · ${state.selectedBottomTab.label}"
+                                                },
+                                                style = MaterialTheme.typography.titleLarge,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            if (state.sites.size > 1) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.ArrowDropDown,
+                                                    contentDescription = "切换站点",
+                                                    modifier = Modifier.size(20.dp),
+                                                )
+                                            }
+                                        }
+                                        DropdownMenu(
+                                            expanded = showSiteDropdown,
+                                            onDismissRequest = { showSiteDropdown = false },
+                                        ) {
+                                            state.sites.forEach { option ->
+                                                val isActive = option.descriptor.id == state.activeSiteId
+                                                DropdownMenuItem(
+                                                    text = {
+                                                        Column {
+                                                            Text(
+                                                                text = option.descriptor.displayName,
+                                                                fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
+                                                            )
+                                                            Text(
+                                                                text = option.account?.let {
+                                                                    "已登录 · ${it.displayName.ifBlank { it.username }}"
+                                                                } ?: "未登录",
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            )
+                                                        }
+                                                    },
+                                                    trailingIcon = if (isActive) {
+                                                        {
+                                                            Icon(
+                                                                imageVector = Icons.Rounded.Check,
+                                                                contentDescription = null,
+                                                                modifier = Modifier.size(18.dp),
+                                                            )
+                                                        }
+                                                    } else {
+                                                        null
+                                                    },
+                                                    onClick = {
+                                                        showSiteDropdown = false
+                                                        viewModel.switchSite(option.descriptor.id)
+                                                    },
+                                                )
+                                            }
+                                        }
+                                    }
+                                },
+                                actions = {
+                                    val siteId = state.activeSiteId
+                                    if (siteId != null && state.supportsSearch) {
+                                        IconButton(onClick = { onSearchClick(siteId) }) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Search,
+                                                contentDescription = "搜索",
+                                            )
+                                        }
+                                    }
+                                },
+                            )
+
+                            if (state.selectedBottomTab == HomeNavTab.FEED && state.tabs.isNotEmpty()) {
+                                CompactFeedTabStrip(
+                                    tabs = state.tabs,
+                                    selectedTabId = state.selectedTabId,
+                                    isLoggedIn = state.account != null,
+                                    onSelectTab = viewModel::selectTab,
+                                )
+                            } else {
+                                V2erDivider()
+                            }
+                        }
                     }
 
-                    HomeNavTab.BOARDS -> {
-                        ForumBoardsPane(
-                            site = activeForumSite,
-                            challengeBridge = viewModel.activeChallengeBridge,
-                            onBoardClick = { siteId, board ->
-                                onBoardClick(siteId, board.id, board.name)
+                    // 紧凑随滚隐藏底部导航栏（贴底浮层，隐藏时 0 布局抖动）
+                    if (hasBottomBar) {
+                        androidx.compose.animation.AnimatedVisibility(
+                            visible = bottomBarVisible || !allowChromeCollapse,
+                            enter = slideInVertically(animationSpec = tween(180)) { it },
+                            exit = slideOutVertically(animationSpec = tween(180)) { it },
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .zIndex(1f),
+                        ) {
+                            CompactForumBottomBar(
+                                tabs = state.bottomTabs,
+                                selectedTab = state.selectedBottomTab,
+                                unreadNotificationCount = state.unreadNotificationCount,
+                                onSelectTab = { tab ->
+                                    if (tab == state.selectedBottomTab) {
+                                        triggerScrollToTop()
+                                    } else {
+                                        viewModel.selectBottomTab(tab)
+                                    }
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CompactFeedTabStrip(
+    tabs: List<FeedTab>,
+    selectedTabId: String?,
+    isLoggedIn: Boolean,
+    onSelectTab: (String) -> Unit,
+) {
+    val selectedIndex = tabs.indexOfFirst { it.id == selectedTabId }.coerceAtLeast(0)
+    val rowState = rememberLazyListState()
+
+    LaunchedEffect(selectedIndex, tabs.size) {
+        if (selectedIndex in tabs.indices) {
+            rowState.animateScrollToItem(
+                index = (selectedIndex - 1).coerceAtLeast(0),
+            )
+        }
+    }
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        LazyRow(
+            state = rowState,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 38.dp),
+            contentPadding = PaddingValues(horizontal = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            itemsIndexed(
+                items = tabs,
+                key = { _, tab -> tab.id },
+            ) { index, tab ->
+                val selected = index == selectedIndex
+                Column(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable { onSelectTab(tab.id) }
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        if (tab.requiresAuth && !isLoggedIn) {
+                            Icon(
+                                imageVector = Icons.Outlined.Lock,
+                                contentDescription = "需要登录",
+                                tint = if (selected) {
+                                    MaterialTheme.colorScheme.onSurface
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.size(11.dp),
+                            )
+                        }
+                        Text(
+                            text = tab.title,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.onSurface
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
                             },
+                            maxLines = 1,
                         )
                     }
+                    Spacer(modifier = Modifier.height(3.dp))
+                    Box(
+                        modifier = Modifier
+                            .width(16.dp)
+                            .height(2.dp)
+                            .clip(RoundedCornerShape(1.dp))
+                            .background(
+                                if (selected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.surface.copy(alpha = 0f)
+                                },
+                            ),
+                    )
+                }
+            }
+        }
+        V2erDivider()
+    }
+}
 
-                    HomeNavTab.NOTIFICATIONS -> {
-                        ForumNotificationsPane(
-                            site = activeForumSite,
-                            account = state.account,
-                            challengeBridge = viewModel.activeChallengeBridge,
-                            onUnreadCountChanged = viewModel::updateUnreadCount,
-                            onOpenTopic = onTopicFloorClick,
-                            onOpenUrl = onOpenUrl,
-                            onLoginClick = onLoginClick,
-                        )
+@Composable
+private fun CompactForumBottomBar(
+    tabs: List<HomeNavTab>,
+    selectedTab: HomeNavTab,
+    unreadNotificationCount: Int,
+    onSelectTab: (HomeNavTab) -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        color = colors.surface.copy(alpha = 0.97f),
+        tonalElevation = 1.dp,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(modifier = Modifier.navigationBarsPadding()) {
+            V2erDivider()
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(CompactBottomBarContentHeight),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                tabs.forEach { tab ->
+                    val selected = tab == selectedTab
+                    val tint = if (selected) colors.onSurface else colors.onSurfaceVariant.copy(alpha = 0.78f)
+                    val iconVector = when (tab) {
+                        HomeNavTab.FEED -> if (selected) Icons.Rounded.Home else Icons.Outlined.Home
+                        HomeNavTab.BOARDS -> if (selected) Icons.Rounded.Explore else Icons.Outlined.Explore
+                        HomeNavTab.NOTIFICATIONS -> if (selected) Icons.Rounded.Notifications else Icons.Outlined.Notifications
+                        HomeNavTab.BOOKMARKS -> if (selected) Icons.Rounded.Bookmark else Icons.Outlined.BookmarkBorder
+                        HomeNavTab.PROFILE -> if (selected) Icons.Rounded.Person else Icons.Outlined.PersonOutline
                     }
-
-                    HomeNavTab.BOOKMARKS -> {
-                        ForumBookmarksPane(
-                            site = activeForumSite,
-                            account = state.account,
-                            readTopicIds = state.readTopicIds,
-                            challengeBridge = viewModel.activeChallengeBridge,
-                            onTopicClick = { siteId, topicId ->
-                                viewModel.markTopicRead(topicId)
-                                onTopicClick(siteId, topicId)
-                            },
-                            onAuthorClick = if (state.supportsMembers) onMemberClick else null,
-                            onBoardClick = onBoardClick,
-                            onLoginClick = onLoginClick,
-                        )
-                    }
-
-                    HomeNavTab.PROFILE -> {
-                        ForumProfilePane(
-                            site = state.activeSite,
-                            account = state.account,
-                            supportsMembers = state.supportsMembers,
-                            onLoginClick = onLoginClick,
-                            onOpenMember = onMemberClick,
-                            onOpenSiteSettings = onSiteSettingsClick,
-                            onOpenSettings = onSettingsClick,
-                            onLogout = viewModel::logoutActiveSite,
+                    val interactionSource = remember { MutableInteractionSource() }
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(CompactBottomBarContentHeight)
+                            .clickable(
+                                interactionSource = interactionSource,
+                                indication = null,
+                                onClick = { onSelectTab(tab) },
+                            ),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        if (tab == HomeNavTab.NOTIFICATIONS && unreadNotificationCount > 0) {
+                            BadgedBox(
+                                badge = {
+                                    Badge {
+                                        Text(
+                                            text = if (unreadNotificationCount > 99) "99+" else unreadNotificationCount.toString(),
+                                            fontSize = 9.sp,
+                                        )
+                                    }
+                                },
+                            ) {
+                                Icon(
+                                    imageVector = iconVector,
+                                    contentDescription = tab.label,
+                                    tint = tint,
+                                    modifier = Modifier.size(21.dp),
+                                )
+                            }
+                        } else {
+                            Icon(
+                                imageVector = iconVector,
+                                contentDescription = tab.label,
+                                tint = tint,
+                                modifier = Modifier.size(21.dp),
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = tab.label,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontSize = 10.5.sp,
+                            lineHeight = 12.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                            color = tint,
+                            maxLines = 1,
                         )
                     }
                 }
@@ -378,147 +783,135 @@ fun ForumFeedScreen(
 @Composable
 private fun FeedTabContent(
     state: ForumFeedViewModel.UiState,
-    onSelectTab: (String) -> Unit,
+    scrollToTopSignal: Int,
+    topContentPadding: Dp,
+    indicatorTopPadding: Dp,
+    bottomContentPadding: Dp,
+    listScrollConnection: NestedScrollConnection,
+    headerHeightPx: Float,
+    onNearTopChanged: (Boolean) -> Unit,
     onRefresh: () -> Unit,
     onLoadMore: () -> Unit,
     onTopicClick: (SiteId, String) -> Unit,
     onMemberClick: (SiteId, String) -> Unit,
     onBoardClick: (SiteId, String, String) -> Unit,
 ) {
-    Column(modifier = Modifier.fillMaxSize()) {
-        if (state.tabs.isNotEmpty()) {
-            val selectedIndex = state.tabs
-                .indexOfFirst { it.id == state.selectedTabId }
-                .coerceAtLeast(0)
-            ScrollableTabRow(
-                selectedTabIndex = selectedIndex,
-                edgePadding = 12.dp,
-                containerColor = MaterialTheme.colorScheme.surface,
-                divider = {
-                    HorizontalDivider(
-                        thickness = 0.5.dp,
-                        color = MaterialTheme.colorScheme.outlineVariant,
-                    )
-                },
-            ) {
-                state.tabs.forEachIndexed { index, tab ->
-                    Tab(
-                        selected = index == selectedIndex,
-                        onClick = { onSelectTab(tab.id) },
-                        text = {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                if (tab.requiresAuth && state.account == null) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Lock,
-                                        contentDescription = "需要登录",
-                                        modifier = Modifier.size(12.dp),
-                                    )
-                                }
-                                Text(text = tab.title, maxLines = 1)
-                            }
-                        },
-                    )
-                }
+    val refreshState = rememberPullToRefreshState()
+    PullToRefreshBox(
+        state = refreshState,
+        isRefreshing = state.isRefreshing,
+        onRefresh = onRefresh,
+        indicator = {
+            PullToRefreshDefaults.Indicator(
+                state = refreshState,
+                isRefreshing = state.isRefreshing,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = indicatorTopPadding),
+            )
+        },
+        modifier = Modifier.fillMaxSize(),
+    ) {
+        when {
+            state.isLoading && state.topics.isEmpty() -> {
+                LaunchedEffect(Unit) { onNearTopChanged(true) }
+                ForumListSkeleton(modifier = Modifier.padding(top = topContentPadding))
             }
-        }
-
-        PullToRefreshBox(
-            isRefreshing = state.isRefreshing,
-            onRefresh = onRefresh,
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f),
-        ) {
-            when {
-                state.isLoading && state.topics.isEmpty() -> ForumListSkeleton()
-                state.errorMessage != null && state.topics.isEmpty() -> {
-                    ForumErrorState(
-                        message = state.errorMessage.orEmpty(),
-                        onRetry = onRefresh,
-                    )
-                }
-                state.topics.isEmpty() && state.loaded -> {
-                    ForumEmptyState(message = "暂无内容")
-                }
-                else -> {
-                    key(state.activeSiteId, state.selectedTabId) {
-                        val listState = rememberLazyListState()
-                        val topicsCount = state.topics.size
-                        val shouldLoadMore by remember(topicsCount, listState) {
-                            derivedStateOf {
-                                val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
-                                topicsCount > 0 && lastVisible >= topicsCount - 2
-                            }
+            state.errorMessage != null && state.topics.isEmpty() -> {
+                LaunchedEffect(Unit) { onNearTopChanged(true) }
+                ForumErrorState(
+                    message = state.errorMessage.orEmpty(),
+                    onRetry = onRefresh,
+                    modifier = Modifier.padding(top = topContentPadding, bottom = bottomContentPadding),
+                )
+            }
+            state.topics.isEmpty() && state.loaded -> {
+                LaunchedEffect(Unit) { onNearTopChanged(true) }
+                ForumEmptyState(
+                    message = "暂无内容",
+                    modifier = Modifier.padding(top = topContentPadding, bottom = bottomContentPadding),
+                )
+            }
+            else -> {
+                key(state.activeSiteId, state.selectedTabId) {
+                    val listState = rememberLazyListState()
+                    val topicsCount = state.topics.size
+                    val nearTop by remember(listState, headerHeightPx) {
+                        derivedStateOf {
+                            listState.firstVisibleItemIndex == 0 &&
+                                listState.firstVisibleItemScrollOffset <= headerHeightPx.toInt().coerceAtLeast(1)
                         }
-                        LaunchedEffect(shouldLoadMore, state.nextCursor, topicsCount) {
-                            if (shouldLoadMore && state.nextCursor != null) {
-                                onLoadMore()
-                            }
+                    }
+                    LaunchedEffect(nearTop) {
+                        onNearTopChanged(nearTop)
+                    }
+                    val shouldLoadMore by remember(topicsCount, listState) {
+                        derivedStateOf {
+                            val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+                            topicsCount > 0 && lastVisible >= topicsCount - 3
                         }
-                        LazyColumn(
-                            state = listState,
-                            modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(bottom = 8.dp),
-                        ) {
-                            items(
-                                count = state.topics.size,
-                                key = { index -> "${state.topics[index].id}-$index" },
-                            ) { index ->
-                                val card = state.topics[index]
-                                TopicCardItem(
-                                    card = card,
-                                    isRead = card.id in state.readTopicIds,
-                                    supportsTags = state.activeSite?.capabilities?.supportsTags == true,
-                                    onClick = {
-                                        state.activeSiteId?.let { siteId ->
-                                            onTopicClick(siteId, card.id)
-                                        }
-                                    },
-                                    onAuthorClick = if (state.supportsMembers) {
-                                        {
-                                            state.activeSiteId?.let { siteId ->
-                                                onMemberClick(siteId, card.author.username.ifBlank { card.author.id })
-                                            }
-                                        }
-                                    } else {
-                                        null
-                                    },
-                                    onBoardClick = card.board?.let { board ->
-                                        {
-                                            state.activeSiteId?.let { siteId ->
-                                                onBoardClick(siteId, board.id, board.name)
-                                            }
-                                        }
-                                    },
-                                )
-                                HorizontalDivider(
-                                    thickness = 0.5.dp,
-                                    color = MaterialTheme.colorScheme.outlineVariant,
-                                )
-                            }
-
-                            item(key = "feed_footer") {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 16.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    when {
-                                        state.isLoadingMore -> CircularProgressIndicator(strokeWidth = 2.dp)
-                                        state.nextCursor != null -> TextButton(onClick = onLoadMore) {
-                                            Text("加载更多")
-                                        }
-                                        state.topics.isNotEmpty() -> Text(
-                                            text = "已经到底了",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
+                    }
+                    LaunchedEffect(shouldLoadMore, state.nextCursor, topicsCount) {
+                        if (shouldLoadMore && state.nextCursor != null) {
+                            onLoadMore()
+                        }
+                    }
+                    LaunchedEffect(scrollToTopSignal) {
+                        if (scrollToTopSignal > 0 && topicsCount > 0) {
+                            listState.animateScrollToItem(0)
+                        }
+                    }
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .nestedScroll(listScrollConnection),
+                        contentPadding = PaddingValues(
+                            top = topContentPadding,
+                            bottom = bottomContentPadding,
+                        ),
+                    ) {
+                        items(
+                            count = state.topics.size,
+                            key = { index -> "${state.topics[index].id}-$index" },
+                        ) { index ->
+                            val card = state.topics[index]
+                            TopicCardItem(
+                                card = card,
+                                isRead = card.id in state.readTopicIds,
+                                supportsTags = state.activeSite?.capabilities?.supportsTags == true,
+                                onClick = {
+                                    state.activeSiteId?.let { siteId ->
+                                        onTopicClick(siteId, card.id)
                                     }
-                                }
+                                },
+                                onAuthorClick = if (state.supportsMembers) {
+                                    {
+                                        state.activeSiteId?.let { siteId ->
+                                            onMemberClick(siteId, card.author.username.ifBlank { card.author.id })
+                                        }
+                                    }
+                                } else {
+                                    null
+                                },
+                                onBoardClick = card.board?.let { board ->
+                                    {
+                                        state.activeSiteId?.let { siteId ->
+                                            onBoardClick(siteId, board.id, board.name)
+                                        }
+                                    }
+                                },
+                            )
+                            V2erDivider()
+                        }
+
+                        if (state.topics.isNotEmpty()) {
+                            item(key = "feed_footer") {
+                                ForumLoadMoreFooter(
+                                    isLoading = state.isLoadingMore,
+                                    hasMore = state.nextCursor != null,
+                                    onLoadMore = onLoadMore,
+                                )
                             }
                         }
                     }

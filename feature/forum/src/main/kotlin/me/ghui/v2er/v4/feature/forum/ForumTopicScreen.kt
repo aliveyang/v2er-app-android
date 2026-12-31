@@ -1,63 +1,93 @@
 package me.ghui.v2er.v4.feature.forum
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.Reply
 import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.OpenInBrowser
-import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import me.ghui.v2er.v3.core.ui.component.V2erTopBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.launch
+import me.ghui.v2er.v3.core.ui.component.V2erDivider
+import me.ghui.v2er.v3.core.ui.component.V2erTopBar
+import me.ghui.v2er.v3.core.ui.theme.LocalV2erLinkColor
 import me.ghui.v2er.v4.core.content.ContentBlockList
 import me.ghui.v2er.v4.core.forum.BoardRef
 import me.ghui.v2er.v4.core.forum.PostItem
@@ -82,9 +112,80 @@ fun ForumTopicScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    val scrollBehavior = TopAppBarDefaults.enterAlwaysScrollBehavior()
 
+    var showReplySheet by rememberSaveable { mutableStateOf(false) }
+    var submitPending by rememberSaveable { mutableStateOf(false) }
+    var sheetErrorMessage by remember { mutableStateOf<String?>(null) }
+    var fabVisible by remember { mutableStateOf(true) }
+    var fabScrollAccumulator by remember { mutableFloatStateOf(0f) }
+
+    val density = LocalDensity.current
+    val hideFabThresholdPx = with(density) { 28.dp.toPx() }
+    val showFabThresholdPx = with(density) { 12.dp.toPx() }
+
+    val fabScrollConnection = remember(hideFabThresholdPx, showFabThresholdPx) {
+        object : NestedScrollConnection {
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource,
+            ): Offset {
+                val dy = consumed.y
+                if (dy == 0f) return Offset.Zero
+                if ((dy < 0f && fabScrollAccumulator > 0f) || (dy > 0f && fabScrollAccumulator < 0f)) {
+                    fabScrollAccumulator = 0f
+                }
+                fabScrollAccumulator += dy
+                if (fabScrollAccumulator < -hideFabThresholdPx && fabVisible) {
+                    fabVisible = false
+                    fabScrollAccumulator = 0f
+                } else if (fabScrollAccumulator > showFabThresholdPx && !fabVisible) {
+                    fabVisible = true
+                    fabScrollAccumulator = 0f
+                }
+                return Offset.Zero
+            }
+        }
+    }
+
+    val showScrolledTitle by remember(listState) {
+        derivedStateOf {
+            listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 140
+        }
+    }
+
+    // 登录失效时立即复位回复弹层状态，避免重新登录后意外弹出
+    LaunchedEffect(state.isLoggedIn) {
+        if (!state.isLoggedIn) {
+            showReplySheet = false
+            submitPending = false
+            sheetErrorMessage = null
+        }
+    }
+
+    // 回复提交成功并清空草稿后自动关闭回复弹层
+    LaunchedEffect(state.isSubmittingReply, state.replyText, submitPending) {
+        if (submitPending && !state.isSubmittingReply) {
+            if (state.replyText.isBlank()) {
+                showReplySheet = false
+                sheetErrorMessage = null
+            }
+            submitPending = false
+        }
+    }
+
+    val latestShowReplySheet by rememberUpdatedState(showReplySheet)
+    val latestReplyText by rememberUpdatedState(state.replyText)
     LaunchedEffect(state.noticeMessage) {
         val message = state.noticeMessage ?: return@LaunchedEffect
+        if (latestShowReplySheet && latestReplyText.isNotBlank()) {
+            // 回复失败时在弹层内直接展示错误，避免被 ModalBottomSheet 和键盘遮挡
+            sheetErrorMessage = message
+            viewModel.consumeNotice()
+            return@LaunchedEffect
+        }
         val result = snackbarHostState.showSnackbar(
             message = message,
             actionLabel = "去登录".takeIf { !state.isLoggedIn && message.contains("登录") },
@@ -138,7 +239,7 @@ fun ForumTopicScreen(
     val shouldLoadMore by remember(postsCount, listState) {
         derivedStateOf {
             val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
-            postsCount > 0 && lastVisible >= postsCount
+            postsCount > 0 && lastVisible >= postsCount - 2
         }
     }
     LaunchedEffect(shouldLoadMore, state.nextCursor, postsCount) {
@@ -161,20 +262,48 @@ fun ForumTopicScreen(
             }
         }
     }
+    val jumpToFloor: (Int) -> Unit = { floor ->
+        val index = state.posts.indexOfFirst { it.floor == floor }
+        when {
+            index >= 0 -> scope.launch { listState.animateScrollToItem(index + 1) }
+            floor == 1 -> scope.launch { listState.animateScrollToItem(0) }
+            else -> scope.launch {
+                snackbarHostState.showSnackbar("楼层 #$floor 尚未加载")
+            }
+        }
+    }
+
+    val navBarBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
     Scaffold(
-        modifier = modifier.fillMaxSize(),
-        snackbarHost = { SnackbarHost(snackbarHostState) },
+        modifier = modifier
+            .fillMaxSize()
+            .nestedScroll(scrollBehavior.nestedScrollConnection)
+            .nestedScroll(fabScrollConnection),
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        snackbarHost = {
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier.navigationBarsPadding(),
+            )
+        },
         topBar = {
             V2erTopBar(
+                scrollBehavior = scrollBehavior,
+                onDoubleTap = {
+                    scope.launch { listState.animateScrollToItem(0) }
+                },
                 title = {
-                    val board = state.detail?.board
-                    if (board != null) {
-                        BoardPill(board = board)
-                    } else {
+                    AnimatedVisibility(
+                        visible = showScrolledTitle && state.detail != null,
+                        enter = fadeIn(tween(150)),
+                        exit = fadeOut(tween(120)),
+                    ) {
                         Text(
-                            text = state.siteName.ifBlank { "话题" },
+                            text = state.detail?.title.orEmpty(),
                             style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 },
@@ -213,131 +342,154 @@ fun ForumTopicScreen(
                 },
             )
         },
-        bottomBar = {
-            ReplyBar(
-                isLoggedIn = state.isLoggedIn,
-                replyText = state.replyText,
-                replyTarget = state.replyTarget,
-                isSubmitting = state.isSubmittingReply,
-                siteId = state.siteId,
-                onReplyTextChange = viewModel::onReplyTextChange,
-                onClearReplyTarget = viewModel::clearReplyTarget,
-                onSubmitReply = viewModel::submitReply,
-                onLoginClick = onLoginClick,
-            )
-        },
     ) { innerPadding ->
-        when {
-            state.isLoading && state.detail == null -> {
-                ForumLoading(modifier = Modifier.padding(innerPadding))
-            }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding),
+        ) {
+            when {
+                state.isLoading && state.detail == null -> {
+                    ForumTopicSkeleton()
+                }
 
-            state.errorMessage != null && state.detail == null -> {
-                ForumErrorState(
-                    message = state.errorMessage.orEmpty(),
-                    modifier = Modifier.padding(innerPadding),
-                    onRetry = viewModel::load,
-                )
-            }
+                state.errorMessage != null && state.detail == null -> {
+                    ForumErrorState(
+                        message = state.errorMessage.orEmpty(),
+                        onRetry = viewModel::load,
+                    )
+                }
 
-            state.detail == null -> {
-                ForumEmptyState(
-                    message = "话题不存在或已被删除",
-                    modifier = Modifier.padding(innerPadding),
-                )
-            }
+                state.detail == null -> {
+                    ForumEmptyState(message = "话题不存在或已被删除")
+                }
 
-            else -> {
-                val detail = state.detail!!
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding),
-                ) {
-                    item(key = "topic_header") {
-                        TopicHeader(
-                            detail = detail,
-                            capabilities = state.capabilities,
-                            isTopicLiked = state.isTopicLiked,
-                            isActionInProgress = state.isActionInProgress,
-                            onOpenMember = openMention,
-                            onOpenUrl = onOpenUrl,
-                            onOpenImageClick = openGalleryFromBlocks,
-                            onToggleLike = viewModel::toggleTopicLike,
-                            onBoardClick = { board ->
-                                onBoardClick(state.siteId, board.id)
-                            },
-                        )
-                        HorizontalDivider(
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                        )
-                    }
+                else -> {
+                    val detail = state.detail!!
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(bottom = navBarBottomPadding + 76.dp),
+                    ) {
+                        item(key = "topic_header") {
+                            TopicHeader(
+                                detail = detail,
+                                capabilities = state.capabilities,
+                                isTopicLiked = state.isTopicLiked,
+                                isActionInProgress = state.isActionInProgress,
+                                onOpenMember = openMention,
+                                onOpenUrl = onOpenUrl,
+                                onOpenImageClick = openGalleryFromBlocks,
+                                onToggleLike = viewModel::toggleTopicLike,
+                                onBoardClick = { board ->
+                                    onBoardClick(state.siteId, board.id)
+                                },
+                            )
+                            V2erDivider()
+                        }
 
-                    itemsIndexed(
-                        items = state.posts,
-                        key = { index, post -> "${post.id}-$index" },
-                    ) { _, post ->
-                        PostItemRow(
-                            post = post,
-                            capabilities = state.capabilities,
-                            isActionInProgress = state.isActionInProgress,
-                            onOpenMember = openMention,
-                            onOpenUrl = onOpenUrl,
-                            onOpenImageClick = openGalleryFromBlocks,
-                            onLike = { viewModel.likePost(post.id) },
-                            onReply = if (state.capabilities.supportsQuoteReply) {
-                                {
-                                    if (state.isLoggedIn) {
-                                        viewModel.startReply(post)
-                                    } else {
-                                        onLoginClick(state.siteId)
+                        itemsIndexed(
+                            items = state.posts,
+                            key = { index, post -> "${post.id}-$index" },
+                        ) { _, post ->
+                            PostItemRow(
+                                post = post,
+                                capabilities = state.capabilities,
+                                isActionInProgress = state.isActionInProgress,
+                                onOpenMember = openMention,
+                                onOpenUrl = onOpenUrl,
+                                onOpenImageClick = openGalleryFromBlocks,
+                                onJumpToFloor = jumpToFloor,
+                                onLike = { viewModel.likePost(post.id) },
+                                onReply = if (state.capabilities.supportsQuoteReply) {
+                                    {
+                                        if (state.isLoggedIn) {
+                                            sheetErrorMessage = null
+                                            viewModel.startReply(post)
+                                            showReplySheet = true
+                                        } else {
+                                            onLoginClick(state.siteId)
+                                        }
                                     }
-                                }
-                            } else {
-                                null
-                            },
-                        )
-                        HorizontalDivider(
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
-                        )
-                    }
+                                } else {
+                                    null
+                                },
+                            )
+                            V2erDivider()
+                        }
 
-                    item(key = "topic_footer") {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 16.dp),
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            when {
-                                state.isLoadingMore -> {
-                                    androidx.compose.material3.CircularProgressIndicator(strokeWidth = 2.dp)
-                                }
-
-                                state.nextCursor != null -> {
-                                    TextButton(onClick = viewModel::loadMorePosts) {
-                                        Text("加载更多楼层")
-                                    }
-                                }
-
-                                state.posts.isNotEmpty() -> {
-                                    Text(
-                                        text = "已经到底了",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
+                        if (state.posts.isNotEmpty() || state.nextCursor != null || state.isLoadingMore) {
+                            item(key = "topic_footer") {
+                                ForumLoadMoreFooter(
+                                    isLoading = state.isLoadingMore,
+                                    hasMore = state.nextCursor != null,
+                                    loadMoreLabel = "加载更多楼层",
+                                    onLoadMore = viewModel::loadMorePosts,
+                                )
                             }
+                        }
+                    }
+
+                    // 右下角轻量悬浮回复按钮：释放阅读底栏，滚读时自动隐退
+                    AnimatedVisibility(
+                        visible = fabVisible || state.replyText.isNotBlank(),
+                        enter = fadeIn(tween(150)) + scaleIn(tween(150), initialScale = 0.85f),
+                        exit = fadeOut(tween(120)) + scaleOut(tween(120), targetScale = 0.85f),
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .navigationBarsPadding()
+                            .padding(end = 16.dp, bottom = 16.dp),
+                    ) {
+                        SmallFloatingActionButton(
+                            onClick = {
+                                if (state.isLoggedIn) {
+                                    sheetErrorMessage = null
+                                    showReplySheet = true
+                                } else {
+                                    onLoginClick(state.siteId)
+                                }
+                            },
+                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            shape = RoundedCornerShape(14.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Edit,
+                                contentDescription = "写回复",
+                                modifier = Modifier.size(20.dp),
+                            )
                         }
                     }
                 }
             }
         }
     }
+
+    if (showReplySheet && state.isLoggedIn) {
+        ReplyComposerSheet(
+            replyText = state.replyText,
+            replyTarget = state.replyTarget,
+            isSubmitting = state.isSubmittingReply,
+            errorMessage = sheetErrorMessage,
+            onReplyTextChange = { text ->
+                sheetErrorMessage = null
+                viewModel.onReplyTextChange(text)
+            },
+            onClearReplyTarget = viewModel::clearReplyTarget,
+            onSubmitReply = {
+                sheetErrorMessage = null
+                submitPending = true
+                viewModel.submitReply()
+            },
+            onDismiss = {
+                showReplySheet = false
+                sheetErrorMessage = null
+            },
+        )
+    }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TopicHeader(
     detail: TopicDetail,
@@ -352,28 +504,29 @@ private fun TopicHeader(
 ) {
     val colors = MaterialTheme.colorScheme
     val typography = MaterialTheme.typography
+    val linkColor = LocalV2erLinkColor.current
     val authorName = detail.author.username.ifBlank { detail.author.id }
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Text(
             text = detail.title,
             style = typography.headlineSmall,
-            fontWeight = FontWeight.Bold,
             color = colors.onSurface,
         )
 
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
         ) {
             ForumAvatar(
                 author = detail.author,
-                size = 28.dp,
+                size = 22.dp,
                 onClick = { onOpenMember(authorName) },
             )
             Text(
@@ -384,9 +537,20 @@ private fun TopicHeader(
             )
             if (detail.createdLabel.isNotBlank()) {
                 Text(
-                    text = detail.createdLabel,
+                    text = "· ${detail.createdLabel}",
                     style = typography.labelSmall,
                     color = colors.onSurfaceVariant,
+                )
+            }
+            detail.board?.let { board ->
+                Text(
+                    text = "·",
+                    style = typography.labelSmall,
+                    color = colors.onSurfaceVariant.copy(alpha = 0.55f),
+                )
+                BoardPill(
+                    board = board,
+                    onClick = { onBoardClick(board) },
                 )
             }
             detail.viewCount?.let { views ->
@@ -403,26 +567,18 @@ private fun TopicHeader(
             )
         }
 
-        if (detail.board != null || (capabilities.supportsTags && detail.tags.isNotEmpty())) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+        if (capabilities.supportsTags && detail.tags.isNotEmpty()) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                detail.board?.let { board ->
-                    BoardPill(
-                        board = board,
-                        onClick = { onBoardClick(board) },
-                    )
-                }
-                if (capabilities.supportsTags) {
-                    detail.tags.forEach { tag -> TagPill(text = tag) }
-                }
+                detail.tags.forEach { tag -> TagPill(text = tag) }
             }
         }
 
         if (!detail.noticeMessage.isNullOrBlank()) {
             Surface(
-                shape = RoundedCornerShape(10.dp),
+                shape = RoundedCornerShape(8.dp),
                 color = colors.tertiaryContainer,
                 modifier = Modifier.fillMaxWidth(),
             ) {
@@ -430,7 +586,7 @@ private fun TopicHeader(
                     text = detail.noticeMessage.orEmpty(),
                     style = typography.bodySmall,
                     color = colors.onTertiaryContainer,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
                 )
             }
         }
@@ -438,6 +594,9 @@ private fun TopicHeader(
         if (detail.blocks.isNotEmpty()) {
             ContentBlockList(
                 blocks = detail.blocks,
+                bodyTextStyle = typography.bodyLarge,
+                blockSpacing = 11.dp,
+                linkColor = linkColor,
                 onLinkClick = onOpenUrl,
                 onMentionClick = onOpenMember,
                 onImageClick = onOpenImageClick,
@@ -447,24 +606,27 @@ private fun TopicHeader(
         if (capabilities.supportsAppendix && detail.appendices.isNotEmpty()) {
             detail.appendices.forEach { appendix ->
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = colors.surfaceVariant.copy(alpha = 0.4f),
+                    shape = RoundedCornerShape(8.dp),
+                    color = colors.surfaceContainerLow,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                            .padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         Text(
                             text = appendix.metaLabel.ifBlank { "附言 ${appendix.index}" },
-                            style = typography.labelLarge,
-                            color = colors.primary,
+                            style = typography.labelMedium,
+                            color = colors.onSurfaceVariant,
                             fontWeight = FontWeight.SemiBold,
                         )
                         ContentBlockList(
                             blocks = appendix.blocks,
+                            bodyTextStyle = typography.bodyMedium,
+                            blockSpacing = 8.dp,
+                            linkColor = linkColor,
                             onLinkClick = onOpenUrl,
                             onMentionClick = onOpenMember,
                             onImageClick = onOpenImageClick,
@@ -479,23 +641,35 @@ private fun TopicHeader(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                FilledTonalButton(
-                    onClick = onToggleLike,
-                    enabled = !isActionInProgress,
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = if (isTopicLiked) colors.primaryContainer else colors.surfaceContainerHigh,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(16.dp))
+                        .clickable(enabled = !isActionInProgress, onClick = onToggleLike),
                 ) {
-                    Icon(
-                        imageVector = if (isTopicLiked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = when {
-                            isTopicLiked -> "已赞 ${detail.likeCount}"
-                            detail.likeCount > 0 -> "赞 ${detail.likeCount}"
-                            else -> "赞"
-                        },
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Icon(
+                            imageVector = if (isTopicLiked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                            contentDescription = null,
+                            tint = if (isTopicLiked) colors.onPrimaryContainer else colors.onSurfaceVariant,
+                            modifier = Modifier.size(15.dp),
+                        )
+                        Text(
+                            text = when {
+                                isTopicLiked && detail.likeCount > 0 -> "已赞 ${detail.likeCount}"
+                                isTopicLiked -> "已赞"
+                                detail.likeCount > 0 -> "赞 ${detail.likeCount}"
+                                else -> "赞"
+                            },
+                            style = typography.labelMedium,
+                            color = if (isTopicLiked) colors.onPrimaryContainer else colors.onSurfaceVariant,
+                        )
+                    }
                 }
             }
         }
@@ -510,218 +684,294 @@ private fun PostItemRow(
     onOpenMember: (String) -> Unit,
     onOpenUrl: (String) -> Unit,
     onOpenImageClick: (String, List<String>) -> Unit,
+    onJumpToFloor: (Int) -> Unit,
     onLike: () -> Unit,
     onReply: (() -> Unit)?,
 ) {
     val colors = MaterialTheme.colorScheme
     val typography = MaterialTheme.typography
+    val linkColor = LocalV2erLinkColor.current
     val authorName = post.author.username.ifBlank { post.author.id }
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
+        // 顶部单行元信息：左侧合并容器占满剩余宽度，右侧固定 #楼层，避免作者名被压缩至半宽
         Row(
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            ForumAvatar(
-                author = post.author,
-                size = 28.dp,
-                onClick = { onOpenMember(authorName) },
-            )
-            Text(
-                text = post.author.displayName,
-                style = typography.labelLarge,
-                fontWeight = FontWeight.SemiBold,
-                color = colors.onSurface,
-                modifier = Modifier.clickable { onOpenMember(authorName) },
-            )
-            if (post.isOp) {
-                Text(
-                    text = "OP",
-                    style = typography.labelSmall,
-                    color = colors.primary,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(4.dp))
-                        .padding(horizontal = 4.dp, vertical = 1.dp),
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                ForumAvatar(
+                    author = post.author,
+                    size = 24.dp,
+                    onClick = { onOpenMember(authorName) },
                 )
+                Text(
+                    text = post.author.displayName,
+                    style = typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .clickable { onOpenMember(authorName) },
+                )
+                if (post.isOp) {
+                    Surface(
+                        color = colors.primaryContainer,
+                        shape = RoundedCornerShape(4.dp),
+                    ) {
+                        Text(
+                            text = "OP",
+                            style = typography.labelSmall,
+                            color = colors.onPrimaryContainer,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 0.5.dp),
+                        )
+                    }
+                }
+                if (post.createdLabel.isNotBlank()) {
+                    Text(
+                        text = "· ${post.createdLabel}",
+                        style = typography.labelSmall,
+                        color = colors.onSurfaceVariant.copy(alpha = 0.85f),
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
             }
-            Spacer(modifier = Modifier.weight(1f))
             Text(
                 text = "#${post.floor}",
                 style = typography.labelSmall,
-                color = colors.onSurfaceVariant,
+                color = colors.onSurfaceVariant.copy(alpha = 0.8f),
+                maxLines = 1,
+                softWrap = false,
             )
         }
 
-        val meta = buildList {
-            if (post.createdLabel.isNotBlank()) add(post.createdLabel)
-            post.replyToFloor?.let { floor ->
-                val replyTo = post.replyToAuthor?.takeIf { it.isNotBlank() }
-                add(if (replyTo != null) "回复 #$floor @$replyTo" else "回复 #$floor")
-            }
-        }.joinToString(" · ")
-        if (meta.isNotBlank()) {
+        post.replyToFloor?.let { targetFloor ->
+            val replyTo = post.replyToAuthor?.takeIf { it.isNotBlank() }
+            val label = if (replyTo != null) "回复 #$targetFloor @$replyTo" else "回复 #$targetFloor"
             Text(
-                text = meta,
+                text = label,
                 style = typography.labelSmall,
-                color = colors.onSurfaceVariant,
+                color = linkColor,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(4.dp))
+                    .clickable { onJumpToFloor(targetFloor) }
+                    .padding(vertical = 1.dp),
             )
         }
 
         if (post.blocks.isNotEmpty()) {
             ContentBlockList(
                 blocks = post.blocks,
+                bodyTextStyle = typography.bodyMedium,
+                blockSpacing = 8.dp,
+                linkColor = linkColor,
                 onLinkClick = onOpenUrl,
                 onMentionClick = onOpenMember,
                 onImageClick = onOpenImageClick,
             )
         }
 
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            if (capabilities.supportsLike) {
-                TextButton(
-                    onClick = onLike,
-                    enabled = !isActionInProgress,
-                ) {
-                    Icon(
-                        imageVector = if (post.isLiked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        text = when {
-                            post.isLiked && post.likeCount > 0 -> "已赞 ${post.likeCount}"
-                            post.isLiked -> "已赞"
-                            post.likeCount > 0 -> "赞 ${post.likeCount}"
-                            else -> "赞"
-                        },
-                    )
-                }
-            }
-            if (capabilities.supportsReactions && post.reactions.isNotEmpty()) {
-                post.reactions.forEach { reaction ->
-                    val container = if (reaction.reactedByMe) {
-                        colors.primaryContainer
-                    } else {
-                        colors.surfaceVariant.copy(alpha = 0.5f)
-                    }
-                    val content = if (reaction.reactedByMe) {
-                        colors.onPrimaryContainer
-                    } else {
-                        colors.onSurfaceVariant
-                    }
-                    Text(
-                        text = "${reaction.label} ${reaction.count}",
-                        style = typography.labelSmall,
-                        color = content,
+        val showActions = capabilities.supportsLike ||
+            (capabilities.supportsReactions && post.reactions.isNotEmpty()) ||
+            (capabilities.supportsQuoteReply && onReply != null)
+
+        if (showActions) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (capabilities.supportsLike) {
+                    val likeTint = if (post.isLiked) colors.primary else colors.onSurfaceVariant
+                    Row(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(container)
-                            .padding(horizontal = 8.dp, vertical = 2.dp),
-                    )
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable(enabled = !isActionInProgress, onClick = onLike)
+                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(
+                            imageVector = if (post.isLiked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                            contentDescription = if (post.isLiked) "取消赞" else "赞",
+                            tint = likeTint,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        val likeLabel = when {
+                            post.likeCount > 0 -> post.likeCount.toString()
+                            post.isLiked -> "已赞"
+                            else -> "赞"
+                        }
+                        Text(
+                            text = likeLabel,
+                            style = typography.labelSmall,
+                            color = likeTint,
+                        )
+                    }
                 }
-            }
-            Spacer(modifier = Modifier.weight(1f))
-            if (capabilities.supportsQuoteReply && onReply != null) {
-                TextButton(onClick = onReply) {
-                    Text("回复")
+                if (capabilities.supportsReactions && post.reactions.isNotEmpty()) {
+                    post.reactions.forEach { reaction ->
+                        val container = if (reaction.reactedByMe) {
+                            colors.primaryContainer
+                        } else {
+                            colors.surfaceContainerHigh.copy(alpha = 0.72f)
+                        }
+                        val content = if (reaction.reactedByMe) {
+                            colors.onPrimaryContainer
+                        } else {
+                            colors.onSurfaceVariant
+                        }
+                        Text(
+                            text = "${reaction.label} ${reaction.count}",
+                            style = typography.labelSmall,
+                            color = content,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(container)
+                                .padding(horizontal = 7.dp, vertical = 2.dp),
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.weight(1f))
+                if (capabilities.supportsQuoteReply && onReply != null) {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable(onClick = onReply)
+                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.Reply,
+                            contentDescription = "回复",
+                            tint = colors.onSurfaceVariant,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Text(
+                            text = "回复",
+                            style = typography.labelSmall,
+                            color = colors.onSurfaceVariant,
+                        )
+                    }
                 }
             }
         }
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ReplyBar(
-    isLoggedIn: Boolean,
+private fun ReplyComposerSheet(
     replyText: String,
     replyTarget: PostItem?,
     isSubmitting: Boolean,
-    siteId: SiteId,
+    errorMessage: String?,
     onReplyTextChange: (String) -> Unit,
     onClearReplyTarget: () -> Unit,
     onSubmitReply: () -> Unit,
-    onLoginClick: (SiteId) -> Unit,
+    onDismiss: () -> Unit,
 ) {
-    Surface(tonalElevation = 3.dp) {
-        if (isLoggedIn) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .imePadding()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                replyTarget?.let { target ->
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Text(
-                            text = "回复 #${target.floor} ${target.author.displayName}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.weight(1f),
-                        )
-                        IconButton(
-                            onClick = onClearReplyTarget,
-                            modifier = Modifier.size(24.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Close,
-                                contentDescription = "取消引用",
-                                modifier = Modifier.size(16.dp),
-                            )
-                        }
-                    }
-                }
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val focusRequester = remember { FocusRequester() }
+
+    LaunchedEffect(Unit) {
+        runCatching { focusRequester.requestFocus() }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        dragHandle = null,
+        contentWindowInsets = { WindowInsets(0, 0, 0, 0) },
+        shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .imePadding()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            replyTarget?.let { target ->
                 Row(
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    OutlinedTextField(
-                        value = replyText,
-                        onValueChange = onReplyTextChange,
+                    Text(
+                        text = "回复 #${target.floor} ${target.author.displayName}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
-                        placeholder = { Text("说点什么…") },
-                        maxLines = 4,
-                        shape = RoundedCornerShape(20.dp),
                     )
-                    FilledIconButton(
-                        onClick = onSubmitReply,
-                        enabled = replyText.isNotBlank() && !isSubmitting,
+                    IconButton(
+                        onClick = onClearReplyTarget,
+                        enabled = !isSubmitting,
+                        modifier = Modifier.size(24.dp),
                     ) {
-                        Icon(Icons.AutoMirrored.Outlined.Send, contentDescription = "发送")
+                        Icon(
+                            imageVector = Icons.Outlined.Close,
+                            contentDescription = "取消引用",
+                            modifier = Modifier.size(16.dp),
+                        )
                     }
                 }
             }
-        } else {
+            if (!errorMessage.isNullOrBlank()) {
+                Text(
+                    text = errorMessage,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Bottom,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text(
-                    text = "登录后参与回复",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f),
+                OutlinedTextField(
+                    value = replyText,
+                    onValueChange = onReplyTextChange,
+                    enabled = !isSubmitting,
+                    modifier = Modifier
+                        .weight(1f)
+                        .focusRequester(focusRequester),
+                    placeholder = { Text("说点什么…") },
+                    minLines = 1,
+                    maxLines = 5,
+                    shape = RoundedCornerShape(14.dp),
                 )
-                Button(onClick = { onLoginClick(siteId) }) {
-                    Text("去登录")
+                FilledIconButton(
+                    onClick = onSubmitReply,
+                    enabled = replyText.isNotBlank() && !isSubmitting,
+                ) {
+                    if (isSubmitting) {
+                        CircularProgressIndicator(
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    } else {
+                        Icon(Icons.AutoMirrored.Outlined.Send, contentDescription = "发送")
+                    }
                 }
             }
         }

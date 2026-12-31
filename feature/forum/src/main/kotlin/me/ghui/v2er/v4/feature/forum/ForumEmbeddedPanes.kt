@@ -1,33 +1,14 @@
 package me.ghui.v2er.v4.feature.forum
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -39,17 +20,16 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import me.ghui.v2er.v3.core.model.suspendRunCatching
-import me.ghui.v2er.v4.core.forum.AuthorSummary
+import me.ghui.v2er.v3.core.ui.component.V2erDivider
 import me.ghui.v2er.v4.core.forum.BoardGroup
 import me.ghui.v2er.v4.core.forum.BoardRef
 import me.ghui.v2er.v4.core.forum.ForumError
@@ -60,13 +40,20 @@ import me.ghui.v2er.v4.core.forum.SiteId
 import me.ghui.v2er.v4.core.forum.UserAccount
 import me.ghui.v2er.v4.core.network.ChallengeBridge
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ForumBoardsPane(
     site: ForumSite?,
     challengeBridge: ChallengeBridge,
     onBoardClick: (SiteId, BoardRef) -> Unit,
     modifier: Modifier = Modifier,
+    scrollToTopSignal: Int = 0,
+    topContentPadding: Dp = 0.dp,
+    indicatorTopPadding: Dp = topContentPadding,
+    bottomContentPadding: Dp = 12.dp,
+    listScrollConnection: NestedScrollConnection? = null,
+    headerHeightPx: Float = 0f,
+    onNearTopChanged: (Boolean) -> Unit = {},
     feedViewModel: ForumFeedViewModel = hiltViewModel(),
 ) {
     val siteId = site?.descriptor?.id
@@ -108,82 +95,80 @@ internal fun ForumBoardsPane(
     }
 
     if (site == null || siteId == null) {
-        ForumLoading(modifier = modifier)
+        LaunchedEffect(Unit) { onNearTopChanged(true) }
+        ForumLoading(modifier = modifier.padding(top = topContentPadding, bottom = bottomContentPadding))
         return
     }
 
+    val refreshState = rememberPullToRefreshState()
     PullToRefreshBox(
+        state = refreshState,
         isRefreshing = isRefreshing,
         onRefresh = { load(forceRefresh = true) },
+        indicator = {
+            PullToRefreshDefaults.Indicator(
+                state = refreshState,
+                isRefreshing = isRefreshing,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = indicatorTopPadding),
+            )
+        },
         modifier = modifier.fillMaxSize(),
     ) {
         when {
-            isLoading && groups.isEmpty() -> ForumLoading()
+            isLoading && groups.isEmpty() -> {
+                LaunchedEffect(Unit) { onNearTopChanged(true) }
+                ForumLoading(modifier = Modifier.padding(top = topContentPadding, bottom = bottomContentPadding))
+            }
             errorMessage != null && groups.isEmpty() -> {
+                LaunchedEffect(Unit) { onNearTopChanged(true) }
                 ForumErrorState(
                     message = errorMessage.orEmpty(),
                     onRetry = { load(forceRefresh = true) },
+                    modifier = Modifier.padding(top = topContentPadding, bottom = bottomContentPadding),
                 )
             }
-            groups.isEmpty() -> ForumEmptyState(message = "暂无版块")
+            groups.isEmpty() -> {
+                LaunchedEffect(Unit) { onNearTopChanged(true) }
+                ForumEmptyState(
+                    message = "暂无版块",
+                    modifier = Modifier.padding(top = topContentPadding, bottom = bottomContentPadding),
+                )
+            }
             else -> {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
-                ) {
-                    items(groups, key = { it.title }) { group ->
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text(
-                                text = group.title,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                group.boards.forEach { board ->
-                                    Surface(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .clickable { onBoardClick(siteId, board) },
-                                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                        shape = RoundedCornerShape(8.dp),
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        ) {
-                                            board.colorHex?.let { hex ->
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(6.dp)
-                                                        .clip(CircleShape)
-                                                        .background(Color(hex).copy(alpha = 0.85f)),
-                                                )
-                                            }
-                                            Text(
-                                                text = board.name,
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                            HorizontalDivider(
-                                thickness = 0.5.dp,
-                                color = MaterialTheme.colorScheme.outlineVariant,
-                                modifier = Modifier.padding(top = 4.dp),
-                            )
-                        }
+                val listState = rememberLazyListState()
+                val nearTop by remember(listState, headerHeightPx) {
+                    derivedStateOf {
+                        listState.firstVisibleItemIndex == 0 &&
+                            listState.firstVisibleItemScrollOffset <= headerHeightPx.toInt().coerceAtLeast(1)
                     }
                 }
+                LaunchedEffect(nearTop) {
+                    onNearTopChanged(nearTop)
+                }
+                LaunchedEffect(scrollToTopSignal) {
+                    if (scrollToTopSignal > 0 && groups.isNotEmpty()) {
+                        listState.animateScrollToItem(0)
+                    }
+                }
+                ForumBoardGroupsContent(
+                    siteId = siteId,
+                    groups = groups,
+                    onBoardClick = onBoardClick,
+                    listState = listState,
+                    modifier = if (listScrollConnection != null) {
+                        Modifier.nestedScroll(listScrollConnection)
+                    } else {
+                        Modifier
+                    },
+                    contentPadding = PaddingValues(
+                        start = 14.dp,
+                        end = 14.dp,
+                        top = topContentPadding + 10.dp,
+                        bottom = bottomContentPadding,
+                    ),
+                )
             }
         }
     }
@@ -200,6 +185,13 @@ internal fun ForumNotificationsPane(
     onOpenUrl: (String) -> Unit,
     onLoginClick: (SiteId) -> Unit,
     modifier: Modifier = Modifier,
+    scrollToTopSignal: Int = 0,
+    topContentPadding: Dp = 0.dp,
+    indicatorTopPadding: Dp = topContentPadding,
+    bottomContentPadding: Dp = 12.dp,
+    listScrollConnection: NestedScrollConnection? = null,
+    headerHeightPx: Float = 0f,
+    onNearTopChanged: (Boolean) -> Unit = {},
     feedViewModel: ForumFeedViewModel = hiltViewModel(),
 ) {
     val siteId = site?.descriptor?.id
@@ -300,42 +292,76 @@ internal fun ForumNotificationsPane(
     }
 
     if (site == null || siteId == null) {
-        ForumLoading(modifier = modifier)
+        LaunchedEffect(Unit) { onNearTopChanged(true) }
+        ForumLoading(modifier = modifier.padding(top = topContentPadding, bottom = bottomContentPadding))
         return
     }
     if (notificationSource == null) {
+        LaunchedEffect(Unit) { onNearTopChanged(true) }
         ForumEmptyState(
             message = "${site.descriptor.displayName} 暂不支持通知",
-            modifier = modifier,
+            modifier = modifier.padding(top = topContentPadding, bottom = bottomContentPadding),
         )
         return
     }
     if (requiresLogin || account == null) {
+        LaunchedEffect(Unit) { onNearTopChanged(true) }
         ForumEmptyState(
             message = "登录 ${site.descriptor.displayName} 后查看消息通知",
             actionLabel = "去登录",
             onAction = { onLoginClick(siteId) },
-            modifier = modifier,
+            modifier = modifier.padding(top = topContentPadding, bottom = bottomContentPadding),
         )
         return
     }
 
+    val refreshState = rememberPullToRefreshState()
     PullToRefreshBox(
+        state = refreshState,
         isRefreshing = isRefreshing,
         onRefresh = { load(forceRefresh = true) },
+        indicator = {
+            PullToRefreshDefaults.Indicator(
+                state = refreshState,
+                isRefreshing = isRefreshing,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = indicatorTopPadding),
+            )
+        },
         modifier = modifier.fillMaxSize(),
     ) {
         when {
-            isLoading && items.isEmpty() -> ForumListSkeleton()
+            isLoading && items.isEmpty() -> {
+                LaunchedEffect(Unit) { onNearTopChanged(true) }
+                ForumListSkeleton(modifier = Modifier.padding(top = topContentPadding))
+            }
             errorMessage != null && items.isEmpty() -> {
+                LaunchedEffect(Unit) { onNearTopChanged(true) }
                 ForumErrorState(
                     message = errorMessage.orEmpty(),
                     onRetry = { load(forceRefresh = true) },
+                    modifier = Modifier.padding(top = topContentPadding, bottom = bottomContentPadding),
                 )
             }
-            items.isEmpty() && loaded -> ForumEmptyState(message = "暂无新通知")
+            items.isEmpty() && loaded -> {
+                LaunchedEffect(Unit) { onNearTopChanged(true) }
+                ForumEmptyState(
+                    message = "暂无新通知",
+                    modifier = Modifier.padding(top = topContentPadding, bottom = bottomContentPadding),
+                )
+            }
             else -> {
                 val listState = rememberLazyListState()
+                val nearTop by remember(listState, headerHeightPx) {
+                    derivedStateOf {
+                        listState.firstVisibleItemIndex == 0 &&
+                            listState.firstVisibleItemScrollOffset <= headerHeightPx.toInt().coerceAtLeast(1)
+                    }
+                }
+                LaunchedEffect(nearTop) {
+                    onNearTopChanged(nearTop)
+                }
                 val shouldLoadMore by remember(items.size, listState) {
                     derivedStateOf {
                         val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
@@ -347,108 +373,51 @@ internal fun ForumNotificationsPane(
                         loadMore()
                     }
                 }
+                LaunchedEffect(scrollToTopSignal) {
+                    if (scrollToTopSignal > 0 && items.isNotEmpty()) {
+                        listState.animateScrollToItem(0)
+                    }
+                }
                 LazyColumn(
                     state = listState,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(
+                            if (listScrollConnection != null) {
+                                Modifier.nestedScroll(listScrollConnection)
+                            } else {
+                                Modifier
+                            },
+                        ),
+                    contentPadding = PaddingValues(
+                        top = topContentPadding,
+                        bottom = bottomContentPadding,
+                    ),
                 ) {
                     items(
                         count = items.size,
                         key = { index -> "${siteId.value}-notif-${items[index].id}-$index" },
                     ) { index ->
                         val item = items[index]
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    when {
-                                        !item.targetTopicId.isNullOrBlank() -> onOpenTopic(siteId, item.targetTopicId!!, item.targetFloor)
-                                        item.webUrl.isNotBlank() -> onOpenUrl(item.webUrl)
-                                    }
+                        ForumNotificationRow(
+                            item = item,
+                            onClick = {
+                                when {
+                                    !item.targetTopicId.isNullOrBlank() -> onOpenTopic(siteId, item.targetTopicId!!, item.targetFloor)
+                                    item.webUrl.isNotBlank() -> onOpenUrl(item.webUrl)
                                 }
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                if (item.actorName.isNotBlank() || item.actorAvatarUrl.isNotBlank()) {
-                                    ForumAvatar(
-                                        author = AuthorSummary(
-                                            id = item.actorName,
-                                            username = item.actorName,
-                                            displayName = item.actorName.ifBlank { "?" },
-                                            avatarUrl = item.actorAvatarUrl,
-                                        ),
-                                        size = 32.dp,
-                                    )
-                                }
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    ) {
-                                        if (!item.isRead) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(7.dp)
-                                                    .clip(CircleShape)
-                                                    .background(MaterialTheme.colorScheme.primary),
-                                            )
-                                        }
-                                        Text(
-                                            text = item.title,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            fontWeight = if (!item.isRead) FontWeight.SemiBold else FontWeight.Medium,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
-                                    if (item.createdLabel.isNotBlank()) {
-                                        Spacer(modifier = Modifier.height(2.dp))
-                                        Text(
-                                            text = item.createdLabel,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
-                                }
-                            }
-                            if (item.excerpt.isNotBlank()) {
-                                Spacer(modifier = Modifier.height(6.dp))
-                                Text(
-                                    text = item.excerpt,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 3,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
-                        HorizontalDivider(
-                            thickness = 0.5.dp,
-                            color = MaterialTheme.colorScheme.outlineVariant,
+                            },
                         )
+                        V2erDivider()
                     }
 
-                    item(key = "notif_footer") {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 16.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            when {
-                                isLoadingMore -> CircularProgressIndicator(strokeWidth = 2.dp)
-                                nextCursor != null -> TextButton(onClick = { loadMore() }) {
-                                    Text("加载更多")
-                                }
-                                items.isNotEmpty() -> Text(
-                                    text = "已经到底了",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
+                    if (items.isNotEmpty()) {
+                        item(key = "notif_footer") {
+                            ForumLoadMoreFooter(
+                                isLoading = isLoadingMore,
+                                hasMore = nextCursor != null,
+                                onLoadMore = { loadMore() },
+                            )
                         }
                     }
                 }

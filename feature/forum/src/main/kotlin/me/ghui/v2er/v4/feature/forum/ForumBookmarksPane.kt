@@ -1,18 +1,14 @@
 package me.ghui.v2er.v4.feature.forum
 
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -24,11 +20,15 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import me.ghui.v2er.v3.core.ui.component.V2erDivider
 import me.ghui.v2er.v4.core.forum.ForumError
 import me.ghui.v2er.v4.core.forum.ForumSite
 import me.ghui.v2er.v4.core.forum.PageCursor
@@ -49,6 +49,13 @@ internal fun ForumBookmarksPane(
     onBoardClick: (SiteId, String, String) -> Unit,
     onLoginClick: (SiteId) -> Unit,
     modifier: Modifier = Modifier,
+    scrollToTopSignal: Int = 0,
+    topContentPadding: Dp = 0.dp,
+    indicatorTopPadding: Dp = topContentPadding,
+    bottomContentPadding: Dp = 12.dp,
+    listScrollConnection: NestedScrollConnection? = null,
+    headerHeightPx: Float = 0f,
+    onNearTopChanged: (Boolean) -> Unit = {},
     feedViewModel: ForumFeedViewModel = hiltViewModel(),
 ) {
     val siteId = site?.descriptor?.id
@@ -152,44 +159,76 @@ internal fun ForumBookmarksPane(
     }
 
     if (site == null || siteId == null) {
-        ForumLoading(modifier = modifier)
+        LaunchedEffect(Unit) { onNearTopChanged(true) }
+        ForumLoading(modifier = modifier.padding(top = topContentPadding, bottom = bottomContentPadding))
         return
     }
     if (bookmarkSource == null) {
+        LaunchedEffect(Unit) { onNearTopChanged(true) }
         ForumEmptyState(
             message = "${site.descriptor.displayName} 暂不支持收藏列表",
-            modifier = modifier,
+            modifier = modifier.padding(top = topContentPadding, bottom = bottomContentPadding),
         )
         return
     }
     if (requiresLogin || account == null) {
+        LaunchedEffect(Unit) { onNearTopChanged(true) }
         ForumEmptyState(
             message = "登录 ${site.descriptor.displayName} 后查看收藏的帖子",
             actionLabel = "去登录",
             onAction = { onLoginClick(siteId) },
-            modifier = modifier,
+            modifier = modifier.padding(top = topContentPadding, bottom = bottomContentPadding),
         )
         return
     }
 
+    val refreshState = rememberPullToRefreshState()
     PullToRefreshBox(
+        state = refreshState,
         isRefreshing = isRefreshing,
         onRefresh = { load(forceRefresh = true) },
+        indicator = {
+            PullToRefreshDefaults.Indicator(
+                state = refreshState,
+                isRefreshing = isRefreshing,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = indicatorTopPadding),
+            )
+        },
         modifier = modifier.fillMaxSize(),
     ) {
         when {
-            isLoading && topics.isEmpty() -> ForumListSkeleton()
+            isLoading && topics.isEmpty() -> {
+                LaunchedEffect(Unit) { onNearTopChanged(true) }
+                ForumListSkeleton(modifier = Modifier.padding(top = topContentPadding))
+            }
             errorMessage != null && topics.isEmpty() -> {
+                LaunchedEffect(Unit) { onNearTopChanged(true) }
                 ForumErrorState(
                     message = errorMessage.orEmpty(),
                     onRetry = { load(forceRefresh = true) },
+                    modifier = Modifier.padding(top = topContentPadding, bottom = bottomContentPadding),
                 )
             }
             topics.isEmpty() && loaded -> {
-                ForumEmptyState(message = "还没有收藏任何帖子")
+                LaunchedEffect(Unit) { onNearTopChanged(true) }
+                ForumEmptyState(
+                    message = "还没有收藏任何帖子",
+                    modifier = Modifier.padding(top = topContentPadding, bottom = bottomContentPadding),
+                )
             }
             else -> {
                 val listState = rememberLazyListState()
+                val nearTop by remember(listState, headerHeightPx) {
+                    derivedStateOf {
+                        listState.firstVisibleItemIndex == 0 &&
+                            listState.firstVisibleItemScrollOffset <= headerHeightPx.toInt().coerceAtLeast(1)
+                    }
+                }
+                LaunchedEffect(nearTop) {
+                    onNearTopChanged(nearTop)
+                }
                 val shouldLoadMore by remember(topics.size, listState) {
                     derivedStateOf {
                         val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
@@ -201,9 +240,26 @@ internal fun ForumBookmarksPane(
                         loadMore()
                     }
                 }
+                LaunchedEffect(scrollToTopSignal) {
+                    if (scrollToTopSignal > 0 && topics.isNotEmpty()) {
+                        listState.animateScrollToItem(0)
+                    }
+                }
                 LazyColumn(
                     state = listState,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(
+                            if (listScrollConnection != null) {
+                                Modifier.nestedScroll(listScrollConnection)
+                            } else {
+                                Modifier
+                            },
+                        ),
+                    contentPadding = PaddingValues(
+                        top = topContentPadding,
+                        bottom = bottomContentPadding,
+                    ),
                 ) {
                     items(
                         count = topics.size,
@@ -222,30 +278,16 @@ internal fun ForumBookmarksPane(
                                 { onBoardClick(siteId, board.id, board.name) }
                             },
                         )
-                        HorizontalDivider(
-                            thickness = 0.5.dp,
-                            color = MaterialTheme.colorScheme.outlineVariant,
-                        )
+                        V2erDivider()
                     }
 
-                    item(key = "bookmarks_footer") {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 16.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            when {
-                                isLoadingMore -> CircularProgressIndicator(strokeWidth = 2.dp)
-                                nextCursor != null -> TextButton(onClick = { loadMore() }) {
-                                    Text("加载更多")
-                                }
-                                topics.isNotEmpty() -> Text(
-                                    text = "已经到底了",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
+                    if (topics.isNotEmpty()) {
+                        item(key = "bookmarks_footer") {
+                            ForumLoadMoreFooter(
+                                isLoading = isLoadingMore,
+                                hasMore = nextCursor != null,
+                                onLoadMore = { loadMore() },
+                            )
                         }
                     }
                 }

@@ -1,43 +1,32 @@
 package me.ghui.v2er.v4.feature.forum
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
-import me.ghui.v2er.v3.core.ui.component.V2erTopBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.ui.Alignment
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.SavedStateHandle
@@ -52,6 +41,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import me.ghui.v2er.v3.core.ui.component.V2erDivider
+import me.ghui.v2er.v3.core.ui.component.V2erTopBar
 import me.ghui.v2er.v4.core.data.MultiSitePreferencesStore
 import me.ghui.v2er.v4.core.forum.ForumError
 import me.ghui.v2er.v4.core.forum.NotificationItem
@@ -265,6 +256,8 @@ fun ForumNotificationScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val listState = rememberLazyListState()
+    val scrollBehavior = TopAppBarDefaults.enterAlwaysScrollBehavior()
+    val scope = rememberCoroutineScope()
     val itemsCount = state.items.size
     val shouldLoadMore by remember(itemsCount, listState) {
         derivedStateOf {
@@ -283,18 +276,26 @@ fun ForumNotificationScreen(
         viewModel.consumeNotice()
     }
 
+    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val baseTitle = "通知 · ${state.siteName}".trimEnd(' ', '·')
+    val topBarTitle = if (state.unreadCount > 0) "$baseTitle (${state.unreadCount})" else baseTitle
+
     Scaffold(
-        modifier = modifier.fillMaxSize(),
-        snackbarHost = { SnackbarHost(snackbarHostState) },
+        modifier = modifier
+            .fillMaxSize()
+            .nestedScroll(scrollBehavior.nestedScrollConnection),
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        snackbarHost = {
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier.navigationBarsPadding(),
+            )
+        },
         topBar = {
             V2erTopBar(
-                title = {
-                    val title = "通知 · ${state.siteName}".trimEnd(' ', '·')
-                    Text(
-                        text = if (state.unreadCount > 0) "$title (${state.unreadCount})" else title,
-                        style = MaterialTheme.typography.titleMedium,
-                    )
-                },
+                title = topBarTitle,
+                scrollBehavior = scrollBehavior,
+                onDoubleTap = { scope.launch { listState.animateScrollToItem(0) } },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回")
@@ -311,7 +312,7 @@ fun ForumNotificationScreen(
                 .padding(innerPadding),
         ) {
             when {
-                state.isLoading && state.items.isEmpty() -> ForumLoading()
+                state.isLoading && state.items.isEmpty() -> ForumListSkeleton()
                 state.errorMessage != null && state.items.isEmpty() -> {
                     ForumErrorState(
                         message = state.errorMessage.orEmpty(),
@@ -329,13 +330,14 @@ fun ForumNotificationScreen(
                     LazyColumn(
                         state = listState,
                         modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(bottom = navBarBottom + 8.dp),
                     ) {
                         items(
                             count = state.items.size,
                             key = { index -> "${state.items[index].id}-$index" },
                         ) { index ->
                             val item = state.items[index]
-                            NotificationRow(
+                            ForumNotificationRow(
                                 item = item,
                                 onClick = {
                                     val topicId = item.targetTopicId
@@ -346,122 +348,19 @@ fun ForumNotificationScreen(
                                     }
                                 },
                             )
-                            HorizontalDivider(
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
-                            )
+                            V2erDivider()
                         }
-                        item(key = "notification_footer") {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 16.dp),
-                                horizontalArrangement = Arrangement.Center,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                when {
-                                    state.isLoadingMore -> CircularProgressIndicator(strokeWidth = 2.dp)
-                                    state.nextCursor != null -> TextButton(onClick = viewModel::loadMore) {
-                                        Text("加载更多")
-                                    }
-                                    state.items.isNotEmpty() -> Text(
-                                        text = "已经到底了",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
+                        if (state.items.isNotEmpty()) {
+                            item(key = "notification_footer") {
+                                ForumLoadMoreFooter(
+                                    isLoading = state.isLoadingMore,
+                                    hasMore = state.nextCursor != null,
+                                    onLoadMore = viewModel::loadMore,
+                                )
                             }
                         }
                     }
                 }
-            }
-        }
-    }
-}
-
-@Composable
-private fun NotificationRow(
-    item: NotificationItem,
-    onClick: () -> Unit,
-) {
-    val colors = MaterialTheme.colorScheme
-    val typography = MaterialTheme.typography
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.Top,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        if (item.actorAvatarUrl.isNotBlank()) {
-            coil3.compose.AsyncImage(
-                model = item.actorAvatarUrl,
-                contentDescription = item.actorName,
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(CircleShape),
-            )
-        } else {
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(CircleShape)
-                    .background(colors.secondaryContainer),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = item.actorName.trim().take(1).uppercase().ifEmpty { "•" },
-                    style = typography.labelMedium,
-                    color = colors.onSecondaryContainer,
-                )
-            }
-        }
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                if (!item.isRead) {
-                    Box(
-                        modifier = Modifier
-                            .size(7.dp)
-                            .clip(CircleShape)
-                            .background(colors.primary),
-                    )
-                }
-                Text(
-                    text = item.title,
-                    style = typography.bodyMedium,
-                    fontWeight = if (item.isRead) FontWeight.Normal else FontWeight.SemiBold,
-                    color = colors.onSurface,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-            }
-            if (item.excerpt.isNotBlank()) {
-                Text(
-                    text = item.excerpt,
-                    style = typography.bodySmall,
-                    color = colors.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            val meta = buildList {
-                if (item.actorName.isNotBlank()) add(item.actorName)
-                if (item.createdLabel.isNotBlank()) add(item.createdLabel)
-            }.joinToString(" · ")
-            if (meta.isNotBlank()) {
-                Text(
-                    text = meta,
-                    style = typography.labelSmall,
-                    color = colors.onSurfaceVariant,
-                )
             }
         }
     }

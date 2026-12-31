@@ -1,35 +1,32 @@
 package me.ghui.v2er.v4.feature.forum
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
-import me.ghui.v2er.v3.core.ui.component.V2erTopBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.ui.Alignment
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.SavedStateHandle
@@ -44,6 +41,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import me.ghui.v2er.v3.core.ui.component.V2erDivider
+import me.ghui.v2er.v3.core.ui.component.V2erTopBar
 import me.ghui.v2er.v4.core.data.MultiSitePreferencesStore
 import me.ghui.v2er.v4.core.forum.PageCursor
 import me.ghui.v2er.v4.core.forum.SiteId
@@ -229,11 +228,13 @@ fun ForumBoardTopicsScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val listState = rememberLazyListState()
+    val scrollBehavior = TopAppBarDefaults.enterAlwaysScrollBehavior()
+    val scope = rememberCoroutineScope()
     val topicsCount = state.topics.size
     val shouldLoadMore by remember(topicsCount, listState) {
         derivedStateOf {
             val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
-            topicsCount > 0 && lastVisible >= topicsCount - 2
+            topicsCount > 0 && lastVisible >= topicsCount - 3
         }
     }
     LaunchedEffect(shouldLoadMore, state.nextCursor, topicsCount) {
@@ -247,19 +248,24 @@ fun ForumBoardTopicsScreen(
         viewModel.consumeNotice()
     }
 
+    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+
     Scaffold(
-        modifier = modifier.fillMaxSize(),
-        snackbarHost = { SnackbarHost(snackbarHostState) },
+        modifier = modifier
+            .fillMaxSize()
+            .nestedScroll(scrollBehavior.nestedScrollConnection),
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        snackbarHost = {
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier.navigationBarsPadding(),
+            )
+        },
         topBar = {
             V2erTopBar(
-                title = {
-                    Text(
-                        text = state.boardName.ifBlank { "版块" },
-                        style = MaterialTheme.typography.titleMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                },
+                title = state.boardName.ifBlank { "版块" },
+                scrollBehavior = scrollBehavior,
+                onDoubleTap = { scope.launch { listState.animateScrollToItem(0) } },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回")
@@ -276,7 +282,7 @@ fun ForumBoardTopicsScreen(
                 .padding(innerPadding),
         ) {
             when {
-                state.isLoading && state.topics.isEmpty() -> ForumLoading()
+                state.isLoading && state.topics.isEmpty() -> ForumListSkeleton()
                 state.errorMessage != null && state.topics.isEmpty() -> {
                     ForumErrorState(
                         message = state.errorMessage.orEmpty(),
@@ -288,6 +294,7 @@ fun ForumBoardTopicsScreen(
                     LazyColumn(
                         state = listState,
                         modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(bottom = navBarBottom + 8.dp),
                     ) {
                         items(
                             count = state.topics.size,
@@ -310,29 +317,15 @@ fun ForumBoardTopicsScreen(
                                     null
                                 },
                             )
-                            HorizontalDivider(
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
-                            )
+                            V2erDivider()
                         }
-                        item(key = "board_footer") {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 16.dp),
-                                horizontalArrangement = Arrangement.Center,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                when {
-                                    state.isLoadingMore -> CircularProgressIndicator(strokeWidth = 2.dp)
-                                    state.nextCursor != null -> TextButton(onClick = viewModel::loadMore) {
-                                        Text("加载更多")
-                                    }
-                                    state.topics.isNotEmpty() -> Text(
-                                        text = "已经到底了",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
+                        if (state.topics.isNotEmpty()) {
+                            item(key = "board_footer") {
+                                ForumLoadMoreFooter(
+                                    isLoading = state.isLoadingMore,
+                                    hasMore = state.nextCursor != null,
+                                    onLoadMore = viewModel::loadMore,
+                                )
                             }
                         }
                     }

@@ -41,18 +41,18 @@ fun createV2erTypography(fontScale: FontScale = FontScale.MEDIUM): Typography {
         ).scaleBy(m),
         headlineSmall = TextStyle(
             fontWeight = FontWeight.SemiBold,
-            fontSize = 18.sp,
-            lineHeight = 25.sp,
+            fontSize = 19.sp,
+            lineHeight = 27.sp,
         ).scaleBy(m),
         titleLarge = TextStyle(
             fontWeight = FontWeight.SemiBold,
-            fontSize = 18.sp,
-            lineHeight = 25.sp,
+            fontSize = 17.sp,
+            lineHeight = 23.sp,
         ).scaleBy(m),
         titleMedium = TextStyle(
             fontWeight = FontWeight.Medium,
-            fontSize = 16.sp,
-            lineHeight = 23.sp,
+            fontSize = 15.5.sp,
+            lineHeight = 22.sp,
         ).scaleBy(m),
         titleSmall = TextStyle(
             fontWeight = FontWeight.Medium,
@@ -61,18 +61,18 @@ fun createV2erTypography(fontScale: FontScale = FontScale.MEDIUM): Typography {
         ).scaleBy(m),
         bodyLarge = TextStyle(
             fontWeight = FontWeight.Normal,
-            fontSize = 15.sp,
-            lineHeight = 22.sp,
+            fontSize = 15.5.sp,
+            lineHeight = 25.sp,
         ).scaleBy(m),
         bodyMedium = TextStyle(
             fontWeight = FontWeight.Normal,
-            fontSize = 14.sp,
-            lineHeight = 20.sp,
+            fontSize = 14.5.sp,
+            lineHeight = 22.5.sp,
         ).scaleBy(m),
         bodySmall = TextStyle(
             fontWeight = FontWeight.Normal,
-            fontSize = 12.sp,
-            lineHeight = 17.sp,
+            fontSize = 12.5.sp,
+            lineHeight = 18.sp,
         ).scaleBy(m),
         labelLarge = TextStyle(
             fontWeight = FontWeight.Medium,

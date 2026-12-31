@@ -2,37 +2,39 @@ package me.ghui.v2er.v4.feature.forum
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import me.ghui.v2er.v3.core.ui.component.V2erTopBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
@@ -51,6 +53,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import me.ghui.v2er.v3.core.ui.component.V2erDivider
+import me.ghui.v2er.v3.core.ui.component.V2erTopBar
 import me.ghui.v2er.v4.core.data.MultiSitePreferencesStore
 import me.ghui.v2er.v4.core.forum.PageCursor
 import me.ghui.v2er.v4.core.forum.SearchQuery
@@ -287,12 +291,13 @@ fun ForumSearchScreen(
     val focusManager = LocalFocusManager.current
     val snackbarHostState = remember { SnackbarHostState() }
     val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
 
     val resultsCount = state.results.size
     val shouldLoadMore by remember(resultsCount, listState) {
         derivedStateOf {
             val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
-            resultsCount > 0 && lastVisible >= resultsCount - 2
+            resultsCount > 0 && lastVisible >= resultsCount - 3
         }
     }
     LaunchedEffect(shouldLoadMore, state.nextCursor, resultsCount) {
@@ -306,17 +311,21 @@ fun ForumSearchScreen(
         viewModel.consumeNotice()
     }
 
+    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+
     Scaffold(
         modifier = modifier.fillMaxSize(),
-        snackbarHost = { SnackbarHost(snackbarHostState) },
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        snackbarHost = {
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier.navigationBarsPadding(),
+            )
+        },
         topBar = {
             V2erTopBar(
-                title = {
-                    Text(
-                        text = "搜索 · ${state.siteName}".trimEnd(' ', '·'),
-                        style = MaterialTheme.typography.titleMedium,
-                    )
-                },
+                title = "搜索 · ${state.siteName}".trimEnd(' ', '·'),
+                onDoubleTap = { scope.launch { listState.animateScrollToItem(0) } },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回")
@@ -336,13 +345,25 @@ fun ForumSearchScreen(
                 enabled = state.supportsSearch,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
                 placeholder = { Text("搜索话题、关键词") },
+                shape = RoundedCornerShape(12.dp),
                 leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
                 trailingIcon = if (state.supportsSearch && state.query.isNotEmpty()) {
                     {
-                        IconButton(onClick = { viewModel.onQueryChange("") }) {
-                            Icon(Icons.Outlined.Close, contentDescription = "清空")
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = { viewModel.onQueryChange("") }) {
+                                Icon(Icons.Outlined.Close, contentDescription = "清空")
+                            }
+                            IconButton(
+                                onClick = {
+                                    focusManager.clearFocus()
+                                    viewModel.search()
+                                },
+                                enabled = !state.isSearching,
+                            ) {
+                                Icon(Icons.Outlined.Search, contentDescription = "执行搜索")
+                            }
                         }
                     }
                 } else {
@@ -363,7 +384,7 @@ fun ForumSearchScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
+                    .padding(horizontal = 14.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -379,22 +400,14 @@ fun ForumSearchScreen(
                     onClick = { viewModel.onSortChange(SearchSort.LATEST) },
                     label = { Text("最新") },
                 )
-                TextButton(
-                    onClick = {
-                        focusManager.clearFocus()
-                        viewModel.search()
-                    },
-                    enabled = state.supportsSearch && state.query.isNotBlank() && !state.isSearching,
-                ) {
-                    Text("搜索")
-                }
             }
+            V2erDivider(modifier = Modifier.padding(top = 4.dp))
 
             if (!state.supportsSearch) {
                 ForumEmptyState(message = "当前站点暂不支持站内搜索")
             } else {
                 when {
-                    state.isSearching -> ForumLoading()
+                    state.isSearching -> ForumListSkeleton()
                     state.errorMessage != null && state.results.isEmpty() -> {
                         ForumErrorState(
                             message = state.errorMessage.orEmpty(),
@@ -407,6 +420,7 @@ fun ForumSearchScreen(
                         LazyColumn(
                             state = listState,
                             modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(bottom = navBarBottom + 8.dp),
                         ) {
                             items(
                                 count = state.results.size,
@@ -429,29 +443,15 @@ fun ForumSearchScreen(
                                         null
                                     },
                                 )
-                                HorizontalDivider(
-                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
-                                )
+                                V2erDivider()
                             }
-                            item(key = "search_footer") {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 16.dp),
-                                    horizontalArrangement = Arrangement.Center,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    when {
-                                        state.isLoadingMore -> CircularProgressIndicator(strokeWidth = 2.dp)
-                                        state.nextCursor != null -> TextButton(onClick = viewModel::loadMore) {
-                                            Text("加载更多")
-                                        }
-                                        state.results.isNotEmpty() -> Text(
-                                            text = "已经到底了",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
+                            if (state.results.isNotEmpty()) {
+                                item(key = "search_footer") {
+                                    ForumLoadMoreFooter(
+                                        isLoading = state.isLoadingMore,
+                                        hasMore = state.nextCursor != null,
+                                        onLoadMore = viewModel::loadMore,
+                                    )
                                 }
                             }
                         }

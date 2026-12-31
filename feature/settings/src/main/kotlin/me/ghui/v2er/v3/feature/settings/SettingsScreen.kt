@@ -16,7 +16,6 @@ import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
@@ -45,6 +44,7 @@ import kotlinx.coroutines.launch
 import me.ghui.v2er.v3.core.model.DarkModeMode
 import me.ghui.v2er.v3.core.model.FontScale
 import me.ghui.v2er.v3.core.model.ThemeStyle
+import me.ghui.v2er.v3.core.ui.component.V2erDivider
 import me.ghui.v2er.v3.core.ui.component.V2erTopBar
 import me.ghui.v2er.v4.core.data.HomeNavTab
 import me.ghui.v2er.v4.core.data.StartupSiteMode
@@ -145,8 +145,8 @@ fun SettingsScreen(
                 )
             }
 
-            item { HorizontalDivider() }
-            item { SettingsSectionHeader("站点配置（按站隔离）") }
+            item { V2erDivider() }
+            item { SettingsSectionHeader("站点配置") }
 
             items(
                 items = uiState.siteSummaries,
@@ -167,13 +167,13 @@ fun SettingsScreen(
                 )
             }
 
-            item { HorizontalDivider() }
-            item { SettingsSectionHeader("浏览与全局网络") }
+            item { V2erDivider() }
+            item { SettingsSectionHeader("浏览与网络") }
 
             item {
                 SettingsSwitchRow(
-                    title = "使用内置浏览器打开链接",
-                    subtitle = "关闭时优先使用 Chrome Custom Tabs",
+                    title = "内置浏览器打开链接",
+                    subtitle = "关闭时使用 Chrome Custom Tabs",
                     checked = settings.useBuiltInBrowser,
                     onCheckedChange = viewModel::updateUseBuiltInBrowser,
                 )
@@ -189,11 +189,11 @@ fun SettingsScreen(
 
             item {
                 SettingsClickRow(
-                    title = "清理全局图片缓存",
+                    title = "清理图片缓存",
                     subtitle = if (uiState.isClearingCache) {
                         "正在清理..."
                     } else {
-                        "当前图片与内存缓存：${formatCacheSize(uiState.cacheSizeBytes)}（不影响各站已读记录）"
+                        formatCacheSize(uiState.cacheSizeBytes)
                     },
                     showArrow = false,
                     onClick = {
@@ -206,13 +206,12 @@ fun SettingsScreen(
                 )
             }
 
-            item { HorizontalDivider() }
-            item { SettingsSectionHeader("帮助与关于") }
+            item { V2erDivider() }
+            item { SettingsSectionHeader("关于") }
 
             item {
                 SettingsClickRow(
                     title = "常见问题（FAQ）",
-                    subtitle = "使用说明与问题排查",
                     onClick = onOpenFaq,
                 )
             }

@@ -10,13 +10,10 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -28,12 +25,15 @@ import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -45,17 +45,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.Placeholder
 import androidx.compose.ui.text.PlaceholderVerticalAlign
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
@@ -66,14 +68,17 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import kotlinx.coroutines.delay
 import me.ghui.v2er.v4.core.forum.ContentBlock
 import me.ghui.v2er.v4.core.forum.InlineSpan
 
 private const val SMALL_IMAGE_MAX_SIDE_DP = 160
-private const val IMAGE_HEIGHT_CAP_DP = 420
+private const val IMAGE_HEIGHT_CAP_DP = 360
 private const val MIN_IMAGE_ASPECT_RATIO = 0.5f
 private const val MAX_IMAGE_ASPECT_RATIO = 4f
+private val CONTENT_BLOCK_RADIUS = 8.dp
 
 /**
  * 纯 Jetpack Compose 的原生内容块渲染器：统一渲染 V2EX 与 Discourse 正文，
@@ -83,6 +88,9 @@ private const val MAX_IMAGE_ASPECT_RATIO = 4f
 fun ContentBlockList(
     blocks: List<ContentBlock>,
     modifier: Modifier = Modifier,
+    bodyTextStyle: TextStyle = MaterialTheme.typography.bodyLarge,
+    blockSpacing: Dp = 10.dp,
+    linkColor: Color = MaterialTheme.colorScheme.primary,
     onLinkClick: (String) -> Unit = {},
     onMentionClick: (String) -> Unit = {},
     onImageClick: (clickedUrl: String, allImages: List<String>) -> Unit = { _, _ -> },
@@ -92,9 +100,12 @@ fun ContentBlockList(
         BlockColumn(
             blocks = blocks,
             allImages = allImages,
+            bodyTextStyle = bodyTextStyle,
+            linkColor = linkColor,
             onLinkClick = onLinkClick,
             onMentionClick = onMentionClick,
             onImageClick = onImageClick,
+            spacing = blockSpacing,
         )
     }
 }
@@ -103,11 +114,13 @@ fun ContentBlockList(
 private fun BlockColumn(
     blocks: List<ContentBlock>,
     allImages: List<String>,
+    bodyTextStyle: TextStyle,
+    linkColor: Color,
     onLinkClick: (String) -> Unit,
     onMentionClick: (String) -> Unit,
     onImageClick: (String, List<String>) -> Unit,
     modifier: Modifier = Modifier,
-    spacing: Dp = 12.dp,
+    spacing: Dp = 10.dp,
 ) {
     Column(
         modifier = modifier,
@@ -118,6 +131,8 @@ private fun BlockColumn(
                 BlockItem(
                     block = block,
                     allImages = allImages,
+                    bodyTextStyle = bodyTextStyle,
+                    linkColor = linkColor,
                     onLinkClick = onLinkClick,
                     onMentionClick = onMentionClick,
                     onImageClick = onImageClick,
@@ -131,6 +146,8 @@ private fun BlockColumn(
 private fun BlockItem(
     block: ContentBlock,
     allImages: List<String>,
+    bodyTextStyle: TextStyle,
+    linkColor: Color,
     onLinkClick: (String) -> Unit,
     onMentionClick: (String) -> Unit,
     onImageClick: (String, List<String>) -> Unit,
@@ -143,8 +160,8 @@ private fun BlockItem(
             if (block.spans.isEmpty()) return
             val rendered = buildSpansString(
                 spans = block.spans,
-                linkColor = colors.primary,
-                codeBackground = colors.surfaceVariant,
+                linkColor = linkColor,
+                codeBackground = colors.surfaceContainerHigh,
                 codeColor = colors.onSurface,
                 onLinkClick = onLinkClick,
                 onMentionClick = onMentionClick,
@@ -152,7 +169,7 @@ private fun BlockItem(
             Text(
                 text = rendered.text,
                 inlineContent = rendered.inlineContent,
-                style = typography.bodyLarge,
+                style = bodyTextStyle,
                 color = colors.onSurface,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -162,8 +179,8 @@ private fun BlockItem(
             if (block.spans.isEmpty()) return
             val rendered = buildSpansString(
                 spans = block.spans,
-                linkColor = colors.primary,
-                codeBackground = colors.surfaceVariant,
+                linkColor = linkColor,
+                codeBackground = colors.surfaceContainerHigh,
                 codeColor = colors.onSurface,
                 onLinkClick = onLinkClick,
                 onMentionClick = onMentionClick,
@@ -180,7 +197,7 @@ private fun BlockItem(
                 text = rendered.text,
                 inlineContent = rendered.inlineContent,
                 style = style,
-                fontWeight = FontWeight.Bold,
+                fontWeight = FontWeight.SemiBold,
                 color = colors.onSurface,
                 modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
             )
@@ -189,6 +206,8 @@ private fun BlockItem(
         is ContentBlock.Quote -> QuoteBlock(
             quote = block,
             allImages = allImages,
+            bodyTextStyle = bodyTextStyle,
+            linkColor = linkColor,
             onLinkClick = onLinkClick,
             onMentionClick = onMentionClick,
             onImageClick = onImageClick,
@@ -207,6 +226,8 @@ private fun BlockItem(
             ordered = false,
             start = 1,
             allImages = allImages,
+            bodyTextStyle = bodyTextStyle,
+            linkColor = linkColor,
             onLinkClick = onLinkClick,
             onMentionClick = onMentionClick,
             onImageClick = onImageClick,
@@ -217,6 +238,8 @@ private fun BlockItem(
             ordered = true,
             start = block.start,
             allImages = allImages,
+            bodyTextStyle = bodyTextStyle,
+            linkColor = linkColor,
             onLinkClick = onLinkClick,
             onMentionClick = onMentionClick,
             onImageClick = onImageClick,
@@ -225,6 +248,8 @@ private fun BlockItem(
         is ContentBlock.Collapsible -> CollapsibleBlock(
             block = block,
             allImages = allImages,
+            bodyTextStyle = bodyTextStyle,
+            linkColor = linkColor,
             onLinkClick = onLinkClick,
             onMentionClick = onMentionClick,
             onImageClick = onImageClick,
@@ -234,21 +259,23 @@ private fun BlockItem(
 
         is ContentBlock.LinkCard -> LinkCardBlock(
             card = block,
+            linkColor = linkColor,
             onLinkClick = onLinkClick,
         )
 
         ContentBlock.Divider -> HorizontalDivider(
             modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-            color = colors.outlineVariant.copy(alpha = 0.6f),
+            thickness = 0.5.dp,
+            color = colors.outlineVariant.copy(alpha = 0.65f),
         )
 
         is ContentBlock.HtmlFallback -> Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
-                .background(colors.surfaceVariant.copy(alpha = 0.4f))
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+                .clip(RoundedCornerShape(CONTENT_BLOCK_RADIUS))
+                .background(colors.surfaceContainerLow)
+                .padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             if (block.plainText.isNotBlank()) {
                 Text(
@@ -262,7 +289,7 @@ private fun BlockItem(
                 Text(
                     text = sourceUrl,
                     style = typography.labelMedium,
-                    color = colors.primary,
+                    color = linkColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.clickable { onLinkClick(sourceUrl) },
@@ -307,8 +334,8 @@ private fun ImageBlock(
         contentDescription = block.alt.ifBlank { null },
         contentScale = ContentScale.Fit,
         modifier = sizeModifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(colors.surfaceVariant.copy(alpha = 0.4f))
+            .clip(RoundedCornerShape(CONTENT_BLOCK_RADIUS))
+            .background(colors.surfaceContainerLow)
             .clickable { onImageClick(block.url, allImages) },
     )
 }
@@ -317,106 +344,154 @@ private fun ImageBlock(
 private fun QuoteBlock(
     quote: ContentBlock.Quote,
     allImages: List<String>,
+    bodyTextStyle: TextStyle,
+    linkColor: Color,
     onLinkClick: (String) -> Unit,
     onMentionClick: (String) -> Unit,
     onImageClick: (String, List<String>) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val typography = MaterialTheme.typography
-    val shape = RoundedCornerShape(10.dp)
+    val shape = RoundedCornerShape(CONTENT_BLOCK_RADIUS)
 
-    val barColor = colors.primary.copy(alpha = 0.75f)
+    val barColor = colors.outline.copy(alpha = 0.7f)
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(colors.surfaceVariant.copy(alpha = 0.45f))
+            .background(colors.surfaceContainerLow)
             .drawBehind {
                 drawRect(
                     color = barColor,
                     topLeft = Offset.Zero,
-                    size = Size(width = 3.dp.toPx(), height = size.height),
+                    size = Size(width = 2.dp.toPx(), height = size.height),
                 )
             }
-            .padding(start = 15.dp, end = 12.dp, top = 10.dp, bottom = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+            .padding(start = 12.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-            val author = quote.author
-            val floor = quote.floor
-            if (!author.isNullOrBlank() || floor != null) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    if (!author.isNullOrBlank()) {
-                        Text(
-                            text = author,
-                            style = typography.labelLarge,
-                            color = colors.primary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    if (floor != null) {
-                        Text(
-                            text = "#$floor",
-                            style = typography.labelSmall,
-                            color = colors.onSurfaceVariant,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(colors.surface.copy(alpha = 0.7f))
-                                .padding(horizontal = 6.dp, vertical = 2.dp),
-                        )
-                    }
+        val author = quote.author
+        val floor = quote.floor
+        if (!author.isNullOrBlank() || floor != null) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (!author.isNullOrBlank()) {
+                    Text(
+                        text = author,
+                        style = typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (floor != null) {
+                    Text(
+                        text = "#$floor",
+                        style = typography.labelSmall,
+                        color = colors.onSurfaceVariant.copy(alpha = 0.8f),
+                    )
                 }
             }
-            if (quote.blocks.isNotEmpty()) {
-                BlockColumn(
-                    blocks = quote.blocks,
-                    allImages = allImages,
-                    onLinkClick = onLinkClick,
-                    onMentionClick = onMentionClick,
-                    onImageClick = onImageClick,
-                    spacing = 8.dp,
-                )
-            }
+        }
+        if (quote.blocks.isNotEmpty()) {
+            BlockColumn(
+                blocks = quote.blocks,
+                allImages = allImages,
+                bodyTextStyle = typography.bodyMedium,
+                linkColor = linkColor,
+                onLinkClick = onLinkClick,
+                onMentionClick = onMentionClick,
+                onImageClick = onImageClick,
+                spacing = 6.dp,
+            )
         }
     }
+}
 
 @Composable
 private fun CodeBlockView(block: ContentBlock.CodeBlock) {
     val colors = MaterialTheme.colorScheme
     val typography = MaterialTheme.typography
     val language = block.language?.takeIf { it.isNotBlank() }
+    val clipboardManager = LocalClipboardManager.current
+    var copied by remember(block.code) { mutableStateOf(false) }
+
+    LaunchedEffect(copied) {
+        if (copied) {
+            delay(1_500L)
+            copied = false
+        }
+    }
+
+    val codeStyle = remember(typography.bodySmall) {
+        typography.bodySmall.copy(
+            fontFamily = FontFamily.Monospace,
+            lineHeight = (typography.bodySmall.lineHeight.value * 1.06f).sp,
+        )
+    }
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(colors.surfaceVariant.copy(alpha = 0.55f)),
+            .clip(RoundedCornerShape(CONTENT_BLOCK_RADIUS))
+            .background(colors.surfaceContainerLow)
+            .border(
+                width = 0.5.dp,
+                color = colors.outlineVariant.copy(alpha = 0.65f),
+                shape = RoundedCornerShape(CONTENT_BLOCK_RADIUS),
+            ),
     ) {
-        if (language != null) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(colors.surfaceContainer.copy(alpha = 0.65f))
+                .padding(start = 12.dp, end = 8.dp, top = 5.dp, bottom = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
             Text(
-                text = language,
+                text = language ?: "代码",
                 style = typography.labelSmall,
                 color = colors.onSurfaceVariant,
-                modifier = Modifier.padding(start = 14.dp, top = 8.dp, end = 14.dp),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(4.dp))
+                    .clickable {
+                        clipboardManager.setText(AnnotatedString(block.code))
+                        copied = true
+                    }
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                Icon(
+                    imageVector = if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+                    contentDescription = if (copied) "已复制" else "复制代码",
+                    tint = colors.onSurfaceVariant,
+                    modifier = Modifier.size(13.dp),
+                )
+                Text(
+                    text = if (copied) "已复制" else "复制",
+                    style = typography.labelSmall,
+                    color = colors.onSurfaceVariant,
+                )
+            }
         }
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState())
-                .padding(
-                    start = 14.dp,
-                    end = 14.dp,
-                    top = if (language != null) 6.dp else 12.dp,
-                    bottom = 12.dp,
-                ),
+                .padding(horizontal = 12.dp, vertical = 10.dp),
         ) {
             Text(
                 text = block.code,
-                style = typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                style = codeStyle,
                 color = colors.onSurface,
                 softWrap = false,
             )
@@ -430,14 +505,15 @@ private fun ListBlock(
     ordered: Boolean,
     start: Int,
     allImages: List<String>,
+    bodyTextStyle: TextStyle,
+    linkColor: Color,
     onLinkClick: (String) -> Unit,
     onMentionClick: (String) -> Unit,
     onImageClick: (String, List<String>) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
-    val typography = MaterialTheme.typography
 
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
         items.forEachIndexed { index, itemBlocks ->
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -445,18 +521,20 @@ private fun ListBlock(
             ) {
                 Text(
                     text = if (ordered) "${start + index}." else "•",
-                    style = typography.bodyLarge,
-                    color = if (ordered) colors.onSurfaceVariant else colors.primary,
-                    modifier = Modifier.widthIn(min = 22.dp),
+                    style = bodyTextStyle,
+                    color = colors.onSurfaceVariant,
+                    modifier = Modifier.widthIn(min = 20.dp),
                 )
                 BlockColumn(
                     blocks = itemBlocks,
                     allImages = allImages,
+                    bodyTextStyle = bodyTextStyle,
+                    linkColor = linkColor,
                     onLinkClick = onLinkClick,
                     onMentionClick = onMentionClick,
                     onImageClick = onImageClick,
                     modifier = Modifier.weight(1f),
-                    spacing = 6.dp,
+                    spacing = 5.dp,
                 )
             }
         }
@@ -467,13 +545,15 @@ private fun ListBlock(
 private fun CollapsibleBlock(
     block: ContentBlock.Collapsible,
     allImages: List<String>,
+    bodyTextStyle: TextStyle,
+    linkColor: Color,
     onLinkClick: (String) -> Unit,
     onMentionClick: (String) -> Unit,
     onImageClick: (String, List<String>) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val typography = MaterialTheme.typography
-    val shape = RoundedCornerShape(10.dp)
+    val shape = RoundedCornerShape(CONTENT_BLOCK_RADIUS)
     var expanded by rememberSaveable { mutableStateOf(block.initiallyExpanded) }
     val arrowRotation by animateFloatAsState(
         targetValue = if (expanded) 180f else 0f,
@@ -484,21 +564,21 @@ private fun CollapsibleBlock(
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
-            .border(1.dp, colors.outlineVariant.copy(alpha = 0.6f), shape),
+            .border(0.5.dp, colors.outlineVariant.copy(alpha = 0.7f), shape),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .clickable { expanded = !expanded }
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(horizontal = 10.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Icon(
                 imageVector = Icons.Rounded.KeyboardArrowDown,
                 contentDescription = if (expanded) "收起" else "展开",
                 tint = colors.onSurfaceVariant,
-                modifier = Modifier.size(20.dp).rotate(arrowRotation),
+                modifier = Modifier.size(18.dp).rotate(arrowRotation),
             )
             Text(
                 text = block.summary,
@@ -509,16 +589,18 @@ private fun CollapsibleBlock(
         }
         AnimatedVisibility(visible = expanded) {
             Box(
-                modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
+                modifier = Modifier.padding(start = 10.dp, end = 10.dp, bottom = 10.dp),
             ) {
                 if (block.blocks.isNotEmpty()) {
                     BlockColumn(
                         blocks = block.blocks,
                         allImages = allImages,
+                        bodyTextStyle = bodyTextStyle,
+                        linkColor = linkColor,
                         onLinkClick = onLinkClick,
                         onMentionClick = onMentionClick,
                         onImageClick = onImageClick,
-                        spacing = 8.dp,
+                        spacing = 6.dp,
                     )
                 }
             }
@@ -545,7 +627,7 @@ private fun TableBlock(block: ContentBlock.Table) {
             (maxLength.coerceIn(4, 24) * 10 + 24).dp
         }
     }
-    val shape = RoundedCornerShape(10.dp)
+    val shape = RoundedCornerShape(CONTENT_BLOCK_RADIUS)
     val totalWidth = remember(columnWidths) {
         columnWidths.fold(0.dp) { acc, columnWidth -> acc + columnWidth }
     }
@@ -559,19 +641,19 @@ private fun TableBlock(block: ContentBlock.Table) {
             modifier = Modifier
                 .width(totalWidth)
                 .clip(shape)
-                .border(1.dp, colors.outlineVariant.copy(alpha = 0.6f), shape),
+                .border(0.5.dp, colors.outlineVariant.copy(alpha = 0.7f), shape),
         ) {
             if (block.headers.isNotEmpty()) {
-                Row(modifier = Modifier.background(colors.surfaceVariant.copy(alpha = 0.5f))) {
+                Row(modifier = Modifier.background(colors.surfaceContainerLow)) {
                     for (column in 0 until columnCount) {
                         Text(
                             text = block.headers.getOrNull(column).orEmpty(),
                             style = typography.labelLarge,
-                            fontWeight = FontWeight.Bold,
+                            fontWeight = FontWeight.SemiBold,
                             color = colors.onSurface,
                             modifier = Modifier
                                 .width(columnWidths[column])
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
                         )
                     }
                 }
@@ -580,18 +662,19 @@ private fun TableBlock(block: ContentBlock.Table) {
                 if (block.headers.isNotEmpty() || rowIndex > 0) {
                     HorizontalDivider(
                         modifier = Modifier.width(totalWidth),
-                        color = colors.outlineVariant.copy(alpha = 0.5f),
+                        thickness = 0.5.dp,
+                        color = colors.outlineVariant.copy(alpha = 0.6f),
                     )
                 }
                 Row {
                     for (column in 0 until columnCount) {
                         Text(
                             text = row.getOrNull(column).orEmpty(),
-                            style = typography.bodyMedium,
+                            style = typography.bodySmall,
                             color = colors.onSurface,
                             modifier = Modifier
                                 .width(columnWidths[column])
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
                         )
                     }
                 }
@@ -603,11 +686,12 @@ private fun TableBlock(block: ContentBlock.Table) {
 @Composable
 private fun LinkCardBlock(
     card: ContentBlock.LinkCard,
+    linkColor: Color,
     onLinkClick: (String) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val typography = MaterialTheme.typography
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(CONTENT_BLOCK_RADIUS)
     val clickModifier = if (card.url.isNotBlank()) {
         Modifier.clickable { onLinkClick(card.url) }
     } else {
@@ -618,11 +702,11 @@ private fun LinkCardBlock(
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
-            .border(BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.7f)), shape)
+            .border(BorderStroke(0.5.dp, colors.outlineVariant.copy(alpha = 0.7f)), shape)
             .then(clickModifier)
-            .padding(12.dp),
+            .padding(10.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         val thumbnailUrl = card.thumbnailUrl
         if (!thumbnailUrl.isNullOrBlank()) {
@@ -631,14 +715,14 @@ private fun LinkCardBlock(
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
-                    .size(72.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(colors.surfaceVariant.copy(alpha = 0.5f)),
+                    .size(64.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(colors.surfaceContainerLow),
             )
         }
         Column(
             modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
             if (card.title.isNotBlank()) {
                 Text(
@@ -654,7 +738,7 @@ private fun LinkCardBlock(
                     text = card.description,
                     style = typography.bodySmall,
                     color = colors.onSurfaceVariant,
-                    maxLines = 3,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -662,7 +746,7 @@ private fun LinkCardBlock(
                 Text(
                     text = card.url.substringAfter("://", card.url).substringBefore('/'),
                     style = typography.labelSmall,
-                    color = colors.primary,
+                    color = linkColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -819,24 +903,19 @@ private fun AnnotatedString.Builder.addClickableSpan(
     fontWeight: FontWeight?,
     onClick: () -> Unit,
 ) {
+    val spanStyle = SpanStyle(
+        color = color,
+        fontWeight = fontWeight,
+    )
     val annotation = LinkAnnotation.Clickable(
         tag = tag,
         styles = TextLinkStyles(
-            style = SpanStyle(
-                color = color,
-                fontWeight = fontWeight,
-                textDecoration = TextDecoration.Underline,
-            ),
+            style = spanStyle,
+            pressedStyle = spanStyle.copy(textDecoration = TextDecoration.Underline),
         ),
         linkInteractionListener = { onClick() },
     )
-    withStyle(
-        SpanStyle(
-            color = color,
-            fontWeight = fontWeight,
-            textDecoration = TextDecoration.Underline,
-        ),
-    ) {
+    withStyle(spanStyle) {
         val start = length
         append(text)
         val end = length

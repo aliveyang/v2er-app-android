@@ -27,16 +27,6 @@ class DarkModeSettingsViewModel @Inject constructor(
             initialValue = DarkModeConfig(),
         )
 
-    fun setAutoEnabled(enabled: Boolean) {
-        val current = config.value
-        val nextMode = if (enabled) {
-            if (current.mode == DarkModeMode.SCHEDULED) DarkModeMode.SCHEDULED else DarkModeMode.FOLLOW_SYSTEM
-        } else {
-            DarkModeMode.ALWAYS_LIGHT
-        }
-        updateConfig(current.copy(mode = nextMode))
-    }
-
     fun setMode(mode: DarkModeMode) {
         updateConfig(config.value.copy(mode = mode))
     }

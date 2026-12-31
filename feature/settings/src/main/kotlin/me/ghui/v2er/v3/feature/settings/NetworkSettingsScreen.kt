@@ -3,11 +3,12 @@ package me.ghui.v2er.v3.feature.settings
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -20,8 +21,6 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -29,21 +28,19 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import me.ghui.v2er.v3.core.model.ProxyType
 import me.ghui.v2er.v3.core.ui.component.LoadingState
+import me.ghui.v2er.v3.core.ui.component.V2erDivider
 import me.ghui.v2er.v3.core.ui.component.V2erTopBar
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -97,7 +94,8 @@ fun NetworkSettingsScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding),
+                .padding(innerPadding)
+                .consumeWindowInsets(innerPadding),
         ) {
             if (uiState.isLoading) {
                 LoadingState()
@@ -107,80 +105,36 @@ fun NetworkSettingsScreen(
                         .fillMaxSize()
                         .verticalScroll(rememberScrollState())
                         .imePadding()
-                        .padding(horizontal = 20.dp, vertical = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
                     Text(
-                        text = "代理设置",
-                        style = MaterialTheme.typography.titleMedium,
+                        text = "代理",
+                        style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.primary,
                     )
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "启用代理",
-                                style = MaterialTheme.typography.bodyLarge,
-                            )
-                            Text(
-                                text = "支持 HTTP 与 SOCKS5，主机支持域名、IPv4 及 IPv6",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Switch(
-                            checked = uiState.proxyEnabled,
-                            onCheckedChange = viewModel::onProxyEnabledChange,
-                            enabled = !uiState.isSaving,
-                        )
-                    }
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        ProxyType.entries.forEach { type ->
-                            FilterChip(
-                                selected = uiState.proxyType == type,
-                                onClick = { viewModel.onProxyTypeChange(type) },
-                                enabled = uiState.proxyEnabled && !uiState.isSaving,
-                                label = { Text(type.name) },
-                            )
-                        }
-                    }
-
-                    OutlinedTextField(
-                        value = uiState.proxyHost,
-                        onValueChange = viewModel::onProxyHostChange,
-                        label = { Text("代理主机（支持 IPv6）") },
-                        placeholder = { Text("例如 127.0.0.1 或 ::1") },
-                        singleLine = true,
-                        enabled = uiState.proxyEnabled && !uiState.isSaving,
-                        isError = uiState.proxyHostError != null,
-                        supportingText = uiState.proxyHostError?.let { { Text(it) } },
-                        modifier = Modifier.fillMaxWidth(),
+                    ProxyConfigSection(
+                        switchTitle = "启用代理",
+                        switchSubtitle = "支持 HTTP / SOCKS5 与 IPv4 / IPv6",
+                        proxyEnabled = uiState.proxyEnabled,
+                        proxyType = uiState.proxyType,
+                        proxyHost = uiState.proxyHost,
+                        proxyPortText = uiState.proxyPortText,
+                        proxyHostError = uiState.proxyHostError,
+                        proxyPortError = uiState.proxyPortError,
+                        isSaving = uiState.isSaving,
+                        onProxyEnabledChange = viewModel::onProxyEnabledChange,
+                        onProxyTypeChange = viewModel::onProxyTypeChange,
+                        onProxyHostChange = viewModel::onProxyHostChange,
+                        onProxyPortChange = viewModel::onProxyPortChange,
                     )
 
-                    OutlinedTextField(
-                        value = uiState.proxyPortText,
-                        onValueChange = viewModel::onProxyPortChange,
-                        label = { Text("代理端口") },
-                        placeholder = { Text("1 - 65535，例如 7890") },
-                        singleLine = true,
-                        enabled = uiState.proxyEnabled && !uiState.isSaving,
-                        isError = uiState.proxyPortError != null,
-                        supportingText = uiState.proxyPortError?.let { { Text(it) } },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-
-                    HorizontalDivider()
+                    V2erDivider()
 
                     Text(
                         text = "HTTPS DoH",
-                        style = MaterialTheme.typography.titleMedium,
+                        style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.primary,
                     )
 
@@ -192,9 +146,7 @@ fun NetworkSettingsScreen(
                         singleLine = true,
                         enabled = !uiState.isSaving,
                         isError = uiState.dohUrlError != null,
-                        supportingText = {
-                            Text(uiState.dohUrlError ?: "DNS over HTTPS 解析端点，留空使用系统 DNS；各站点可在「站点配置」中单独覆盖")
-                        },
+                        supportingText = uiState.dohUrlError?.let { { Text(it) } },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -206,7 +158,7 @@ fun NetworkSettingsScreen(
                         enabled = !uiState.isSaving,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(48.dp),
+                            .heightIn(min = 48.dp),
                     ) {
                         if (uiState.isSaving) {
                             CircularProgressIndicator(

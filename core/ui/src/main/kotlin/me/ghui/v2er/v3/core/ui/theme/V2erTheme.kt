@@ -23,6 +23,7 @@ import java.time.LocalTime
 
 val LocalV2erDarkTheme = staticCompositionLocalOf { false }
 val LocalV2erFontScale = staticCompositionLocalOf { FontScale.MEDIUM }
+val LocalV2erLinkColor = staticCompositionLocalOf { ClassicMonochromeLightLinkColor }
 
 @Composable
 fun V2erTheme(
@@ -67,10 +68,21 @@ fun V2erTheme(
     }
 
     val typography = remember(fontScale) { createV2erTypography(fontScale) }
+    val linkColor = remember(themeStyle, darkTheme, colorScheme) {
+        when (themeStyle) {
+            ThemeStyle.DYNAMIC -> colorScheme.primary
+            ThemeStyle.CLASSIC_MONOCHROME -> if (darkTheme) {
+                ClassicMonochromeDarkLinkColor
+            } else {
+                ClassicMonochromeLightLinkColor
+            }
+        }
+    }
 
     CompositionLocalProvider(
         LocalV2erDarkTheme provides darkTheme,
         LocalV2erFontScale provides fontScale,
+        LocalV2erLinkColor provides linkColor,
     ) {
         MaterialTheme(
             colorScheme = colorScheme,

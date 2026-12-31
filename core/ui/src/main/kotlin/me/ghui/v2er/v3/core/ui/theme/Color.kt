@@ -4,6 +4,9 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.graphics.Color
 
+val ClassicMonochromeLightLinkColor = Color(0xFF2B5B84)
+val ClassicMonochromeDarkLinkColor = Color(0xFF7FAEDB)
+
 val ClassicMonochromeLightColorScheme = lightColorScheme(
     primary = Color(0xFF1A1A1A),
     onPrimary = Color(0xFFFFFFFF),

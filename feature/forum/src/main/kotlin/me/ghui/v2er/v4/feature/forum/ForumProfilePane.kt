@@ -14,10 +14,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.Logout
-import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Tune
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
@@ -27,7 +25,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import me.ghui.v2er.v3.core.ui.component.V2erDivider
 import me.ghui.v2er.v4.core.forum.AuthorSummary
 import me.ghui.v2er.v4.core.forum.SiteDescriptor
 import me.ghui.v2er.v4.core.forum.SiteId
@@ -44,6 +44,8 @@ internal fun ForumProfilePane(
     onOpenSettings: () -> Unit,
     onLogout: () -> Unit,
     modifier: Modifier = Modifier,
+    topContentPadding: Dp = 0.dp,
+    bottomContentPadding: Dp = 12.dp,
 ) {
     if (site == null) {
         ForumLoading(modifier = modifier)
@@ -53,19 +55,20 @@ internal fun ForumProfilePane(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState()),
+            .verticalScroll(rememberScrollState())
+            .padding(top = topContentPadding, bottom = bottomContentPadding),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable {
+                .clickable(enabled = account == null || supportsMembers) {
                     if (account != null && supportsMembers) {
                         onOpenMember(site.id, account.username)
                     } else if (account == null) {
                         onLoginClick(site.id)
                     }
                 }
-                .padding(horizontal = 20.dp, vertical = 20.dp),
+                .padding(horizontal = 16.dp, vertical = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             ForumAvatar(
@@ -76,23 +79,23 @@ internal fun ForumProfilePane(
                         ?: site.displayName,
                     avatarUrl = account?.avatarUrl.orEmpty(),
                 ),
-                size = 56.dp,
+                size = 50.dp,
             )
-            Spacer(modifier = Modifier.width(16.dp))
+            Spacer(modifier = Modifier.width(14.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = account?.displayName?.ifBlank { account.username } ?: "未登录 ${site.displayName}",
+                    text = account?.displayName?.ifBlank { account.username } ?: "登录 ${site.displayName}",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Spacer(modifier = Modifier.height(4.dp))
+                Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = if (account != null) {
                         "@${account.username}"
                     } else {
-                        "点击登录，同步收藏、通知与发帖回复"
+                        "同步收藏、通知与回复"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -100,33 +103,20 @@ internal fun ForumProfilePane(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            Icon(
-                imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            if (account == null || supportsMembers) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
 
-        HorizontalDivider(
-            thickness = 0.5.dp,
-            color = MaterialTheme.colorScheme.outlineVariant,
-        )
-
-        if (account != null && supportsMembers) {
-            ListItem(
-                leadingContent = { Icon(Icons.Outlined.Person, contentDescription = null) },
-                headlineContent = { Text("查看个人主页") },
-                trailingContent = {
-                    Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = null)
-                },
-                modifier = Modifier.clickable { onOpenMember(site.id, account.username) },
-            )
-        }
+        V2erDivider()
 
         ListItem(
             leadingContent = { Icon(Icons.Outlined.Tune, contentDescription = null) },
             headlineContent = { Text("${site.displayName} 站点配置") },
-            supportingContent = { Text("独立网络、专属适配、本站数据管理") },
             trailingContent = {
                 Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = null)
             },
@@ -136,7 +126,6 @@ internal fun ForumProfilePane(
         ListItem(
             leadingContent = { Icon(Icons.Outlined.Settings, contentDescription = null) },
             headlineContent = { Text("通用设置") },
-            supportingContent = { Text("外观、字体、底栏自定义与全局网络") },
             trailingContent = {
                 Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = null)
             },
@@ -144,10 +133,7 @@ internal fun ForumProfilePane(
         )
 
         if (account != null) {
-            HorizontalDivider(
-                thickness = 0.5.dp,
-                color = MaterialTheme.colorScheme.outlineVariant,
-            )
+            V2erDivider()
             ListItem(
                 leadingContent = {
                     Icon(

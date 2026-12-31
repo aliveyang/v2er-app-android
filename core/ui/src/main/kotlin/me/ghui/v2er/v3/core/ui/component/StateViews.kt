@@ -32,17 +32,150 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 
 @Composable
+fun V2erDivider(
+    modifier: Modifier = Modifier,
+) {
+    HorizontalDivider(
+        modifier = modifier,
+        thickness = 0.5.dp,
+        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
+    )
+}
+
+@Composable
 fun TopicListSkeleton(
     modifier: Modifier = Modifier,
-    itemCount: Int = 8,
+    itemCount: Int = 10,
 ) {
-    val placeholderColor = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.65f)
+    val placeholderColor = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.6f)
     Column(modifier = modifier.fillMaxSize()) {
-        repeat(itemCount) {
+        repeat(itemCount) { index ->
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(if (index % 2 == 0) 0.94f else 0.86f)
+                        .height(15.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(placeholderColor),
+                )
+                if (index % 3 != 1) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(0.62f)
+                            .height(15.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(placeholderColor),
+                    )
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(18.dp)
+                            .clip(CircleShape)
+                            .background(placeholderColor),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Box(
+                        modifier = Modifier
+                            .width(72.dp)
+                            .height(11.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(placeholderColor),
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Box(
+                        modifier = Modifier
+                            .width(48.dp)
+                            .height(11.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(placeholderColor),
+                    )
+                    Spacer(modifier = Modifier.weight(1f))
+                    Box(
+                        modifier = Modifier
+                            .width(28.dp)
+                            .height(14.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(placeholderColor),
+                    )
+                }
+            }
+            V2erDivider()
+        }
+    }
+}
+
+@Composable
+fun TopicDetailSkeleton(
+    modifier: Modifier = Modifier,
+) {
+    val placeholderColor = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.6f)
+    Column(modifier = modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(0.95f)
+                    .height(20.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(placeholderColor),
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(0.65f)
+                    .height(20.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(placeholderColor),
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(22.dp)
+                        .clip(CircleShape)
+                        .background(placeholderColor),
+                )
+                Box(
+                    modifier = Modifier
+                        .width(140.dp)
+                        .height(12.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(placeholderColor),
+                )
+            }
+            Spacer(modifier = Modifier.height(4.dp))
+            repeat(4) { line ->
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(if (line == 3) 0.72f else 0.96f)
+                        .height(14.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(placeholderColor),
+                )
+            }
+        }
+        V2erDivider()
+        repeat(4) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -50,59 +183,43 @@ fun TopicListSkeleton(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(34.dp)
+                            .size(24.dp)
                             .clip(CircleShape)
                             .background(placeholderColor),
                     )
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(5.dp),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .width(84.dp)
-                                .height(12.dp)
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(placeholderColor),
-                        )
-                        Box(
-                            modifier = Modifier
-                                .width(120.dp)
-                                .height(10.dp)
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(placeholderColor),
-                        )
-                    }
+                    Spacer(modifier = Modifier.width(8.dp))
                     Box(
                         modifier = Modifier
-                            .width(48.dp)
-                            .height(20.dp)
-                            .clip(RoundedCornerShape(6.dp))
+                            .width(110.dp)
+                            .height(12.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(placeholderColor),
+                    )
+                    Spacer(modifier = Modifier.weight(1f))
+                    Box(
+                        modifier = Modifier
+                            .width(24.dp)
+                            .height(11.dp)
+                            .clip(RoundedCornerShape(4.dp))
                             .background(placeholderColor),
                     )
                 }
-                Spacer(modifier = Modifier.height(10.dp))
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth(0.92f)
-                        .height(15.dp)
+                        .fillMaxWidth(0.9f)
+                        .height(13.dp)
                         .clip(RoundedCornerShape(4.dp))
                         .background(placeholderColor),
                 )
-                Spacer(modifier = Modifier.height(6.dp))
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth(0.62f)
-                        .height(15.dp)
+                        .fillMaxWidth(0.55f)
+                        .height(13.dp)
                         .clip(RoundedCornerShape(4.dp))
                         .background(placeholderColor),
                 )
             }
-            HorizontalDivider(
-                thickness = 0.5.dp,
-                color = MaterialTheme.colorScheme.outlineVariant,
-            )
+            V2erDivider()
         }
     }
 }
@@ -220,13 +337,15 @@ fun LoadMoreFooter(
     hasMore: Boolean,
     modifier: Modifier = Modifier,
     errorMessage: String? = null,
-    noMoreText: String = "没有更多了",
+    noMoreText: String = "已经到底了",
+    loadMoreLabel: String = "加载更多",
+    onLoadMore: (() -> Unit)? = null,
     onRetry: (() -> Unit)? = null,
 ) {
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 16.dp),
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         contentAlignment = Alignment.Center,
     ) {
         when {
@@ -237,12 +356,12 @@ fun LoadMoreFooter(
                 ) {
                     CircularProgressIndicator(
                         strokeWidth = 2.dp,
-                        modifier = Modifier.size(18.dp),
+                        modifier = Modifier.size(16.dp),
                     )
-                    Spacer(modifier = Modifier.width(10.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = "正在加载...",
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -254,7 +373,7 @@ fun LoadMoreFooter(
                 ) {
                     Text(
                         text = errorMessage,
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.error,
                     )
                     if (onRetry != null) {
@@ -265,10 +384,18 @@ fun LoadMoreFooter(
                     }
                 }
             }
+            hasMore && onLoadMore != null -> {
+                TextButton(onClick = onLoadMore) {
+                    Text(
+                        text = loadMoreLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                }
+            }
             !hasMore -> {
                 Text(
                     text = noMoreText,
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
                 )
             }

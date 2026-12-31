@@ -2,6 +2,7 @@ package me.ghui.v2er.v3.core.ui.component
 
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -13,6 +14,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+
+val V2erCompactTopBarHeight: Dp = 52.dp
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -23,6 +28,8 @@ fun V2erTopBar(
     actions: @Composable RowScope.() -> Unit = {},
     scrollBehavior: TopAppBarScrollBehavior? = null,
     onDoubleTap: (() -> Unit)? = null,
+    expandedHeight: Dp = V2erCompactTopBarHeight,
+    windowInsets: WindowInsets = TopAppBarDefaults.windowInsets,
     colors: TopAppBarColors = TopAppBarDefaults.topAppBarColors(
         containerColor = MaterialTheme.colorScheme.surface,
         scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
@@ -44,6 +51,8 @@ fun V2erTopBar(
         modifier = barModifier,
         navigationIcon = navigationIcon,
         actions = actions,
+        expandedHeight = expandedHeight,
+        windowInsets = windowInsets,
         colors = colors,
         scrollBehavior = scrollBehavior,
     )
@@ -58,6 +67,8 @@ fun V2erTopBar(
     actions: @Composable RowScope.() -> Unit = {},
     scrollBehavior: TopAppBarScrollBehavior? = null,
     onDoubleTap: (() -> Unit)? = null,
+    expandedHeight: Dp = V2erCompactTopBarHeight,
+    windowInsets: WindowInsets = TopAppBarDefaults.windowInsets,
     colors: TopAppBarColors = TopAppBarDefaults.topAppBarColors(
         containerColor = MaterialTheme.colorScheme.surface,
         scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
@@ -80,6 +91,8 @@ fun V2erTopBar(
         actions = actions,
         scrollBehavior = scrollBehavior,
         onDoubleTap = onDoubleTap,
+        expandedHeight = expandedHeight,
+        windowInsets = windowInsets,
         colors = colors,
     )
 }

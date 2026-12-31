@@ -5,81 +5,70 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import coil3.compose.AsyncImage
+import androidx.compose.ui.unit.sp
 import me.ghui.v2er.v3.core.ui.component.EmptyState
 import me.ghui.v2er.v3.core.ui.component.ErrorState
+import me.ghui.v2er.v3.core.ui.component.LoadMoreFooter
 import me.ghui.v2er.v3.core.ui.component.LoadingState
+import me.ghui.v2er.v3.core.ui.component.TopicDetailSkeleton
 import me.ghui.v2er.v3.core.ui.component.TopicListSkeleton
+import me.ghui.v2er.v3.core.ui.component.UserAvatar
+import me.ghui.v2er.v3.core.ui.component.V2erDivider
 import me.ghui.v2er.v4.core.forum.AuthorSummary
+import me.ghui.v2er.v4.core.forum.BoardGroup
 import me.ghui.v2er.v4.core.forum.BoardRef
+import me.ghui.v2er.v4.core.forum.NotificationItem
+import me.ghui.v2er.v4.core.forum.SiteId
 import me.ghui.v2er.v4.core.forum.TopicCard
 
 @Composable
 internal fun ForumAvatar(
     author: AuthorSummary,
     modifier: Modifier = Modifier,
-    size: Dp = 34.dp,
+    size: Dp = 32.dp,
     onClick: (() -> Unit)? = null,
 ) {
-    val avatarModifier = modifier
-        .size(size)
-        .clip(CircleShape)
-        .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-    if (author.avatarUrl.isNotBlank()) {
-        var failed by remember(author.avatarUrl) { mutableStateOf(false) }
-        if (!failed) {
-            AsyncImage(
-                model = author.avatarUrl,
-                contentDescription = author.displayName,
-                contentScale = ContentScale.Crop,
-                onError = { failed = true },
-                modifier = avatarModifier,
-            )
-            return
-        }
-    }
-    Box(
-        modifier = avatarModifier.background(MaterialTheme.colorScheme.surfaceContainerHighest),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = author.displayName.trim().take(1).uppercase().ifEmpty { "?" },
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            fontWeight = FontWeight.SemiBold,
-        )
-    }
+    UserAvatar(
+        avatarUrl = author.avatarUrl,
+        contentDescription = author.displayName,
+        size = size,
+        modifier = modifier,
+        fallbackText = author.displayName.ifBlank { author.username },
+        onClick = onClick,
+    )
 }
 
 /**
- * 克制的版块/节点胶囊：延续 v3 的中性底色质感，若站点提供分类色（如 Linux.do），仅以 6dp 细色点点缀。
+ * 克制的版块/节点标签：用于详情页主贴等需要独立辨识的位置，极淡底色 + 可选 5dp 分类微色点。
  */
 @Composable
 internal fun BoardPill(
@@ -89,20 +78,20 @@ internal fun BoardPill(
 ) {
     Surface(
         modifier = modifier
-            .clip(RoundedCornerShape(6.dp))
+            .clip(RoundedCornerShape(5.dp))
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        shape = RoundedCornerShape(6.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f),
+        shape = RoundedCornerShape(5.dp),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             board.colorHex?.let { hex ->
                 Box(
                     modifier = Modifier
-                        .size(6.dp)
+                        .size(5.dp)
                         .clip(CircleShape)
                         .background(Color(hex).copy(alpha = 0.85f)),
                 )
@@ -118,6 +107,41 @@ internal fun BoardPill(
     }
 }
 
+/**
+ * 列表行内使用的轻量化版块标识：无厚底胶囊，仅靠极小分类色点与文字表达。
+ */
+@Composable
+internal fun InlineBoardLabel(
+    board: BoardRef,
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null,
+) {
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(4.dp))
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .padding(horizontal = 2.dp, vertical = 1.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        board.colorHex?.let { hex ->
+            Box(
+                modifier = Modifier
+                    .size(5.dp)
+                    .clip(CircleShape)
+                    .background(Color(hex).copy(alpha = 0.85f)),
+            )
+        }
+        Text(
+            text = board.name,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
 @Composable
 internal fun ReplyCountPill(
     count: Int,
@@ -125,15 +149,15 @@ internal fun ReplyCountPill(
 ) {
     Surface(
         modifier = modifier,
-        color = MaterialTheme.colorScheme.surfaceContainerHighest,
-        shape = RoundedCornerShape(50),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.85f),
+        shape = RoundedCornerShape(4.dp),
     ) {
         Text(
             text = formatCount(count),
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.5.dp),
         )
     }
 }
@@ -143,27 +167,21 @@ internal fun TagPill(
     text: String,
     modifier: Modifier = Modifier,
 ) {
-    Surface(
+    Text(
+        text = "#$text",
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.82f),
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
         modifier = modifier,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f),
-        shape = RoundedCornerShape(4.dp),
-    ) {
-        Text(
-            text = "#$text",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-        )
-    }
+    )
 }
 
 /**
- * 回归 v3 经典帖子列表卡片：
- * - 上行：34dp 头像 + 作者/活跃时间 + 右侧版块与回复数胶囊
- * - 下行：正文标题（已读仅降低标题对比度）
- * - 可选：Linux.do 等支持 tags 的站点在标题下方展示最多 3 个克制标签，默认不展示正文摘要
+ * 方案 A「标题优先」高密度列表行：
+ * - 第 1 行：置顶微标（如有）+ 帖子标题（唯一视觉锚点，已读仅降低对比度）
+ * - 第 2 行：18dp 小头像 + 作者 · 活跃时间 · 轻量化版块 + 右对齐回复数
+ * - 可选第 3 行：Linux.do 等站点展示最多 3 个轻量化行内 #tag
  */
 @Composable
 internal fun TopicCardItem(
@@ -177,60 +195,17 @@ internal fun TopicCardItem(
 ) {
     val colors = MaterialTheme.colorScheme
     val typography = MaterialTheme.typography
+    val titleStyle = typography.bodyLarge.copy(
+        fontWeight = FontWeight.Medium,
+        lineHeight = (typography.bodyLarge.fontSize.value * 1.45f).sp,
+    )
+
     Column(
         modifier = modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(horizontal = 14.dp, vertical = 10.dp),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            ForumAvatar(
-                author = card.author,
-                size = 34.dp,
-                onClick = onAuthorClick,
-            )
-            Spacer(modifier = Modifier.width(10.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = card.author.displayName,
-                    style = typography.labelLarge,
-                    color = colors.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                val metaText = buildTopicMetaLine(
-                    lastActivityLabel = card.lastActivityLabel,
-                    lastReplyAuthor = card.lastReplyAuthor,
-                )
-                if (metaText.isNotEmpty()) {
-                    Text(
-                        text = metaText,
-                        style = typography.bodySmall,
-                        color = colors.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-            Spacer(modifier = Modifier.width(8.dp))
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                card.board?.let { board ->
-                    BoardPill(board = board, onClick = onBoardClick)
-                }
-                if (card.replyCount > 0) {
-                    ReplyCountPill(count = card.replyCount)
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(8.dp))
-
         Row(
             verticalAlignment = Alignment.Top,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -252,9 +227,9 @@ internal fun TopicCardItem(
             }
             Text(
                 text = card.title,
-                style = typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                style = titleStyle,
                 color = if (isRead) {
-                    colors.onSurfaceVariant.copy(alpha = 0.72f)
+                    colors.onSurfaceVariant.copy(alpha = 0.82f)
                 } else {
                     colors.onSurface
                 },
@@ -264,10 +239,66 @@ internal fun TopicCardItem(
             )
         }
 
-        if (supportsTags && card.tags.isNotEmpty()) {
-            Spacer(modifier = Modifier.height(6.dp))
+        Spacer(modifier = Modifier.height(6.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            ForumAvatar(
+                author = card.author,
+                size = 18.dp,
+                onClick = onAuthorClick,
+            )
+            Spacer(modifier = Modifier.width(6.dp))
             Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Text(
+                    text = card.author.displayName,
+                    style = typography.labelSmall,
+                    fontWeight = FontWeight.Medium,
+                    color = colors.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .then(if (onAuthorClick != null) Modifier.clickable(onClick = onAuthorClick) else Modifier),
+                )
+                val activity = card.lastActivityLabel.trim()
+                if (activity.isNotEmpty()) {
+                    Text(
+                        text = "· $activity",
+                        style = typography.labelSmall,
+                        color = colors.onSurfaceVariant.copy(alpha = 0.8f),
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+                card.board?.let { board ->
+                    Text(
+                        text = "·",
+                        style = typography.labelSmall,
+                        color = colors.onSurfaceVariant.copy(alpha = 0.55f),
+                    )
+                    InlineBoardLabel(
+                        board = board,
+                        onClick = onBoardClick,
+                    )
+                }
+            }
+            if (card.replyCount > 0) {
+                Spacer(modifier = Modifier.width(8.dp))
+                ReplyCountPill(count = card.replyCount)
+            }
+        }
+
+        if (supportsTags && card.tags.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(4.dp))
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 card.tags.take(3).forEach { tag -> TagPill(text = tag) }
@@ -276,15 +307,168 @@ internal fun TopicCardItem(
     }
 }
 
-private fun buildTopicMetaLine(
-    lastActivityLabel: String,
-    lastReplyAuthor: String?,
-): String {
-    val parts = buildList {
-        if (lastActivityLabel.isNotBlank()) add(lastActivityLabel.trim())
-        if (!lastReplyAuthor.isNullOrBlank()) add("最后回复 ${lastReplyAuthor.trim()}")
+/**
+ * 统一的版块分组内容视图：同时服务首页底栏版块页与独立版块页，消除厚重 OutlinedCard 套壳。
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun ForumBoardGroupsContent(
+    siteId: SiteId,
+    groups: List<BoardGroup>,
+    onBoardClick: (SiteId, BoardRef) -> Unit,
+    modifier: Modifier = Modifier,
+    listState: LazyListState = rememberLazyListState(),
+    contentPadding: PaddingValues = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+) {
+    LazyColumn(
+        state = listState,
+        modifier = modifier.fillMaxSize(),
+        contentPadding = contentPadding,
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        items(groups, key = { it.title }) { group ->
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = group.title,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    verticalArrangement = Arrangement.spacedBy(7.dp),
+                ) {
+                    group.boards.forEach { board ->
+                        Surface(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(7.dp))
+                                .clickable { onBoardClick(siteId, board) },
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.78f),
+                            shape = RoundedCornerShape(7.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                board.colorHex?.let { hex ->
+                                    Box(
+                                        modifier = Modifier
+                                            .size(6.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(hex).copy(alpha = 0.85f)),
+                                    )
+                                }
+                                Text(
+                                    text = board.name,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+                V2erDivider(modifier = Modifier.padding(top = 4.dp))
+            }
+        }
     }
-    return parts.joinToString(" · ")
+}
+
+/**
+ * 统一的通知列表行：同时服务首页通知 Tab 与独立通知页，统一头像组件与紧凑排版。
+ */
+@Composable
+internal fun ForumNotificationRow(
+    item: NotificationItem,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MaterialTheme.colorScheme
+    val typography = MaterialTheme.typography
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        UserAvatar(
+            avatarUrl = item.actorAvatarUrl,
+            contentDescription = item.actorName,
+            size = 30.dp,
+            fallbackText = item.actorName.ifBlank { "•" },
+        )
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (!item.isRead) {
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(colors.primary),
+                    )
+                }
+                Text(
+                    text = item.title,
+                    style = typography.bodyMedium,
+                    fontWeight = if (item.isRead) FontWeight.Normal else FontWeight.SemiBold,
+                    color = colors.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            if (item.excerpt.isNotBlank()) {
+                Text(
+                    text = item.excerpt,
+                    style = typography.bodySmall,
+                    color = colors.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            val meta = buildList {
+                if (item.actorName.isNotBlank()) add(item.actorName)
+                if (item.createdLabel.isNotBlank()) add(item.createdLabel)
+            }.joinToString(" · ")
+            if (meta.isNotBlank()) {
+                Text(
+                    text = meta,
+                    style = typography.labelSmall,
+                    color = colors.onSurfaceVariant.copy(alpha = 0.8f),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ForumLoadMoreFooter(
+    isLoading: Boolean,
+    hasMore: Boolean,
+    onLoadMore: () -> Unit,
+    modifier: Modifier = Modifier,
+    loadMoreLabel: String = "加载更多",
+    noMoreText: String = "已经到底了",
+) {
+    LoadMoreFooter(
+        isLoading = isLoading,
+        hasMore = hasMore,
+        modifier = modifier,
+        noMoreText = noMoreText,
+        loadMoreLabel = loadMoreLabel,
+        onLoadMore = onLoadMore,
+    )
 }
 
 @Composable
@@ -302,6 +486,13 @@ internal fun ForumListSkeleton(
 }
 
 @Composable
+internal fun ForumTopicSkeleton(
+    modifier: Modifier = Modifier,
+) {
+    TopicDetailSkeleton(modifier = modifier)
+}
+
+@Composable
 internal fun ForumErrorState(
     message: String,
     modifier: Modifier = Modifier,
@@ -309,19 +500,28 @@ internal fun ForumErrorState(
     actionLabel: String? = null,
     onAction: (() -> Unit)? = null,
 ) {
-    if (onRetry != null) {
-        ErrorState(
-            message = message,
-            onRetry = onRetry,
-            modifier = modifier,
-        )
-    } else {
-        EmptyState(
-            message = message,
-            actionLabel = actionLabel,
-            onAction = onAction,
-            modifier = modifier,
-        )
+    when {
+        !actionLabel.isNullOrBlank() && onAction != null -> {
+            EmptyState(
+                message = message,
+                actionLabel = actionLabel,
+                onAction = onAction,
+                modifier = modifier,
+            )
+        }
+        onRetry != null -> {
+            ErrorState(
+                message = message,
+                onRetry = onRetry,
+                modifier = modifier,
+            )
+        }
+        else -> {
+            EmptyState(
+                message = message,
+                modifier = modifier,
+            )
+        }
     }
 }
 
@@ -338,17 +538,6 @@ internal fun ForumEmptyState(
         onAction = onAction,
         modifier = modifier,
     )
-}
-
-@Composable
-internal fun ForumNoticeButton(
-    text: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    TextButton(onClick = onClick, modifier = modifier) {
-        Text(text = text, style = MaterialTheme.typography.labelLarge)
-    }
 }
 
 internal fun formatCount(count: Int): String = when {

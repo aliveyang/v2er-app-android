@@ -19,7 +19,6 @@ import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Tune
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
@@ -33,6 +32,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import me.ghui.v2er.v3.core.ui.component.V2erDivider
 import me.ghui.v2er.v4.core.forum.AuthorSummary
 import me.ghui.v2er.v4.core.forum.SiteId
 import me.ghui.v2er.v4.core.forum.UserAccount
@@ -52,19 +52,18 @@ internal fun ForumDrawer(
     onOpenFaq: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    ModalDrawerSheet(modifier = modifier.width(300.dp)) {
+    ModalDrawerSheet(modifier = modifier.width(288.dp)) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(vertical = 12.dp),
+                .padding(vertical = 8.dp),
         ) {
-            // 顶部账号卡片（回归 v3 简洁头部）
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable(onClick = onAccountClick)
-                    .padding(horizontal = 20.dp, vertical = 16.dp),
+                    .padding(horizontal = 18.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 ForumAvatar(
@@ -75,9 +74,9 @@ internal fun ForumDrawer(
                             ?: activeSiteName.ifBlank { "?" },
                         avatarUrl = account?.avatarUrl.orEmpty(),
                     ),
-                    size = 48.dp,
+                    size = 44.dp,
                 )
-                Spacer(modifier = Modifier.width(14.dp))
+                Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = account?.displayName?.ifBlank { account.username } ?: "点击登录",
@@ -91,7 +90,7 @@ internal fun ForumDrawer(
                         text = if (account != null) {
                             "$activeSiteName · @${account.username}"
                         } else {
-                            "登录 $activeSiteName 体验完整功能"
+                            activeSiteName
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -101,18 +100,13 @@ internal fun ForumDrawer(
                 }
             }
 
-            HorizontalDivider(
-                thickness = 0.5.dp,
-                color = MaterialTheme.colorScheme.outlineVariant,
-                modifier = Modifier.padding(vertical = 8.dp),
-            )
+            V2erDivider(modifier = Modifier.padding(vertical = 6.dp))
 
-            // 站点快速切换区
             Text(
                 text = "站点切换",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
+                modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp),
             )
 
             sites.forEach { option ->
@@ -154,13 +148,8 @@ internal fun ForumDrawer(
                 )
             }
 
-            HorizontalDivider(
-                thickness = 0.5.dp,
-                color = MaterialTheme.colorScheme.outlineVariant,
-                modifier = Modifier.padding(vertical = 8.dp),
-            )
+            V2erDivider(modifier = Modifier.padding(vertical = 6.dp))
 
-            // 深色模式快捷开关
             NavigationDrawerItem(
                 icon = {
                     Icon(
