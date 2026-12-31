@@ -2,9 +2,7 @@ package me.ghui.v2er.v4.navigation
 
 import kotlinx.serialization.Serializable
 import me.ghui.v2er.v3.navigation.DeepLinkParser
-import me.ghui.v2er.v3.navigation.V2erRoute
 import me.ghui.v2er.v4.core.forum.ResolvedSiteLink
-import me.ghui.v2er.v4.core.forum.SiteId
 import me.ghui.v2er.v4.core.forum.SiteRegistry
 
 /**
@@ -23,9 +21,6 @@ sealed interface V4Route {
     ) : V4Route
 
     @Serializable
-    data class Boards(val siteId: String) : V4Route
-
-    @Serializable
     data class BoardTopics(
         val siteId: String,
         val boardId: String,
@@ -37,9 +32,6 @@ sealed interface V4Route {
 
     @Serializable
     data class Member(val siteId: String, val username: String) : V4Route
-
-    @Serializable
-    data class Notifications(val siteId: String) : V4Route
 
     @Serializable
     data class WebAuth(
@@ -62,9 +54,6 @@ sealed interface V4Route {
 
     @Serializable
     data object NetworkSettings : V4Route
-
-    @Serializable
-    data object MyUploads : V4Route
 
     @Serializable
     data object Faq : V4Route
@@ -131,34 +120,5 @@ fun resolveV4IntentRoute(
         resolveV4Route(siteRegistry, candidate)?.let { return it }
     }
 
-    val parsed = DeepLinkParser.parse(trimmed, mirrorOrigin) ?: return null
-    return when (val route = parsed.route) {
-        V2erRoute.DailyHot,
-        is V2erRoute.Star,
-        is V2erRoute.CreateTopic,
-        -> V4Route.Home
-
-        is V2erRoute.Topic -> V4Route.Topic(
-            siteId = SiteId.V2EX.value,
-            topicId = route.topicId,
-        )
-
-        is V2erRoute.Node -> V4Route.BoardTopics(
-            siteId = SiteId.V2EX.value,
-            boardId = route.nodeName,
-            boardName = route.nodeName,
-        )
-
-        is V2erRoute.Member -> V4Route.Member(
-            siteId = SiteId.V2EX.value,
-            username = route.username,
-        )
-
-        is V2erRoute.WapBrowser -> V4Route.WapBrowser(
-            url = route.url,
-            title = route.title,
-        )
-
-        else -> null
-    }
+    return DeepLinkParser.parse(trimmed, mirrorOrigin)?.route
 }

@@ -2,7 +2,6 @@ package me.ghui.v2er.v4.core.network
 
 import me.ghui.v2er.v3.core.model.NetworkExitConfig
 import me.ghui.v2er.v3.core.model.ProxyType
-import me.ghui.v2er.v3.core.network.client.HttpClientFactory
 import me.ghui.v2er.v3.core.network.client.NetworkConfigProvider
 import me.ghui.v2er.v3.core.network.client.SensitiveLogRedactor
 import me.ghui.v2er.v3.core.network.client.SiteEndpoint
@@ -21,13 +20,16 @@ import okhttp3.Response
 import okhttp3.dnsoverhttps.DnsOverHttps
 import okhttp3.logging.HttpLoggingInterceptor
 import java.io.IOException
+import java.lang.ref.WeakReference
 import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.net.Proxy
 import java.net.ProxySelector
 import java.net.SocketAddress
 import java.net.URI
 import java.net.UnknownHostException
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 import javax.inject.Singleton
@@ -59,19 +61,26 @@ class SiteHttpClientFactory internal constructor(
     constructor(
         cookieStore: SiteCookieStore,
         userAgentProvider: SiteUserAgentProvider,
-    ) : this(cookieStore, userAgentProvider, null, null, null)
+    ) : this(
+        cookieStore = cookieStore,
+        userAgentProvider = userAgentProvider,
+        proxySelector = null,
+        dns = null,
+        siteNetworkConfigProvider = null,
+        sessionGeneration = cookieStore.sessionGenerationRef ?: SiteSessionGeneration(),
+    )
 
     constructor(
         cookieStore: SiteCookieStore,
         userAgentProvider: SiteUserAgentProvider,
         siteNetworkConfigProvider: SiteNetworkConfigProvider,
     ) : this(
-        cookieStore,
-        userAgentProvider,
-        null,
-        null,
-        siteNetworkConfigProvider,
-        SiteSessionGeneration(),
+        cookieStore = cookieStore,
+        userAgentProvider = userAgentProvider,
+        proxySelector = null,
+        dns = null,
+        siteNetworkConfigProvider = siteNetworkConfigProvider,
+        sessionGeneration = cookieStore.sessionGenerationRef ?: SiteSessionGeneration(),
     )
 
     private data class DohHolder(
@@ -91,7 +100,13 @@ class SiteHttpClientFactory internal constructor(
                 proxyPort == config.proxyPort
     }
 
-    private val clients = ConcurrentHashMap<String, OkHttpClient>()
+    private data class ClientKey(
+        val siteId: String,
+        val supportsMirrorRewrite: Boolean,
+    )
+
+    private val clients = ConcurrentHashMap<ClientKey, OkHttpClient>()
+    private val imageClients = CopyOnWriteArrayList<WeakReference<OkHttpClient>>()
     private val siteDohHolders = ConcurrentHashMap<String, AtomicReference<DohHolder?>>()
     private val siteDohLocks = ConcurrentHashMap<String, Any>()
 
@@ -99,12 +114,16 @@ class SiteHttpClientFactory internal constructor(
      * Cookie-less client for third-party endpoints (for example `SoV2exService`). Reuses the base
      * proxy/DNS/timeouts but never attaches a site [CookieJar] or site interceptors.
      */
-    val publicClient: OkHttpClient by lazy {
+    private val publicClientLazy: Lazy<OkHttpClient> = lazy {
+        val effectiveProxySelector = proxySelector
+            ?: siteNetworkConfigProvider?.let { createGlobalProxySelector(it) }
+        val effectiveDns = dns
+            ?: siteNetworkConfigProvider?.let { createGlobalDns(it) }
         OkHttpClient.Builder()
             .cookieJar(CookieJar.NO_COOKIES)
             .apply {
-                proxySelector?.let { proxySelector(it) }
-                dns?.let { dns(it) }
+                effectiveProxySelector?.let { proxySelector(it) }
+                effectiveDns?.let { dns(it) }
                 createLoggingInterceptor()?.let { addInterceptor(it) }
             }
             .connectTimeout(CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
@@ -117,13 +136,16 @@ class SiteHttpClientFactory internal constructor(
             .build()
     }
 
+    val publicClient: OkHttpClient
+        get() = publicClientLazy.value
+
     fun clientFor(
         siteId: SiteId,
         baseUrl: String,
         supportsMirrorRewrite: Boolean = false,
     ): OkHttpClient {
         cookieStore.registerSiteHost(siteId, baseUrl)
-        return clients.getOrPut(siteId.value) {
+        return clients.getOrPut(ClientKey(siteId.value, supportsMirrorRewrite)) {
             val userAgentInterceptor = Interceptor { chain ->
                 val original = chain.request()
                 val request = if (original.header(SiteImageInterceptor.HEADER_USER_AGENT).isNullOrBlank()) {
@@ -177,13 +199,20 @@ class SiteHttpClientFactory internal constructor(
      * Cancels all in-flight and queued requests belonging to [siteId]'s OkHttp dispatcher.
      */
     fun cancelRequestsFor(siteId: SiteId) {
-        clients[siteId.value]?.dispatcher?.cancelAll()
+        for ((key, client) in clients) {
+            if (key.siteId == siteId.value) {
+                client.dispatcher.cancelAll()
+            }
+        }
     }
 
     fun evict(siteId: SiteId) {
-        clients[siteId.value]?.let { client ->
-            runCatching { client.connectionPool.evictAll() }
+        for ((key, client) in clients) {
+            if (key.siteId == siteId.value) {
+                runCatching { client.connectionPool.evictAll() }
+            }
         }
+        evictImageClients()
         siteDohHolders[siteId.value]?.getAndSet(null)?.let { old ->
             runCatching { old.bootstrapClient.connectionPool.evictAll() }
         }
@@ -193,10 +222,29 @@ class SiteHttpClientFactory internal constructor(
         clients.values.forEach { client ->
             runCatching { client.connectionPool.evictAll() }
         }
+        if (publicClientLazy.isInitialized()) {
+            runCatching { publicClient.connectionPool.evictAll() }
+        }
+        evictImageClients()
         siteDohHolders.values.forEach { ref ->
             ref.getAndSet(null)?.let { old ->
                 runCatching { old.bootstrapClient.connectionPool.evictAll() }
             }
+        }
+    }
+
+    private fun evictImageClients() {
+        val dead = mutableListOf<WeakReference<OkHttpClient>>()
+        for (ref in imageClients) {
+            val client = ref.get()
+            if (client == null) {
+                dead += ref
+            } else {
+                runCatching { client.connectionPool.evictAll() }
+            }
+        }
+        if (dead.isNotEmpty()) {
+            imageClients.removeAll(dead.toSet())
         }
     }
 
@@ -208,25 +256,38 @@ class SiteHttpClientFactory internal constructor(
         override fun loadForRequest(url: HttpUrl): List<Cookie> {
             if (!url.isHttps) return emptyList()
             val config = provider.effectiveConfigFor(siteId)
-            val logicalUrl = SiteEndpoint.logicalUrl(url, config)
+            val fallbackHost = cookieStore.canonicalHostFor(siteId)
+            val logicalUrl = if (fallbackHost != null) {
+                SiteEndpoint.logicalUrl(url, config, fallbackHost = fallbackHost)
+            } else {
+                SiteEndpoint.logicalUrl(url, config)
+            }
             return delegate.loadForRequest(logicalUrl)
         }
 
         override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
             if (!url.isHttps) return
             val config = provider.effectiveConfigFor(siteId)
-            val logicalUrl = SiteEndpoint.logicalUrl(url, config)
-            val normalizedCookies = if (logicalUrl.host.equals(url.host, ignoreCase = true)) {
+            val fallbackHost = cookieStore.canonicalHostFor(siteId)
+            val logicalUrl = if (fallbackHost != null) {
+                SiteEndpoint.logicalUrl(url, config, fallbackHost = fallbackHost)
+            } else {
+                SiteEndpoint.logicalUrl(url, config)
+            }
+            val normalizedCookies = if (logicalUrl.host.equals(url.host, ignoreCase = true) &&
+                logicalUrl.encodedPath == url.encodedPath
+            ) {
                 cookies
             } else {
                 cookies.map { cookie ->
                     if (cookie.domain.equals(url.host, ignoreCase = true) ||
                         url.host.endsWith(".${cookie.domain}", ignoreCase = true)
                     ) {
+                        val logicalPath = SiteEndpoint.logicalCookiePath(cookie.path, config)
                         Cookie.Builder()
                             .name(cookie.name)
                             .value(cookie.value)
-                            .path(cookie.path)
+                            .path(logicalPath)
                             .apply {
                                 if (cookie.hostOnly) hostOnlyDomain(logicalUrl.host) else domain(logicalUrl.host)
                                 if (cookie.persistent) expiresAt(cookie.expiresAt)
@@ -243,12 +304,34 @@ class SiteHttpClientFactory internal constructor(
         }
     }
 
+    private fun createGlobalProxySelector(
+        provider: SiteNetworkConfigProvider,
+    ): ProxySelector = object : ProxySelector() {
+        override fun select(uri: URI?): List<Proxy> =
+            selectProxy(provider.globalConfig(), uri, getDefault())
+
+        override fun connectFailed(uri: URI?, sa: SocketAddress?, ioe: IOException?) {
+            if (!provider.globalConfig().hasValidProxy) {
+                val fallback = getDefault()
+                if (fallback != null && fallback !== this) {
+                    runCatching { fallback.connectFailed(uri, sa, ioe) }
+                }
+            }
+        }
+    }
+
+    private fun createGlobalDns(
+        provider: SiteNetworkConfigProvider,
+    ): Dns = Dns { hostname ->
+        lookupSiteDns(GLOBAL_DOH_SITE_ID, provider.globalConfig(), hostname)
+    }
+
     private fun createSiteProxySelector(
         siteId: SiteId,
         provider: SiteNetworkConfigProvider,
     ): ProxySelector = object : ProxySelector() {
         override fun select(uri: URI?): List<Proxy> =
-            HttpClientFactory.selectProxy(provider.effectiveConfigFor(siteId), uri, getDefault())
+            selectProxy(provider.effectiveConfigFor(siteId), uri, getDefault())
 
         override fun connectFailed(uri: URI?, sa: SocketAddress?, ioe: IOException?) {
             if (!provider.effectiveConfigFor(siteId).hasValidProxy) {
@@ -267,19 +350,19 @@ class SiteHttpClientFactory internal constructor(
         override fun select(uri: URI?): List<Proxy> {
             val siteId = uri?.host?.let { cookieStore.findSiteIdForHost(it) }
             if (siteId != null) {
-                return HttpClientFactory.selectProxy(
+                return selectProxy(
                     provider.effectiveConfigFor(siteId),
                     uri,
                     getDefault(),
                 )
             }
-            return fallback?.select(uri) ?: listOf(Proxy.NO_PROXY)
+            return fallback?.select(uri) ?: selectProxy(provider.globalConfig(), uri, getDefault())
         }
 
         override fun connectFailed(uri: URI?, sa: SocketAddress?, ioe: IOException?) {
             val siteId = uri?.host?.let { cookieStore.findSiteIdForHost(it) }
-            val config = siteId?.let { provider.effectiveConfigFor(it) }
-            if (config == null || !config.hasValidProxy) {
+            val config = siteId?.let { provider.effectiveConfigFor(it) } ?: provider.globalConfig()
+            if (!config.hasValidProxy) {
                 val fallbackSelector = fallback ?: getDefault()
                 if (fallbackSelector != null && fallbackSelector !== this) {
                     runCatching { fallbackSelector.connectFailed(uri, sa, ioe) }
@@ -297,11 +380,11 @@ class SiteHttpClientFactory internal constructor(
 
     private fun createHostRoutingDns(
         provider: SiteNetworkConfigProvider,
-        fallback: Dns,
+        fallback: Dns?,
     ): Dns = Dns { hostname ->
         val siteId = cookieStore.findSiteIdForHost(hostname)
         if (siteId == null) {
-            fallback.lookup(hostname)
+            fallback?.lookup(hostname) ?: lookupSiteDns(GLOBAL_DOH_SITE_ID, provider.globalConfig(), hostname)
         } else {
             lookupSiteDns(siteId, provider.effectiveConfigFor(siteId), hostname)
         }
@@ -313,7 +396,7 @@ class SiteHttpClientFactory internal constructor(
         hostname: String,
     ): List<InetAddress> {
         if (config.hasValidProxy &&
-            HttpClientFactory.normalizeProxyHost(config.proxyHost).equals(hostname, ignoreCase = true)
+            normalizeProxyHost(config.proxyHost).equals(hostname, ignoreCase = true)
         ) {
             return Dns.SYSTEM.lookup(hostname)
         }
@@ -352,7 +435,7 @@ class SiteHttpClientFactory internal constructor(
             }
             val fixedProxySelector = object : ProxySelector() {
                 override fun select(uri: URI?): List<Proxy> =
-                    HttpClientFactory.selectProxy(config, uri, getDefault())
+                    selectProxy(config, uri, getDefault())
 
                 override fun connectFailed(uri: URI?, sa: SocketAddress?, ioe: IOException?) = Unit
             }
@@ -409,13 +492,13 @@ class SiteHttpClientFactory internal constructor(
             .retryOnConnectionFailure(true)
         val provider = siteNetworkConfigProvider
         val fallbackProxySelector = proxySelector ?: baseClient?.proxySelector
-        val fallbackDns = dns ?: baseClient?.dns ?: Dns.SYSTEM
+        val fallbackDns = dns ?: baseClient?.dns
         if (provider != null) {
             builder.proxySelector(createHostRoutingProxySelector(provider, fallbackProxySelector))
             builder.dns(createHostRoutingDns(provider, fallbackDns))
         } else {
             fallbackProxySelector?.let { builder.proxySelector(it) }
-            builder.dns(fallbackDns)
+            builder.dns(fallbackDns ?: Dns.SYSTEM)
         }
         builder.addNetworkInterceptor(
             SiteImageInterceptor(
@@ -425,7 +508,10 @@ class SiteHttpClientFactory internal constructor(
             ),
         )
         createLoggingInterceptor()?.let { builder.addNetworkInterceptor(it) }
-        return builder.build()
+        val built = builder.build()
+        imageClients.removeIf { it.get() == null }
+        imageClients.add(WeakReference(built))
+        return built
     }
 
     private fun createLoggingInterceptor(): Interceptor? {
@@ -459,11 +545,11 @@ class SiteHttpClientFactory internal constructor(
             } else {
                 original
             }
-            sessionGeneration.setThreadRequestTag(tag)
+            val previousTag = sessionGeneration.pushThreadRequestTag(tag)
             val response = try {
                 chain.proceed(request)
             } finally {
-                sessionGeneration.clearThreadRequestTag()
+                sessionGeneration.restoreThreadRequestTag(previousTag)
             }
             if (tag.sessionGen != sessionGeneration.currentSessionGen(siteId)) {
                 response.close()
@@ -482,5 +568,37 @@ class SiteHttpClientFactory internal constructor(
         const val IMAGE_MAX_IDLE_CONNECTIONS = 10
         const val IMAGE_KEEP_ALIVE_MINUTES = 5L
         const val IMAGE_MAX_REQUESTS_PER_HOST = 8
+
+        private val GLOBAL_DOH_SITE_ID = SiteId("__global__")
+
+        internal fun normalizeProxyHost(rawHost: String): String {
+            val trimmed = rawHost.trim()
+            return if (trimmed.startsWith("[") && trimmed.endsWith("]") && trimmed.length > 2) {
+                trimmed.substring(1, trimmed.length - 1)
+            } else {
+                trimmed
+            }
+        }
+
+        internal fun selectProxy(
+            config: NetworkExitConfig,
+            uri: URI?,
+            fallbackSelector: ProxySelector?,
+        ): List<Proxy> {
+            if (!config.hasValidProxy) {
+                if (fallbackSelector != null) {
+                    val proxies = runCatching { fallbackSelector.select(uri) }.getOrNull()
+                    if (!proxies.isNullOrEmpty()) return proxies
+                }
+                return listOf(Proxy.NO_PROXY)
+            }
+            val type = when (config.proxyType) {
+                ProxyType.HTTP -> Proxy.Type.HTTP
+                ProxyType.SOCKS5 -> Proxy.Type.SOCKS
+            }
+            val host = normalizeProxyHost(config.proxyHost)
+            val address = InetSocketAddress.createUnresolved(host, config.proxyPort)
+            return listOf(Proxy(type, address))
+        }
     }
 }

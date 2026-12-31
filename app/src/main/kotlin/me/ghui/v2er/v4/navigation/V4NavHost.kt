@@ -35,7 +35,6 @@ import kotlinx.coroutines.withContext
 import me.ghui.v2er.v3.core.model.AppSettings
 import me.ghui.v2er.v3.core.ui.browser.ExternalLinkOpener
 import me.ghui.v2er.v3.feature.gallery.GalleryScreen
-import me.ghui.v2er.v3.feature.gallery.MyUploadsScreen
 import me.ghui.v2er.v3.feature.settings.DarkModeSettingsScreen
 import me.ghui.v2er.v3.feature.settings.FaqScreen
 import me.ghui.v2er.v3.feature.settings.NetworkSettingsScreen
@@ -48,10 +47,8 @@ import me.ghui.v2er.v4.core.forum.SiteRegistry
 import me.ghui.v2er.v4.core.network.ChallengeBridge
 import me.ghui.v2er.v4.core.network.SiteSessionGeneration
 import me.ghui.v2er.v4.feature.forum.ForumBoardTopicsScreen
-import me.ghui.v2er.v4.feature.forum.ForumBoardsScreen
 import me.ghui.v2er.v4.feature.forum.ForumFeedScreen
 import me.ghui.v2er.v4.feature.forum.ForumMemberScreen
-import me.ghui.v2er.v4.feature.forum.ForumNotificationScreen
 import me.ghui.v2er.v4.feature.forum.ForumSearchScreen
 import me.ghui.v2er.v4.feature.forum.ForumTopicScreen
 import me.ghui.v2er.v4.feature.forum.SiteWebAuthScreen
@@ -220,24 +217,17 @@ fun V4NavHost(
                     onOpenBrowser = openInBrowser,
                     onOpenMember = openMember,
                     onLoginClick = openLogin,
-                    onBoardClick = { siteId, boardId ->
-                        navController.navigate(V4Route.BoardTopics(siteId.value, boardId))
-                    },
-                )
-            }
-
-            composable<V4Route.Boards> {
-                ForumBoardsScreen(
-                    onBack = onBack,
-                    onBoardClick = { siteId, board ->
-                        safeNavigate(
-                            V4Route.BoardTopics(
-                                siteId = siteId.value,
-                                boardId = board.id,
-                                boardName = board.name,
-                            ),
-                            true,
-                        )
+                    onBoardClick = { siteId, boardId, boardName ->
+                        if (boardId.isNotBlank()) {
+                            safeNavigate(
+                                V4Route.BoardTopics(
+                                    siteId = siteId.value,
+                                    boardId = boardId,
+                                    boardName = boardName,
+                                ),
+                                true,
+                            )
+                        }
                     },
                 )
             }
@@ -269,24 +259,6 @@ fun V4NavHost(
                         safeNavigate(V4Route.Topic(siteId = siteId.value, topicId = topicId), true)
                     },
                     onOpenBrowser = openInBrowser,
-                )
-            }
-
-            composable<V4Route.Notifications> {
-                ForumNotificationScreen(
-                    onBack = onBack,
-                    onOpenTopic = { siteId, topicId, floor ->
-                        safeNavigate(
-                            V4Route.Topic(
-                                siteId = siteId.value,
-                                topicId = topicId,
-                                initialFloor = floor,
-                            ),
-                            true,
-                        )
-                    },
-                    onOpenUrl = openUrl,
-                    onLoginClick = openLogin,
                 )
             }
 
@@ -382,13 +354,6 @@ fun V4NavHost(
                 NetworkSettingsScreen(onBack = onBack)
             }
 
-            composable<V4Route.MyUploads> {
-                MyUploadsScreen(
-                    onBack = onBack,
-                    onOpenGallery = openGallery,
-                )
-            }
-
             composable<V4Route.Faq> {
                 FaqScreen(
                     onBack = onBack,
@@ -422,7 +387,7 @@ fun V4NavHost(
                         onCancel = {
                             challengeBridge.completeChallenge(challenge.id, succeeded = false)
                         },
-                        viewModel = hiltViewModel(key = "challenge-${challenge.id}"),
+                        viewModel = hiltViewModel(key = "challenge-overlay"),
                     )
                 }
             }

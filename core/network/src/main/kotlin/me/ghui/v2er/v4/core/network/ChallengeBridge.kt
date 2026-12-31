@@ -62,6 +62,12 @@ class ChallengeBridge(
         val deferred: CompletableDeferred<Boolean>
         val requestId: String
         synchronized(lock) {
+            // 在锁内复查 clearanceGen，消除并发过盾完成与新请求入队之间的 TOCTOU 窗口。
+            if (usedClearanceGen != null &&
+                usedClearanceGen < sessionGeneration.currentClearanceGen(siteId)
+            ) {
+                return true
+            }
             val existing = activeBySite[siteId.value]
             if (existing != null) {
                 deferred = existing

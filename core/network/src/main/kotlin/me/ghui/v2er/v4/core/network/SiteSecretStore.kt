@@ -48,21 +48,37 @@ class SiteSecretStore internal constructor(
     }
 
     fun getSecret(siteId: SiteId, key: String): String? = synchronized(ioLock) {
-        readSecrets(siteId)[key]
+        readSecrets(siteId, failClosedOnKeyMissing = false)[key]
     }
 
     fun putSecret(siteId: SiteId, key: String, value: String) {
         synchronized(ioLock) {
-            val updated = readSecrets(siteId).toMutableMap()
+            val updated = readSecrets(siteId, failClosedOnKeyMissing = true).toMutableMap()
             updated[key] = value
             writeSecrets(siteId, updated)
             revisionFlow.value += 1L
         }
     }
 
+    /**
+     * Atomically stores [value] only when [key] is currently absent (or blank) for [siteId].
+     * Used by read-time legacy token migration so it never clobbers a concurrently saved secret.
+     */
+    fun putSecretIfAbsent(siteId: SiteId, key: String, value: String): Boolean {
+        synchronized(ioLock) {
+            val current = readSecrets(siteId, failClosedOnKeyMissing = true)
+            if (!current[key].isNullOrBlank()) return false
+            val updated = current.toMutableMap()
+            updated[key] = value
+            writeSecrets(siteId, updated)
+            revisionFlow.value += 1L
+            return true
+        }
+    }
+
     fun removeSecret(siteId: SiteId, key: String) {
         synchronized(ioLock) {
-            val current = readSecrets(siteId)
+            val current = readSecrets(siteId, failClosedOnKeyMissing = true)
             if (current.containsKey(key)) {
                 val updated = current.toMutableMap()
                 updated.remove(key)
@@ -79,7 +95,7 @@ class SiteSecretStore internal constructor(
     fun clearSite(siteId: SiteId) {
         synchronized(ioLock) {
             preferences.edit().remove(preferenceKey(siteId)).apply()
-            guard.resetFailures()
+            guard.resetFailures(siteId.value)
             revisionFlow.value += 1L
         }
     }
@@ -90,19 +106,28 @@ class SiteSecretStore internal constructor(
         preferences.edit()
             .putString(preferenceKey(siteId), "$ENCRYPTED_PREFIX$encrypted")
             .apply()
+        guard.resetFailures(siteId.value)
     }
 
-    private fun readSecrets(siteId: SiteId): Map<String, String> {
+    private fun readSecrets(siteId: SiteId, failClosedOnKeyMissing: Boolean): Map<String, String> {
         val stored = preferences.getString(preferenceKey(siteId), null) ?: return emptyMap()
         if (!stored.startsWith(ENCRYPTED_PREFIX)) {
             // Never consume plaintext secrets; only fail-closed encrypted blobs are valid.
             return emptyMap()
         }
-        val plaintext = guard.decrypt(stored.removePrefix(ENCRYPTED_PREFIX)) ?: return emptyMap()
+        val plaintext = guard.decrypt(stored.removePrefix(ENCRYPTED_PREFIX), siteId.value)
+        if (plaintext == null) {
+            if (failClosedOnKeyMissing && guard.hasPendingKeyMissing(siteId.value)) {
+                throw EncryptedStorageUnavailableException(
+                    "Secure secret key temporarily missing; refusing to overwrite existing secrets",
+                )
+            }
+            return emptyMap()
+        }
         return runCatching {
             Json.decodeFromString(SERIALIZER, plaintext)
         }.getOrNull() ?: run {
-            guard.reportPermanentCorruption()
+            guard.reportPermanentCorruption(siteId.value)
             emptyMap()
         }
     }

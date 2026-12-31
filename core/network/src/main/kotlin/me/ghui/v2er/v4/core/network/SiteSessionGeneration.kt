@@ -78,19 +78,48 @@ class SiteSessionGeneration internal constructor(
 
     fun isInFreshClearanceGrace(siteId: SiteId): Boolean {
         val until = freshClearanceGraceUntil[siteId.value] ?: return false
-        if (clock() >= until) {
+        val now = clock()
+        if (now >= until) {
             freshClearanceGraceUntil.remove(siteId.value, until)
             return false
+        }
+        if (until - now > FRESH_CLEARANCE_GRACE_MS) {
+            freshClearanceGraceUntil.replace(siteId.value, until, now + FRESH_CLEARANCE_GRACE_MS)
         }
         return true
     }
 
     fun isInFreshClearanceGrace(): Boolean {
         val now = clock()
-        return freshClearanceGraceUntil.values.any { now < it }
+        var active = false
+        for ((key, until) in freshClearanceGraceUntil.entries) {
+            if (now >= until) {
+                freshClearanceGraceUntil.remove(key, until)
+            } else {
+                if (until - now > FRESH_CLEARANCE_GRACE_MS) {
+                    freshClearanceGraceUntil.replace(key, until, now + FRESH_CLEARANCE_GRACE_MS)
+                }
+                active = true
+            }
+        }
+        return active
     }
 
     fun currentThreadRequestTag(): RequestSessionTag? = threadRequestTag.get()
+
+    internal fun pushThreadRequestTag(tag: RequestSessionTag): RequestSessionTag? {
+        val previous = threadRequestTag.get()
+        threadRequestTag.set(tag)
+        return previous
+    }
+
+    internal fun restoreThreadRequestTag(previous: RequestSessionTag?) {
+        if (previous == null) {
+            threadRequestTag.remove()
+        } else {
+            threadRequestTag.set(previous)
+        }
+    }
 
     internal fun setThreadRequestTag(tag: RequestSessionTag) {
         threadRequestTag.set(tag)

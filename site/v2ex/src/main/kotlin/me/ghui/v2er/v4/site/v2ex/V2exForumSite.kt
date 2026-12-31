@@ -1,6 +1,11 @@
 package me.ghui.v2er.v4.site.v2ex
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import me.ghui.v2er.v3.core.model.HomeTab
 import me.ghui.v2er.v3.core.model.ThankResult
@@ -21,6 +26,8 @@ import me.ghui.v2er.v4.core.forum.BoardGroup
 import me.ghui.v2er.v4.core.forum.BoardRef
 import me.ghui.v2er.v4.core.forum.BoardSource
 import me.ghui.v2er.v4.core.forum.BookmarkSource
+import me.ghui.v2er.v4.core.forum.BoundedMapCache
+import org.jsoup.nodes.Element
 import me.ghui.v2er.v4.core.forum.ContentBlock
 import me.ghui.v2er.v4.core.forum.FeedSource
 import me.ghui.v2er.v4.core.forum.FeedTab
@@ -92,9 +99,9 @@ class V2exForumSite(
     )
 
     /** 站点私有写操作状态缓存（`once`、`tParam`、收藏状态等），不暴露到契约层。 */
-    private val actionStates = BoundedTopicCache<TopicActionState>()
-    private val opAuthors = BoundedTopicCache<String>()
-    private val replyIndexes = BoundedTopicCache<ReplyIndex>()
+    private val actionStates = BoundedMapCache<TopicActionState>()
+    private val opAuthors = BoundedMapCache<String>()
+    private val replyIndexes = BoundedMapCache<ReplyIndex>()
     private val lastKnownUnreadCount = AtomicInteger(0)
     private val lastUnreadUpdatedAtMs = AtomicLong(0L)
 
@@ -178,7 +185,8 @@ class V2exForumSite(
     private inner class V2exTopicSource : TopicSource {
 
         override suspend fun getTopicDetail(topicId: String, initialFloor: Int?): TopicDetailPage {
-            val page = perform { htmlService.fetchTopic(topicId, 1) }
+            val dom = perform { htmlService.fetchTopicDom(topicId, 1) }
+            val page = dom.page
             if (page.isLoginRedirect()) {
                 throw ForumError.AuthRequired(siteId)
             }
@@ -187,60 +195,64 @@ class V2exForumSite(
             if (raw.authorName.isNotBlank()) {
                 opAuthors[topicId] = raw.authorName
             }
-            rememberReplyIndex(topicId, page, raw.authorName)
+            rememberReplyIndex(topicId, page)
 
-            val appendices = raw.appendices.mapIndexed { idx, appendix ->
-                TopicAppendixBlock(
-                    index = appendix.index.takeIf { it > 0 } ?: (idx + 1),
-                    metaLabel = appendix.meta,
-                    blocks = HtmlContentParser.parse(appendix.contentHtml, baseUrl),
+            return withContext(Dispatchers.Default) {
+                val appendices = raw.appendices.mapIndexed { idx, appendix ->
+                    val appendixEl = dom.appendixElements.getOrNull(idx)
+                    TopicAppendixBlock(
+                        index = appendix.index.takeIf { it > 0 } ?: (idx + 1),
+                        metaLabel = appendix.meta,
+                        blocks = parseElementOrHtml(appendixEl, appendix.contentHtml),
+                    )
+                }
+                val noticeMessage = raw.problemTitle.takeIf { it.isNotBlank() }
+                    ?: raw.problemTips.joinToString("；").takeIf { it.isNotBlank() }
+                val detail = TopicDetail(
+                    siteId = siteId,
+                    id = raw.id.ifBlank { topicId },
+                    title = raw.title,
+                    author = authorFromName(raw.authorName, raw.authorAvatar),
+                    board = boardRef(raw.nodeName, raw.nodeTitle),
+                    createdLabel = raw.createdTime,
+                    viewCount = raw.viewCount.takeIf { it > 0 },
+                    replyCount = raw.replyCount,
+                    likeCount = 0,
+                    blocks = parseElementOrHtml(dom.contentElement, raw.contentHtml),
+                    appendices = appendices,
+                    interaction = TopicInteractionState(
+                        isBookmarked = page.actionState.isStarred,
+                        isLiked = page.actionState.isThanked,
+                        canReply = true,
+                        canLike = page.actionState.canSendThanks || page.actionState.once.isNotBlank(),
+                        canBookmark = true,
+                        canOpenInBrowser = true,
+                    ),
+                    webUrl = raw.topicUrl.ifBlank {
+                        "$baseUrl/t/${raw.id.ifBlank { topicId }}"
+                    },
+                    noticeMessage = noticeMessage,
+                )
+                val posts = mapRepliesParallel(page.replies, dom.replyElements, raw.authorName)
+                val nextCursor = if (page.totalPages > 1) PageCursor.PageNumber(2) else null
+                val totalFloors = raw.replyCount.takeIf { it > 0 } ?: page.replies.size
+                TopicDetailPage(
+                    detail = detail,
+                    posts = PagedResult(
+                        items = posts,
+                        nextCursor = nextCursor,
+                        totalCount = totalFloors,
+                    ),
+                    totalFloors = totalFloors,
                 )
             }
-            val noticeMessage = raw.problemTitle.takeIf { it.isNotBlank() }
-                ?: raw.problemTips.joinToString("；").takeIf { it.isNotBlank() }
-            val detail = TopicDetail(
-                siteId = siteId,
-                id = raw.id.ifBlank { topicId },
-                title = raw.title,
-                author = authorFromName(raw.authorName, raw.authorAvatar),
-                board = boardRef(raw.nodeName, raw.nodeTitle),
-                createdLabel = raw.createdTime,
-                viewCount = raw.viewCount.takeIf { it > 0 },
-                replyCount = raw.replyCount,
-                likeCount = 0,
-                blocks = HtmlContentParser.parse(raw.contentHtml, baseUrl),
-                appendices = appendices,
-                interaction = TopicInteractionState(
-                    isBookmarked = page.actionState.isStarred,
-                    isLiked = page.actionState.isThanked,
-                    canReply = true,
-                    canLike = page.actionState.canSendThanks || page.actionState.once.isNotBlank(),
-                    canBookmark = true,
-                    canOpenInBrowser = true,
-                ),
-                webUrl = raw.topicUrl.ifBlank {
-                    "$baseUrl/t/${raw.id.ifBlank { topicId }}"
-                },
-                noticeMessage = noticeMessage,
-            )
-            val posts = page.replies.map { it.toPostItem(raw.authorName) }
-            val nextCursor = if (page.totalPages > 1) PageCursor.PageNumber(2) else null
-            val totalFloors = raw.replyCount.takeIf { it > 0 } ?: page.replies.size
-            return TopicDetailPage(
-                detail = detail,
-                posts = PagedResult(
-                    items = posts,
-                    nextCursor = nextCursor,
-                    totalCount = totalFloors,
-                ),
-                totalFloors = totalFloors,
-            )
         }
 
         override suspend fun getMorePosts(topicId: String, cursor: PageCursor): PagedResult<PostItem> {
             val pageNumber = (cursor as? PageCursor.PageNumber)?.page
                 ?: throw ForumError.UnsupportedCapability(siteId, "getMorePosts cursor")
-            val page = perform { htmlService.fetchTopic(topicId, pageNumber) }
+            val dom = perform { htmlService.fetchTopicDom(topicId, pageNumber) }
+            val page = dom.page
             if (page.isLoginRedirect()) {
                 throw ForumError.AuthRequired(siteId)
             }
@@ -249,14 +261,17 @@ class V2exForumSite(
             if (opAuthor.isNotBlank()) {
                 opAuthors[topicId] = opAuthor
             }
-            rememberReplyIndex(topicId, page, opAuthor)
+            rememberReplyIndex(topicId, page)
             val nextCursor = if (pageNumber < page.totalPages) {
                 PageCursor.PageNumber(pageNumber + 1)
             } else {
                 null
             }
+            val items = withContext(Dispatchers.Default) {
+                mapRepliesParallel(page.replies, dom.replyElements, opAuthor)
+            }
             return PagedResult(
-                items = page.replies.map { it.toPostItem(opAuthor) },
+                items = items,
                 nextCursor = nextCursor,
                 totalCount = page.detail.replyCount.takeIf { it > 0 },
             )
@@ -281,7 +296,7 @@ class V2exForumSite(
                     if (opAuthor.isNotBlank()) {
                         opAuthors[draft.topicId] = opAuthor
                     }
-                    rememberReplyIndex(draft.topicId, page, opAuthor)
+                    rememberReplyIndex(draft.topicId, page)
                     page.replies.lastOrNull()?.let { return@performWithOnceRetry it.toPostItem(opAuthor) }
                     val nextFloor = (page.replies.maxOfOrNull { it.floor } ?: 0) + 1
                     PostItem(
@@ -325,34 +340,37 @@ class V2exForumSite(
             }
 
         override suspend fun likeTopic(topicId: String): ActionFeedback =
-            writeAction("thank:topic:$topicId") {
-                performWithOnceRetry(topicId) { state ->
-                    val outcome = htmlService.thankTopicOutcome(topicId, state.once)
-                    if (outcome.result.success) {
-                        applyThankOutcome(topicId, outcome, markThanked = true)
-                        return@performWithOnceRetry ActionFeedback(success = true, message = "已感谢")
-                    }
-                    if (isOnceInvalidMessage(outcome.result.message)) {
-                        throw OnceInvalidMessageException(outcome.result.message)
-                    }
-                    toFeedback(outcome.result, "已感谢")
-                }
-            }
+            thankTarget(
+                actionKey = "thank:topic:$topicId",
+                topicId = topicId,
+                markThanked = true,
+            ) { once -> htmlService.thankTopicOutcome(topicId, once) }
 
         override suspend fun likePost(topicId: String, postId: String): ActionFeedback =
-            writeAction("thank:post:$topicId:$postId") {
-                performWithOnceRetry(topicId) { state ->
-                    val outcome = htmlService.thankReplyOutcome(postId, state.once)
-                    if (outcome.result.success) {
-                        applyThankOutcome(topicId, outcome, markThanked = false)
-                        return@performWithOnceRetry ActionFeedback(success = true, message = "已感谢")
-                    }
-                    if (isOnceInvalidMessage(outcome.result.message)) {
-                        throw OnceInvalidMessageException(outcome.result.message)
-                    }
-                    toFeedback(outcome.result, "已感谢")
+            thankTarget(
+                actionKey = "thank:post:$topicId:$postId",
+                topicId = topicId,
+                markThanked = false,
+            ) { once -> htmlService.thankReplyOutcome(postId, once) }
+
+        private suspend fun thankTarget(
+            actionKey: String,
+            topicId: String,
+            markThanked: Boolean,
+            request: suspend (once: String) -> ThankOutcome,
+        ): ActionFeedback = writeAction(actionKey) {
+            performWithOnceRetry(topicId) { state ->
+                val outcome = request(state.once)
+                if (outcome.result.success) {
+                    applyThankOutcome(topicId, outcome, markThanked = markThanked)
+                    return@performWithOnceRetry ActionFeedback(success = true, message = "已感谢")
                 }
+                if (isOnceInvalidMessage(outcome.result.message)) {
+                    throw OnceInvalidMessageException(outcome.result.message)
+                }
+                toFailureFeedback(outcome.result)
             }
+        }
     }
 
     // ---------------------------------------------------------------------
@@ -625,7 +643,7 @@ class V2exForumSite(
         if (page.detail.authorName.isNotBlank()) {
             opAuthors[topicId] = page.detail.authorName
         }
-        rememberReplyIndex(topicId, page, page.detail.authorName)
+        rememberReplyIndex(topicId, page)
         val state = page.actionState
         if (state.once.isBlank()) {
             throw ForumError.AuthRequired(siteId)
@@ -633,7 +651,7 @@ class V2exForumSite(
         return state
     }
 
-    private fun rememberReplyIndex(topicId: String, page: TopicPage, opAuthorFallback: String) {
+    private fun rememberReplyIndex(topicId: String, page: TopicPage) {
         val index = replyIndexes.computeIfAbsent(topicId) { ReplyIndex() }
         for (reply in page.replies) {
             if (reply.authorName.isNotBlank()) {
@@ -665,10 +683,7 @@ class V2exForumSite(
         val merged = if (previous == null) {
             incoming
         } else {
-            incoming.copy(
-                once = incoming.once,
-                tParam = incoming.tParam.ifBlank { previous.tParam },
-            )
+            incoming.copy(tParam = incoming.tParam.ifBlank { previous.tParam })
         }
         actionStates[topicId] = merged
     }
@@ -693,10 +708,7 @@ class V2exForumSite(
             content.contains("/2fa")
     }
 
-    private fun toFeedback(result: ThankResult, successMessage: String): ActionFeedback {
-        if (result.success) {
-            return ActionFeedback(success = true, message = successMessage)
-        }
+    private fun toFailureFeedback(result: ThankResult): ActionFeedback {
         val code = HTTP_CODE_REGEX.find(result.message)?.groupValues?.getOrNull(1)?.toIntOrNull()
         if (code == 401 || code == 403) {
             throw ForumError.AuthRequired(siteId)
@@ -725,7 +737,34 @@ class V2exForumSite(
     // Mapping helpers
     // ---------------------------------------------------------------------
 
-    private fun TopicReply.toPostItem(opAuthor: String): PostItem {
+    private fun parseElementOrHtml(element: Element?, html: String): List<ContentBlock> =
+        if (element != null) {
+            HtmlContentParser.parseElement(element, baseUrl)
+        } else {
+            HtmlContentParser.parse(html, baseUrl)
+        }
+
+    private suspend fun mapRepliesParallel(
+        replies: List<TopicReply>,
+        elements: List<Element?>,
+        opAuthor: String,
+    ): List<PostItem> {
+        if (replies.size <= PARALLEL_PARSE_THRESHOLD) {
+            return replies.mapIndexed { idx, reply ->
+                reply.toPostItem(opAuthor, elements.getOrNull(idx))
+            }
+        }
+        val chunkSize = (replies.size + 3) / 4
+        return coroutineScope {
+            replies.indices.chunked(chunkSize).map { range ->
+                async(Dispatchers.Default) {
+                    range.map { idx -> replies[idx].toPostItem(opAuthor, elements.getOrNull(idx)) }
+                }
+            }.awaitAll().flatten()
+        }
+    }
+
+    private fun TopicReply.toPostItem(opAuthor: String, contentElement: Element? = null): PostItem {
         val name = authorName.ifBlank { UNKNOWN_USERNAME }
         return PostItem(
             id = id,
@@ -737,7 +776,7 @@ class V2exForumSite(
                 avatarUrl = authorAvatar,
             ),
             createdLabel = time,
-            blocks = HtmlContentParser.parse(contentHtml, baseUrl),
+            blocks = parseElementOrHtml(contentElement, contentHtml),
             isOp = authorName.isNotBlank() &&
                 opAuthor.isNotBlank() &&
                 authorName.equals(opAuthor, ignoreCase = true),
@@ -1007,39 +1046,14 @@ class V2exForumSite(
             }
             else -> ForumError.NetworkFailure(
                 siteId,
-                "网络请求失败: ${message.ifBlank { e.javaClass.simpleName }}",
+                "网络请求失败，请检查网络连接",
                 e,
             )
         }
     }
 
-    private fun parseRetryAfterSeconds(headers: Map<String, String>): Long? {
-        val retryAfter = headers.entries
-            .firstOrNull { it.key.equals("retry-after", ignoreCase = true) }
-            ?.value
-        parseRetryAfterValue(retryAfter)?.let { return it }
-        val rateLimitReset = headers.entries
-            .firstOrNull { it.key.equals("x-ratelimit-reset", ignoreCase = true) }
-            ?.value
-        return parseRetryAfterValue(rateLimitReset)
-    }
-
-    private fun parseRetryAfterValue(raw: String?): Long? {
-        val trimmed = raw?.trim().orEmpty()
-        if (trimmed.isEmpty()) return null
-        trimmed.toLongOrNull()?.let { seconds ->
-            return seconds.takeIf { it >= 0L }
-        }
-        return runCatching {
-            java.time.ZonedDateTime.parse(
-                trimmed,
-                java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME,
-            ).toInstant().toEpochMilli()
-        }.getOrNull()?.let { targetMs ->
-            val seconds = (targetMs - System.currentTimeMillis()) / 1_000L
-            seconds.takeIf { it > 0L }
-        }
-    }
+    private fun parseRetryAfterSeconds(headers: Map<String, String>): Long? =
+        SiteTrafficGate.parseRetryAfterSeconds(headers)
 
     private fun parseRetryAfterSecondsFromMessage(message: String): Long? {
         RETRY_AFTER_MESSAGE_REGEX.find(message)?.groupValues?.getOrNull(1)?.toLongOrNull()
@@ -1056,6 +1070,7 @@ class V2exForumSite(
         const val ACTION_FAILED_MESSAGE = "操作失败"
         const val MAX_SERVER_MESSAGE_LENGTH = 120
         const val UNREAD_CACHE_COOLDOWN_MS = 300_000L
+        const val PARALLEL_PARSE_THRESHOLD = 24
 
         val SUPPORTED_LINK_HOSTS = setOf(
             "v2ex.com",
@@ -1082,49 +1097,4 @@ class V2exForumSite(
 private class ReplyIndex {
     val authors = ConcurrentHashMap<Int, String>()
     val floorsByPostId = ConcurrentHashMap<String, Int>()
-}
-
-/**
- * 按话题键有界缓存（默认最多 128 个话题，超出时按最旧插入顺序淘汰）。
- */
-private class BoundedTopicCache<V>(private val maxEntries: Int = 128) {
-    private val entries = LinkedHashMap<String, V>()
-
-    operator fun get(key: String): V? = synchronized(this) { entries[key] }
-
-    operator fun set(key: String, value: V) {
-        synchronized(this) {
-            entries[key] = value
-            trim()
-        }
-    }
-
-    fun remove(key: String): V? = synchronized(this) { entries.remove(key) }
-
-    fun clear() {
-        synchronized(this) { entries.clear() }
-    }
-
-    fun computeIfAbsent(key: String, factory: () -> V): V = synchronized(this) {
-        entries[key] ?: factory().also { created ->
-            entries[key] = created
-            trim()
-        }
-    }
-
-    fun computeIfPresent(key: String, remapping: (String, V) -> V): V? = synchronized(this) {
-        val existing = entries[key] ?: return@synchronized null
-        val updated = remapping(key, existing)
-        entries[key] = updated
-        updated
-    }
-
-    private fun trim() {
-        while (entries.size > maxEntries) {
-            val iterator = entries.entries.iterator()
-            if (!iterator.hasNext()) break
-            iterator.next()
-            iterator.remove()
-        }
-    }
 }

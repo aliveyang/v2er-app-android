@@ -46,6 +46,7 @@ class SiteSessionCoordinator(
 
     suspend fun refreshAccount(siteId: SiteId): UserAccount? {
         val site = siteRegistry.find(siteId) ?: return null
+        val genBefore = sessionGeneration?.currentSessionGen(siteId)
         val previous = preferencesStore.observeAccount(siteId).first()
         val fetched = try {
             site.auth.fetchCurrentAccount()
@@ -55,12 +56,16 @@ class SiteSessionCoordinator(
             // 网络异常时保留原有账号缓存。
             return null
         }
+        // 请求期间若发生登出/切号导致 sessionGen 推进，丢弃过时结果，防止已登出账号复活。
+        if (genBefore != null && sessionGeneration?.currentSessionGen(siteId) != genBefore) {
+            return null
+        }
         if (fetched == null) {
-            // 服务端正常返回未登录/会话过期：清理过期账号缓存并让旧会话请求与缓存失效。
-            preferencesStore.clearAccount(siteId)
+            // 服务端正常返回未登录/会话过期：先推进代际并失效缓存，再清理账号缓存，防止观察者抢用旧 epoch。
             if (previous != null) {
                 notifySessionChanged(siteId)
             }
+            preferencesStore.clearAccount(siteId)
             return null
         }
         val normalized = fetched.copy(siteId = siteId)
@@ -69,11 +74,9 @@ class SiteSessionCoordinator(
             previous.userId != normalized.userId
         if (sessionChanged) {
             sessionGeneration?.advanceSessionGen(siteId)
-        }
-        preferencesStore.saveAccount(normalized)
-        if (sessionChanged) {
             cacheCoordinator?.onSessionChanged(siteId)
         }
+        preferencesStore.saveAccount(normalized)
         return normalized
     }
 
@@ -91,13 +94,15 @@ class SiteSessionCoordinator(
         } catch (_: Throwable) {
         }
         val site = siteRegistry.find(siteId)
+        var siteLogoutFailed = false
         try {
             site?.auth?.logout()
         } catch (c: CancellationException) {
             throw c
         } catch (_: Throwable) {
+            siteLogoutFailed = true
         }
-        if (site == null) {
+        if (site == null || siteLogoutFailed) {
             try {
                 cookieStore.clearSite(siteId)
             } catch (c: CancellationException) {
@@ -105,8 +110,8 @@ class SiteSessionCoordinator(
             } catch (_: Throwable) {
             }
         }
-        preferencesStore.clearAccount(siteId)
         cacheCoordinator?.onSessionChanged(siteId)
+        preferencesStore.clearAccount(siteId)
     }
 
     private suspend fun notifySessionChanged(siteId: SiteId) {

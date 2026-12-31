@@ -18,23 +18,47 @@ class MultiSiteInFlightDeduplicator(
     private val epochManager: MultiSiteCacheEpochManager? = null,
 ) {
 
-    private val inFlight = ConcurrentHashMap<String, CompletableDeferred<Any?>>()
+    private data class DedupKey(
+        val siteId: String,
+        val epoch: Long,
+        val key: String,
+    )
+
+    private val inFlight = ConcurrentHashMap<DedupKey, CompletableDeferred<Any?>>()
 
     suspend fun <T> execute(
         siteId: SiteId,
         key: String,
         block: suspend () -> T,
-    ): T = execute(siteId, epochManager?.currentEpoch(siteId) ?: 0L, key, block)
+    ): T = executeInternal(
+        siteId = siteId,
+        fixedEpoch = null,
+        key = key,
+        block = block,
+    )
 
-    @Suppress("UNCHECKED_CAST")
     suspend fun <T> execute(
         siteId: SiteId,
         epoch: Long,
         key: String,
         block: suspend () -> T,
+    ): T = executeInternal(
+        siteId = siteId,
+        fixedEpoch = epoch,
+        key = key,
+        block = block,
+    )
+
+    @Suppress("UNCHECKED_CAST")
+    private suspend fun <T> executeInternal(
+        siteId: SiteId,
+        fixedEpoch: Long?,
+        key: String,
+        block: suspend () -> T,
     ): T {
-        val fullKey = "${siteId.value}:$epoch:$key"
         while (true) {
+            val effectiveEpoch = fixedEpoch ?: epochManager?.currentEpoch(siteId) ?: 0L
+            val fullKey = DedupKey(siteId.value, effectiveEpoch, key)
             val existing = inFlight[fullKey]
             if (existing != null) {
                 try {
@@ -50,6 +74,8 @@ class MultiSiteInFlightDeduplicator(
             if (inFlight.putIfAbsent(fullKey, created) == null) {
                 try {
                     val result = block()
+                    // 先从 inFlight 移除再 complete，防止完成后到达的新调用拿到已结束的旧结果。
+                    inFlight.remove(fullKey, created)
                     created.complete(result)
                     return result
                 } catch (t: Throwable) {

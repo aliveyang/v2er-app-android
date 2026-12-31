@@ -2,7 +2,7 @@ package me.ghui.v2er.v3.core.network.client
 
 import me.ghui.v2er.v3.core.model.NetworkExitConfig
 import me.ghui.v2er.v3.core.model.ProxyType
-import okhttp3.Cookie
+import me.ghui.v2er.v4.core.network.SiteHttpClientFactory
 import okhttp3.FormBody
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
@@ -214,62 +214,18 @@ class SiteRequestInterceptorTest {
     }
 
     @Test
-    fun v2erCookieJar_mirrorsAndClearsMirrorCookies() {
-        val bridge = FakeWebViewCookieBridge()
-        var currentConfig = NetworkExitConfig(mirrorOrigin = "https://mirror.example.com")
-        val jar = V2erCookieJar(
-            configProvider = { currentConfig },
-            webViewBridge = bridge,
-        )
-
-        val official = "https://www.v2ex.com/".toHttpUrl()
-        val loginCookie = Cookie.Builder()
-            .name("A2")
-            .value("session_val")
-            .domain("www.v2ex.com")
-            .path("/")
-            .secure()
-            .httpOnly()
-            .build()
-        jar.saveFromResponse(official, listOf(loginCookie))
-        assertTrue(jar.hasLoginCookies())
-
-        jar.mirrorLoginCookiesTo("https://mirror.example.com")
-        val mirrored = jar.loadForRequest("https://mirror.example.com/t/1".toHttpUrl())
-        assertTrue(mirrored.any { it.name == "A2" && it.value == "session_val" })
-
-        jar.clearMirrorCookies("https://mirror.example.com")
-        val afterClear = jar.loadForRequest("https://mirror.example.com/t/1".toHttpUrl())
-        assertTrue(afterClear.none { it.name == "A2" && it.value == "session_val" })
-    }
-
-    @Test
-    fun httpClientFactory_supportsIpv6ProxyLiterals() {
+    fun siteHttpClientFactory_supportsIpv6ProxyLiterals() {
         val config = NetworkExitConfig(
             proxyEnabled = true,
             proxyType = ProxyType.SOCKS5,
             proxyHost = "[::1]",
             proxyPort = 1080,
         )
-        val proxies = HttpClientFactory.selectProxy(config, URI.create("https://www.v2ex.com"), null)
+        val proxies = SiteHttpClientFactory.selectProxy(config, URI.create("https://www.v2ex.com"), null)
         assertEquals(1, proxies.size)
         assertEquals(Proxy.Type.SOCKS, proxies[0].type())
         val addr = proxies[0].address() as InetSocketAddress
         assertEquals("::1", addr.hostString)
         assertEquals(1080, addr.port)
-    }
-
-    private class FakeWebViewCookieBridge : WebViewCookieBridge {
-        private val map = mutableMapOf<String, MutableList<String>>()
-        override fun getCookie(url: String): String? = map[url]?.joinToString("; ")
-        override fun setCookie(url: String, cookieHeader: String) {
-            if (cookieHeader.contains("Max-Age=0")) {
-                map.remove(url)
-            } else {
-                map.getOrPut(url) { mutableListOf() }.add(cookieHeader.substringBefore(';'))
-            }
-        }
-        override fun removeAllCookies() = map.clear()
-        override fun flush() = Unit
     }
 }

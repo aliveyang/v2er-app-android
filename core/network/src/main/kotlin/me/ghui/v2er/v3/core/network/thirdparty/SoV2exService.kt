@@ -5,7 +5,6 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import me.ghui.v2er.v3.core.model.SoV2exHit
 import me.ghui.v2er.v3.core.model.SoV2exSearchResult
-import me.ghui.v2er.v3.core.network.client.ApiClient
 import me.ghui.v2er.v3.core.network.client.awaitBodyString
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient

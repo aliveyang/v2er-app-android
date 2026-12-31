@@ -84,11 +84,3 @@ internal suspend fun Call.awaitStatusAndBody(): Triple<Boolean, Int, String> {
         }
     }
 }
-
-internal suspend fun Call.awaitIsSuccessful(): Boolean {
-    return awaitResponse().use { res ->
-        withContext(Dispatchers.IO) {
-            res.isSuccessful
-        }
-    }
-}

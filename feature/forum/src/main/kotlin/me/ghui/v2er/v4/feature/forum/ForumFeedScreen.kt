@@ -431,6 +431,7 @@ fun ForumFeedScreen(
                                 site = state.activeSite,
                                 account = state.account,
                                 supportsMembers = state.supportsMembers,
+                                isLoggingOut = state.isLoggingOut,
                                 topContentPadding = headerHeightDp,
                                 bottomContentPadding = bottomContentInset,
                                 onLoginClick = onLoginClick,

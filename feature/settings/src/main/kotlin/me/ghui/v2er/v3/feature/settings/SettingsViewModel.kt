@@ -15,7 +15,6 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import me.ghui.v2er.v3.core.data.repository.FeedRepository
 import me.ghui.v2er.v3.core.data.repository.SettingsRepository
 import me.ghui.v2er.v3.core.model.AppSettings
 import me.ghui.v2er.v3.core.model.FontScale
@@ -28,10 +27,12 @@ import me.ghui.v2er.v4.core.data.SiteConfig
 import me.ghui.v2er.v4.core.data.SiteNetworkMode
 import me.ghui.v2er.v4.core.data.StartupSiteMode
 import me.ghui.v2er.v4.core.data.StartupSitePolicy
+import me.ghui.v2er.v4.core.data.cache.MultiSiteCacheCoordinator
 import me.ghui.v2er.v4.core.forum.SiteId
 import me.ghui.v2er.v4.core.forum.SiteRegistry
 import me.ghui.v2er.v4.core.forum.UserAccount
 import java.io.File
+import java.util.Locale
 import javax.inject.Inject
 
 data class SiteSettingsSummaryItem(
@@ -92,7 +93,7 @@ data class SettingsUiState(
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
     private val settingsRepository: SettingsRepository,
-    private val feedRepository: FeedRepository,
+    private val cacheCoordinator: MultiSiteCacheCoordinator,
     private val siteRegistry: SiteRegistry,
     private val preferencesStore: MultiSitePreferencesStore,
 ) : ViewModel() {
@@ -166,7 +167,12 @@ class SettingsViewModel @Inject constructor(
                     loader.diskCache?.clear()
                 }
                 runCatching {
-                    feedRepository.clearCache()
+                    cacheCoordinator.feedCache.clear()
+                    cacheCoordinator.topicCache.clear()
+                    siteIds.forEach { id ->
+                        cacheCoordinator.epochManager.advance(id)
+                        cacheCoordinator.diskCache.clearSessionSnapshots(id)
+                    }
                 }
                 runCatching {
                     File(appContext.cacheDir, "shared_images").deleteRecursively()
@@ -233,7 +239,7 @@ internal fun formatCacheSize(bytes: Long): String {
     if (bytes <= 0L) return "0 B"
     if (bytes < 1024L) return "$bytes B"
     val kb = bytes / 1024.0
-    if (kb < 1024.0) return String.format("%.1f KB", kb)
+    if (kb < 1024.0) return String.format(Locale.US, "%.1f KB", kb)
     val mb = kb / 1024.0
-    return String.format("%.2f MB", mb)
+    return String.format(Locale.US, "%.2f MB", mb)
 }

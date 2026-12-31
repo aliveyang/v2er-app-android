@@ -9,6 +9,8 @@ import me.ghui.v2er.v4.core.forum.SiteId
  */
 fun interface SiteNetworkConfigProvider {
     fun effectiveConfigFor(siteId: SiteId): NetworkExitConfig
+
+    fun globalConfig(): NetworkExitConfig = NetworkExitConfig()
 }
 
 object DefaultSiteNetworkConfigProvider : SiteNetworkConfigProvider {

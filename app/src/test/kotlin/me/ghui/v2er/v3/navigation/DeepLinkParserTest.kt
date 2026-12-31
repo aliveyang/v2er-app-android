@@ -1,5 +1,7 @@
 package me.ghui.v2er.v3.navigation
 
+import me.ghui.v2er.v4.core.forum.SiteId
+import me.ghui.v2er.v4.navigation.V4Route
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -11,7 +13,7 @@ class DeepLinkParserTest {
         val result = DeepLinkParser.parse("v2er://me.ghui.v2er.v3/daily_hot")
         assertEquals(
             ParsedDeepLink(
-                route = V2erRoute.DailyHot,
+                route = V4Route.Home,
                 shortcutId = DeepLinkParser.SHORTCUT_ID_DAILY_HOT,
             ),
             result,
@@ -23,7 +25,7 @@ class DeepLinkParserTest {
         val result = DeepLinkParser.parse("v2er://me.ghui.v2er.v3/my_star")
         assertEquals(
             ParsedDeepLink(
-                route = V2erRoute.Star(initialTab = 0),
+                route = V4Route.Home,
                 shortcutId = DeepLinkParser.SHORTCUT_ID_MY_STAR,
             ),
             result,
@@ -35,7 +37,7 @@ class DeepLinkParserTest {
         val result = DeepLinkParser.parse("v2er://me.ghui.v2er.v3/create_topic")
         assertEquals(
             ParsedDeepLink(
-                route = V2erRoute.CreateTopic(initialNodeName = null),
+                route = V4Route.Home,
                 shortcutId = DeepLinkParser.SHORTCUT_ID_NEW_POST,
             ),
             result,
@@ -46,21 +48,21 @@ class DeepLinkParserTest {
     fun `parses shortcuts with v4 application host`() {
         assertEquals(
             ParsedDeepLink(
-                route = V2erRoute.DailyHot,
+                route = V4Route.Home,
                 shortcutId = DeepLinkParser.SHORTCUT_ID_DAILY_HOT,
             ),
             DeepLinkParser.parse("v2er://me.ghui.v2er.v4/daily_hot"),
         )
         assertEquals(
             ParsedDeepLink(
-                route = V2erRoute.Star(initialTab = 0),
+                route = V4Route.Home,
                 shortcutId = DeepLinkParser.SHORTCUT_ID_MY_STAR,
             ),
             DeepLinkParser.parse("v2er://me.ghui.v2er.v4/my_star"),
         )
         assertEquals(
             ParsedDeepLink(
-                route = V2erRoute.CreateTopic(initialNodeName = null),
+                route = V4Route.Home,
                 shortcutId = DeepLinkParser.SHORTCUT_ID_NEW_POST,
             ),
             DeepLinkParser.parse("v2er://me.ghui.v2er.v4/create_topic"),
@@ -77,31 +79,49 @@ class DeepLinkParserTest {
     @Test
     fun `parses v2ex topic links across schemes and fragments`() {
         assertEquals(
-            ParsedDeepLink(route = V2erRoute.Topic(topicId = "1054321")),
+            ParsedDeepLink(route = V4Route.Topic(siteId = SiteId.V2EX.value, topicId = "1054321")),
             DeepLinkParser.parse("https://www.v2ex.com/t/1054321#reply42"),
         )
         assertEquals(
-            ParsedDeepLink(route = V2erRoute.Topic(topicId = "987654")),
+            ParsedDeepLink(route = V4Route.Topic(siteId = SiteId.V2EX.value, topicId = "987654")),
             DeepLinkParser.parse("http://v2ex.com/t/987654?p=2"),
         )
         assertEquals(
-            ParsedDeepLink(route = V2erRoute.Topic(topicId = "12345")),
+            ParsedDeepLink(route = V4Route.Topic(siteId = SiteId.V2EX.value, topicId = "12345")),
             DeepLinkParser.parse("/t/12345#reply1"),
         )
     }
 
     @Test
-    fun `parses v2ex node links with and without page query`() {
+    fun `parses v2ex node links`() {
         assertEquals(
-            ParsedDeepLink(route = V2erRoute.Node(nodeName = "android", initialPage = 1)),
+            ParsedDeepLink(
+                route = V4Route.BoardTopics(
+                    siteId = SiteId.V2EX.value,
+                    boardId = "android",
+                    boardName = "android",
+                ),
+            ),
             DeepLinkParser.parse("https://v2ex.com/go/android"),
         )
         assertEquals(
-            ParsedDeepLink(route = V2erRoute.Node(nodeName = "programmer", initialPage = 3)),
+            ParsedDeepLink(
+                route = V4Route.BoardTopics(
+                    siteId = SiteId.V2EX.value,
+                    boardId = "programmer",
+                    boardName = "programmer",
+                ),
+            ),
             DeepLinkParser.parse("https://www.v2ex.com/go/programmer?p=3"),
         )
         assertEquals(
-            ParsedDeepLink(route = V2erRoute.Node(nodeName = "kotlin", initialPage = 1)),
+            ParsedDeepLink(
+                route = V4Route.BoardTopics(
+                    siteId = SiteId.V2EX.value,
+                    boardId = "kotlin",
+                    boardName = "kotlin",
+                ),
+            ),
             DeepLinkParser.parse("https://www.v2ex.com/go/kotlin?p=0"),
         )
     }
@@ -109,11 +129,11 @@ class DeepLinkParserTest {
     @Test
     fun `parses v2ex member links`() {
         assertEquals(
-            ParsedDeepLink(route = V2erRoute.Member(username = "livid")),
+            ParsedDeepLink(route = V4Route.Member(siteId = SiteId.V2EX.value, username = "livid")),
             DeepLinkParser.parse("https://www.v2ex.com/member/livid"),
         )
         assertEquals(
-            ParsedDeepLink(route = V2erRoute.Member(username = "ghui")),
+            ParsedDeepLink(route = V4Route.Member(siteId = SiteId.V2EX.value, username = "ghui")),
             DeepLinkParser.parse("http://v2ex.com/member/ghui/topics"),
         )
     }
@@ -122,7 +142,7 @@ class DeepLinkParserTest {
     fun `routes other trusted v2ex https paths to WapBrowser`() {
         val url = "https://www.v2ex.com/mission/daily"
         assertEquals(
-            ParsedDeepLink(route = V2erRoute.WapBrowser(url = url)),
+            ParsedDeepLink(route = V4Route.WapBrowser(url = url)),
             DeepLinkParser.parse(url),
         )
     }
@@ -131,11 +151,11 @@ class DeepLinkParserTest {
     fun `supports configured https mirror origin`() {
         val mirror = "https://v2.mirror.example.com"
         assertEquals(
-            ParsedDeepLink(route = V2erRoute.Topic(topicId = "666888")),
+            ParsedDeepLink(route = V4Route.Topic(siteId = SiteId.V2EX.value, topicId = "666888")),
             DeepLinkParser.parse("https://v2.mirror.example.com/t/666888", mirrorOrigin = mirror),
         )
         assertEquals(
-            ParsedDeepLink(route = V2erRoute.WapBrowser(url = "https://v2.mirror.example.com/about")),
+            ParsedDeepLink(route = V4Route.WapBrowser(url = "https://v2.mirror.example.com/about")),
             DeepLinkParser.parse("https://v2.mirror.example.com/about", mirrorOrigin = mirror),
         )
     }

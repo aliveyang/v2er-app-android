@@ -53,23 +53,6 @@ data class NewsPage(
 )
 
 @Serializable
-data class XnaItem(
-    val title: String,
-    val link: String,
-    val avatar: String = "",
-    val source: String = "",
-    val author: String = "",
-    val time: String = "",
-)
-
-@Serializable
-data class XnaPage(
-    val items: List<XnaItem> = emptyList(),
-    val page: Int = 1,
-    val hasMore: Boolean = false,
-)
-
-@Serializable
 data class NodeNavItem(
     val name: String,
     val title: String,
@@ -80,30 +63,4 @@ data class NodeNavItem(
 data class NodeNavGroup(
     val category: String,
     val nodes: List<NodeNavItem> = emptyList(),
-)
-
-@Serializable
-data class DailyHotItem(
-    val id: String,
-    val title: String,
-    val url: String = "",
-    val content: String = "",
-    val replyCount: Int = 0,
-    val createdEpochSeconds: Long = 0L,
-    val authorId: String = "",
-    val authorName: String = "",
-    val authorAvatar: String = "",
-    val nodeId: String = "",
-    val nodeName: String = "",
-    val nodeTitle: String = "",
-    val nodeAvatar: String = "",
-)
-
-@Serializable
-data class StarredNodeItem(
-    val name: String,
-    val title: String,
-    val avatar: String = "",
-    val topicCount: Int = 0,
-    val link: String = "",
 )

@@ -65,6 +65,13 @@ class SiteNetworkConfigSnapshotProvider @Inject constructor(
         }
     }
 
+    override fun globalConfig(): NetworkExitConfig {
+        if (!hydrated.get()) {
+            runCatching { hydrationLatch.await(2L, TimeUnit.SECONDS) }
+        }
+        return globalSnapshot.get()
+    }
+
     override fun effectiveConfigFor(siteId: SiteId): NetworkExitConfig {
         if (!hydrated.get()) {
             runCatching { hydrationLatch.await(2L, TimeUnit.SECONDS) }

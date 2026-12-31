@@ -14,6 +14,7 @@ import kotlinx.coroutines.launch
 import me.ghui.v2er.v3.core.model.suspendRunCatching
 import me.ghui.v2er.v4.core.data.MultiSitePreferencesStore
 import me.ghui.v2er.v4.core.data.cache.MultiSiteCacheCoordinator
+import me.ghui.v2er.v4.core.forum.ActionFeedback
 import me.ghui.v2er.v4.core.forum.PageCursor
 import me.ghui.v2er.v4.core.forum.PostItem
 import me.ghui.v2er.v4.core.forum.ReplyDraft
@@ -22,6 +23,7 @@ import me.ghui.v2er.v4.core.forum.SiteId
 import me.ghui.v2er.v4.core.forum.SiteRegistry
 import me.ghui.v2er.v4.core.forum.TopicDetail
 import me.ghui.v2er.v4.core.forum.TopicDetailPage
+import me.ghui.v2er.v4.core.forum.UserAccount
 import me.ghui.v2er.v4.core.network.ChallengeBridge
 import me.ghui.v2er.v4.core.network.SiteSessionGeneration
 import javax.inject.Inject
@@ -29,8 +31,11 @@ import javax.inject.Inject
 /**
  * 全原生话题详情 ViewModel：加载主帖与楼层、页码/楼层切片分页、收藏、点赞与回复。
  *
- * 首次加载（非指定楼层）接入 SWR：fresh 缓存直接渲染 0 网络请求；stale/磁盘快照先渲染再
- * 后台静默刷新；回复/收藏/点赞成功后通过 [MultiSiteCacheCoordinator] 失效相关缓存。
+ * - 首次加载（非指定楼层）采用并行 SWR：fresh 缓存 0 网络请求；stale/磁盘快照与网络回源并行执行；
+ * - 任何用户写操作（收藏/点赞/回复/翻页）都会递增 [mutationVersion] 并取消进行中的后台 SWR 刷新，
+ *   防止迟到的旧首屏响应覆盖用户操作结果；
+ * - 收藏/主帖点赞/回帖点赞各自持有独立锁，互不阻塞；
+ * - 回复弹层开合与错误状态由 ViewModel 托管，与通用 Snackbar 通知解耦，杜绝通知劫持。
  */
 @HiltViewModel
 class ForumTopicViewModel private constructor(
@@ -61,26 +66,6 @@ class ForumTopicViewModel private constructor(
         marker = Unit,
     )
 
-    /** 单测用：可显式传入缓存协调器/会话代际（可为 null）。 */
-    internal constructor(
-        savedStateHandle: SavedStateHandle,
-        siteRegistry: SiteRegistry,
-        preferencesStore: MultiSitePreferencesStore,
-        challengeBridge: ChallengeBridge,
-        cacheCoordinator: MultiSiteCacheCoordinator?,
-        sessionGeneration: SiteSessionGeneration?,
-        @Suppress("UNUSED_PARAMETER") testMarker: Int = 0,
-    ) : this(
-        savedStateHandle = savedStateHandle,
-        siteRegistry = siteRegistry,
-        preferencesStore = preferencesStore,
-        challengeBridge = challengeBridge,
-        cacheCoordinator = cacheCoordinator,
-        sessionGeneration = sessionGeneration,
-        marker = Unit,
-    )
-
-    /** 兼容既有单测/调用方的无缓存构造。 */
     constructor(
         savedStateHandle: SavedStateHandle,
         siteRegistry: SiteRegistry,
@@ -96,14 +81,8 @@ class ForumTopicViewModel private constructor(
         marker = Unit,
     )
 
-    val siteId: SiteId = savedStateHandle.get<String>(ARG_SITE_ID)
-        ?.takeIf { it.isNotBlank() }
-        ?.let { raw -> runCatching { SiteId(raw) }.getOrNull() }
-        ?: siteRegistry.sites.firstOrNull()?.descriptor?.id
-        ?: SiteId.V2EX
-
+    val siteId: SiteId = savedStateHandle.resolveSiteId(ARG_SITE_ID, siteRegistry)
     val topicId: String = savedStateHandle.get<String>(ARG_TOPIC_ID).orEmpty()
-
     val initialFloor: Int? = savedStateHandle.get<Int>(ARG_INITIAL_FLOOR)
 
     data class UiState(
@@ -119,8 +98,12 @@ class ForumTopicViewModel private constructor(
         val isLoading: Boolean = true,
         val isLoadingMore: Boolean = false,
         val loadMoreFailed: Boolean = false,
-        val isActionInProgress: Boolean = false,
+        val isBookmarking: Boolean = false,
+        val isLikingTopic: Boolean = false,
+        val likingPostIds: Set<String> = emptySet(),
         val isSubmittingReply: Boolean = false,
+        val isReplySheetOpen: Boolean = false,
+        val replyErrorMessage: String? = null,
         val errorMessage: String? = null,
         val noticeMessage: String? = null,
         val isBookmarked: Boolean = false,
@@ -128,7 +111,10 @@ class ForumTopicViewModel private constructor(
         val isLoggedIn: Boolean = false,
         val replyText: String = "",
         val replyTarget: PostItem? = null,
-    )
+    ) {
+        val isActionInProgress: Boolean
+            get() = isBookmarking || isLikingTopic || likingPostIds.isNotEmpty()
+    }
 
     private val _state = MutableStateFlow(
         UiState(
@@ -143,11 +129,40 @@ class ForumTopicViewModel private constructor(
 
     private var loadJob: Job? = null
     private var loadMoreJob: Job? = null
+    private var loadSeq: Long = 0L
+    private var loadMoreSeq: Long = 0L
+    private var mutationVersion: Long = 0L
+    private var isBackgroundRevalidating: Boolean = false
 
     init {
         viewModelScope.launch {
+            var initialized = false
+            var previousAccount: UserAccount? = null
             preferencesStore.observeAccount(siteId).collect { account ->
-                _state.update { it.copy(isLoggedIn = account != null) }
+                val accountChanged = initialized && (
+                    previousAccount?.username != account?.username ||
+                        previousAccount?.userId != account?.userId
+                    )
+                val loggedOutOrSwitched = accountChanged && (account == null || previousAccount != null)
+                initialized = true
+                previousAccount = account
+                _state.update { current ->
+                    if (account == null || loggedOutOrSwitched) {
+                        current.copy(
+                            isLoggedIn = account != null,
+                            isReplySheetOpen = false,
+                            replyErrorMessage = null,
+                            replyText = if (loggedOutOrSwitched) "" else current.replyText,
+                            replyTarget = if (loggedOutOrSwitched) null else current.replyTarget,
+                        )
+                    } else {
+                        current.copy(isLoggedIn = true)
+                    }
+                }
+                // 登录态切换（登出/换号/登录后）刷新帖子交互状态，避免残留旧账号的收藏/点赞态。
+                if (accountChanged) {
+                    load()
+                }
             }
         }
         load()
@@ -162,6 +177,10 @@ class ForumTopicViewModel private constructor(
         loadJob?.cancel()
         loadMoreJob?.cancel()
         loadMoreJob = null
+        val mySeq = ++loadSeq
+        loadMoreSeq++
+        val startMutationVersion = mutationVersion
+        isBackgroundRevalidating = false
 
         val allowCache = initialFloor == null && cacheCoordinator != null
         val cachedFresh = if (allowCache) {
@@ -182,6 +201,7 @@ class ForumTopicViewModel private constructor(
             null
         }
         if (cachedStale != null) {
+            isBackgroundRevalidating = true
             applyTopicPage(cachedStale, isLoading = false)
         }
         _state.update {
@@ -194,10 +214,23 @@ class ForumTopicViewModel private constructor(
         }
         loadJob = viewModelScope.launch {
             val epoch = epochFor(siteId)
+            var diskJob: Job? = null
             try {
                 if (allowCache && cachedStale == null) {
-                    val diskSnapshot = cacheCoordinator?.diskCache?.getTopic(siteId, topicId)
-                    if (diskSnapshot != null && epochFor(siteId) == epoch) {
+                    val coordinator = cacheCoordinator!!
+                    // 磁盘快照读取与网络回源并行，避免磁盘 I/O 阻塞网络发包。
+                    diskJob = launch {
+                        val diskSnapshot = suspendRunCatching {
+                            coordinator.diskCache.getTopic(siteId, topicId)
+                        }.getOrNull() ?: return@launch
+                        if (loadSeq != mySeq ||
+                            mutationVersion != startMutationVersion ||
+                            epochFor(siteId) != epoch ||
+                            _state.value.detail != null
+                        ) {
+                            return@launch
+                        }
+                        isBackgroundRevalidating = true
                         applyTopicPage(diskSnapshot, isLoading = false)
                     }
                 }
@@ -216,7 +249,18 @@ class ForumTopicViewModel private constructor(
                 } else {
                     request()
                 }
-                if (epochFor(siteId) != epoch) return@launch
+                diskJob?.cancel()
+                if (loadSeq != mySeq ||
+                    mutationVersion != startMutationVersion ||
+                    epochFor(siteId) != epoch
+                ) {
+                    if (loadSeq == mySeq) {
+                        isBackgroundRevalidating = false
+                        _state.update { if (it.isLoading) it.copy(isLoading = false) else it }
+                    }
+                    return@launch
+                }
+                isBackgroundRevalidating = false
                 applyTopicPage(page, isLoading = false)
                 if (allowCache) {
                     cacheCoordinator?.let { coordinator ->
@@ -242,13 +286,42 @@ class ForumTopicViewModel private constructor(
                 }
                 suspendRunCatching { preferencesStore.markTopicRead(siteId, topicId) }
             } catch (cancel: CancellationException) {
+                diskJob?.cancel()
                 throw cancel
             } catch (error: Throwable) {
-                if (epochFor(siteId) != epoch) return@launch
-                _state.update {
-                    it.copy(isLoading = false, errorMessage = error.toUserMessage())
+                diskJob?.cancel()
+                if (loadSeq != mySeq || epochFor(siteId) != epoch) {
+                    if (loadSeq == mySeq) {
+                        isBackgroundRevalidating = false
+                        _state.update { if (it.isLoading) it.copy(isLoading = false) else it }
+                    }
+                    return@launch
+                }
+                val wasBackground = isBackgroundRevalidating
+                isBackgroundRevalidating = false
+                val message = error.toUserMessage()
+                _state.update { current ->
+                    if (current.detail != null) {
+                        current.copy(
+                            isLoading = false,
+                            errorMessage = null,
+                            noticeMessage = if (wasBackground) current.noticeMessage else message,
+                        )
+                    } else {
+                        current.copy(isLoading = false, errorMessage = message)
+                    }
                 }
             }
+        }
+    }
+
+    private fun cancelBackgroundRevalidationForUserAction() {
+        mutationVersion++
+        if (isBackgroundRevalidating) {
+            isBackgroundRevalidating = false
+            loadSeq++
+            loadJob?.cancel()
+            loadJob = null
         }
     }
 
@@ -278,7 +351,9 @@ class ForumTopicViewModel private constructor(
         val current = _state.value
         val cursor = current.nextCursor ?: return
         if (current.isLoadingMore || current.isLoading) return
+        cancelBackgroundRevalidationForUserAction()
         loadMoreJob?.cancel()
+        val myMoreSeq = ++loadMoreSeq
         _state.update { it.copy(isLoadingMore = true, loadMoreFailed = false) }
         loadMoreJob = viewModelScope.launch {
             try {
@@ -286,7 +361,7 @@ class ForumTopicViewModel private constructor(
                     site.topic.getMorePosts(topicId, cursor)
                 }
                 _state.update { state ->
-                    if (state.nextCursor != cursor) {
+                    if (loadMoreSeq != myMoreSeq || state.nextCursor != cursor) {
                         state
                     } else {
                         val seen = state.posts.mapTo(HashSet()) { post -> post.id }
@@ -304,7 +379,7 @@ class ForumTopicViewModel private constructor(
             } catch (error: Throwable) {
                 val message = error.toUserMessage()
                 _state.update { state ->
-                    if (state.nextCursor != cursor) {
+                    if (loadMoreSeq != myMoreSeq || state.nextCursor != cursor) {
                         state
                     } else {
                         state.copy(
@@ -320,148 +395,150 @@ class ForumTopicViewModel private constructor(
 
     fun toggleBookmark() {
         val current = _state.value
-        if (current.isActionInProgress) return
+        if (current.isBookmarking) return
         val site = siteRegistry.find(siteId) ?: return
         val target = !current.isBookmarked
-        _state.update { it.copy(isActionInProgress = true) }
-        viewModelScope.launch {
-            try {
-                val feedback = runWithChallengeRetry(challengeBridge, sessionGeneration, siteId) {
-                    site.topic.setBookmarked(topicId, target)
-                }
-                _state.update { state ->
-                    if (feedback.success) {
-                        state.copy(
-                            isBookmarked = target,
-                            isActionInProgress = false,
-                            detail = state.detail?.let { detail ->
-                                detail.copy(interaction = detail.interaction.copy(isBookmarked = target))
-                            },
-                            noticeMessage = feedback.message.ifBlank {
-                                if (target) "已收藏" else "已取消收藏"
-                            },
-                        )
-                    } else {
-                        state.copy(
-                            isActionInProgress = false,
-                            noticeMessage = feedback.message.ifBlank { "操作失败" },
-                        )
-                    }
-                }
-                if (feedback.success) {
-                    safelyInvalidate { cacheCoordinator?.onBookmarkToggled(siteId, topicId) }
-                }
-            } catch (cancel: CancellationException) {
-                throw cancel
-            } catch (error: Throwable) {
-                _state.update {
-                    it.copy(isActionInProgress = false, noticeMessage = error.toUserMessage())
-                }
-            }
-        }
+        cancelBackgroundRevalidationForUserAction()
+        runTopicMutation(
+            onStart = { it.copy(isBookmarking = true) },
+            onFinish = { it.copy(isBookmarking = false) },
+            execute = { site.topic.setBookmarked(topicId, target) },
+            defaultSuccessMessage = if (target) "已收藏" else "已取消收藏",
+            onSuccessState = { state ->
+                state.copy(
+                    isBookmarked = target,
+                    detail = state.detail?.let { detail ->
+                        detail.copy(interaction = detail.interaction.copy(isBookmarked = target))
+                    },
+                )
+            },
+            onSuccessInvalidate = { cacheCoordinator?.onBookmarkToggled(siteId, topicId) },
+        )
     }
 
     fun toggleTopicLike() {
         val current = _state.value
-        if (current.isActionInProgress) return
+        if (current.isLikingTopic) return
         if (current.isTopicLiked) {
             _state.update { it.copy(noticeMessage = "已经赞过了") }
             return
         }
         val site = siteRegistry.find(siteId) ?: return
-        _state.update { it.copy(isActionInProgress = true) }
-        viewModelScope.launch {
-            try {
-                val feedback = runWithChallengeRetry(challengeBridge, sessionGeneration, siteId) {
-                    site.topic.likeTopic(topicId)
-                }
-                _state.update { state ->
-                    if (feedback.success) {
-                        state.copy(
-                            isTopicLiked = true,
-                            isActionInProgress = false,
-                            detail = state.detail?.let { detail ->
-                                detail.copy(
-                                    likeCount = detail.likeCount + 1,
-                                    interaction = detail.interaction.copy(isLiked = true),
-                                )
-                            },
-                            noticeMessage = feedback.message.ifBlank { "已点赞" },
+        cancelBackgroundRevalidationForUserAction()
+        runTopicMutation(
+            onStart = { it.copy(isLikingTopic = true) },
+            onFinish = { it.copy(isLikingTopic = false) },
+            execute = { site.topic.likeTopic(topicId) },
+            defaultSuccessMessage = "已点赞",
+            onSuccessState = { state ->
+                state.copy(
+                    isTopicLiked = true,
+                    detail = state.detail?.let { detail ->
+                        detail.copy(
+                            likeCount = detail.likeCount + 1,
+                            interaction = detail.interaction.copy(isLiked = true),
                         )
-                    } else {
-                        state.copy(
-                            isActionInProgress = false,
-                            noticeMessage = feedback.message.ifBlank { "操作失败" },
-                        )
-                    }
-                }
-                if (feedback.success) {
-                    safelyInvalidate { cacheCoordinator?.onTopicLiked(siteId, topicId) }
-                }
-            } catch (cancel: CancellationException) {
-                throw cancel
-            } catch (error: Throwable) {
-                _state.update {
-                    it.copy(isActionInProgress = false, noticeMessage = error.toUserMessage())
-                }
-            }
-        }
+                    },
+                )
+            },
+            onSuccessInvalidate = { cacheCoordinator?.onTopicLiked(siteId, topicId) },
+        )
     }
 
     fun likePost(postId: String) {
         val current = _state.value
-        if (current.isActionInProgress) return
+        if (postId in current.likingPostIds) return
         val target = current.posts.firstOrNull { it.id == postId } ?: return
         if (target.isLiked) {
             _state.update { it.copy(noticeMessage = "已经赞过了") }
             return
         }
         val site = siteRegistry.find(siteId) ?: return
-        _state.update { it.copy(isActionInProgress = true) }
+        cancelBackgroundRevalidationForUserAction()
+        runTopicMutation(
+            onStart = { it.copy(likingPostIds = it.likingPostIds + postId) },
+            onFinish = { it.copy(likingPostIds = it.likingPostIds - postId) },
+            execute = { site.topic.likePost(topicId, postId) },
+            defaultSuccessMessage = "已点赞",
+            onSuccessState = { state ->
+                state.copy(
+                    posts = state.posts.map { post ->
+                        if (post.id == postId) {
+                            post.copy(isLiked = true, likeCount = post.likeCount + 1)
+                        } else {
+                            post
+                        }
+                    },
+                )
+            },
+            onSuccessInvalidate = { cacheCoordinator?.onTopicLiked(siteId, topicId) },
+        )
+    }
+
+    private fun runTopicMutation(
+        onStart: (UiState) -> UiState,
+        onFinish: (UiState) -> UiState,
+        execute: suspend () -> ActionFeedback,
+        defaultSuccessMessage: String,
+        onSuccessState: (UiState) -> UiState,
+        onSuccessInvalidate: suspend () -> Unit,
+    ) {
+        _state.update(onStart)
         viewModelScope.launch {
             try {
                 val feedback = runWithChallengeRetry(challengeBridge, sessionGeneration, siteId) {
-                    site.topic.likePost(topicId, postId)
+                    execute()
                 }
                 _state.update { state ->
+                    val cleared = onFinish(state)
                     if (feedback.success) {
-                        state.copy(
-                            isActionInProgress = false,
-                            posts = state.posts.map { post ->
-                                if (post.id == postId) {
-                                    post.copy(isLiked = true, likeCount = post.likeCount + 1)
-                                } else {
-                                    post
-                                }
-                            },
-                            noticeMessage = feedback.message.ifBlank { "已点赞" },
+                        onSuccessState(cleared).copy(
+                            noticeMessage = feedback.message.ifBlank { defaultSuccessMessage },
                         )
                     } else {
-                        state.copy(
-                            isActionInProgress = false,
+                        cleared.copy(
                             noticeMessage = feedback.message.ifBlank { "操作失败" },
                         )
                     }
                 }
                 if (feedback.success) {
-                    safelyInvalidate { cacheCoordinator?.onTopicLiked(siteId, topicId) }
+                    safelyInvalidate(onSuccessInvalidate)
                 }
             } catch (cancel: CancellationException) {
+                _state.update(onFinish)
                 throw cancel
             } catch (error: Throwable) {
-                _state.update {
-                    it.copy(isActionInProgress = false, noticeMessage = error.toUserMessage())
-                }
+                _state.update { onFinish(it).copy(noticeMessage = error.toUserMessage()) }
             }
         }
     }
 
+    fun openReplyComposer(target: PostItem? = null) {
+        _state.update {
+            it.copy(
+                isReplySheetOpen = true,
+                replyErrorMessage = null,
+                replyTarget = target ?: it.replyTarget,
+            )
+        }
+    }
+
+    fun closeReplyComposer() {
+        _state.update { it.copy(isReplySheetOpen = false, replyErrorMessage = null) }
+    }
+
     fun onReplyTextChange(text: String) {
-        _state.update { it.copy(replyText = text) }
+        _state.update { it.copy(replyText = text, replyErrorMessage = null) }
     }
 
     fun startReply(post: PostItem) {
-        _state.update { it.copy(replyTarget = post) }
+        _state.update {
+            it.copy(
+                replyTarget = post,
+                isReplySheetOpen = true,
+                replyErrorMessage = null,
+            )
+        }
     }
 
     fun clearReplyTarget() {
@@ -474,7 +551,8 @@ class ForumTopicViewModel private constructor(
         if (content.isEmpty() || current.isSubmittingReply) return
         val site = siteRegistry.find(siteId) ?: return
         val target = current.replyTarget
-        _state.update { it.copy(isSubmittingReply = true) }
+        cancelBackgroundRevalidationForUserAction()
+        _state.update { it.copy(isSubmittingReply = true, replyErrorMessage = null) }
         viewModelScope.launch {
             try {
                 val draft = ReplyDraft(
@@ -498,6 +576,8 @@ class ForumTopicViewModel private constructor(
                         replyText = "",
                         replyTarget = null,
                         isSubmittingReply = false,
+                        isReplySheetOpen = false,
+                        replyErrorMessage = null,
                         detail = state.detail?.let { detail ->
                             detail.copy(replyCount = detail.replyCount + 1)
                         },
@@ -506,10 +586,16 @@ class ForumTopicViewModel private constructor(
                 }
                 safelyInvalidate { cacheCoordinator?.onTopicReplied(siteId, topicId) }
             } catch (cancel: CancellationException) {
+                _state.update { it.copy(isSubmittingReply = false) }
                 throw cancel
             } catch (error: Throwable) {
-                _state.update {
-                    it.copy(isSubmittingReply = false, noticeMessage = error.toUserMessage())
+                val message = error.toUserMessage()
+                _state.update { state ->
+                    state.copy(
+                        isSubmittingReply = false,
+                        replyErrorMessage = if (state.isReplySheetOpen) message else null,
+                        noticeMessage = if (state.isReplySheetOpen) state.noticeMessage else message,
+                    )
                 }
             }
         }

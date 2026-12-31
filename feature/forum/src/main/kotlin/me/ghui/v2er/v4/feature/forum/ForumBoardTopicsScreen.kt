@@ -61,11 +61,7 @@ class ForumBoardTopicsViewModel @Inject constructor(
     private val sessionGeneration: SiteSessionGeneration? = null,
 ) : ViewModel() {
 
-    val siteId: SiteId = savedStateHandle.get<String>(ARG_SITE_ID)
-        ?.takeIf { it.isNotBlank() }
-        ?.let { raw -> runCatching { SiteId(raw) }.getOrNull() }
-        ?: siteRegistry.sites.firstOrNull()?.descriptor?.id
-        ?: SiteId.V2EX
+    val siteId: SiteId = savedStateHandle.resolveSiteId(ARG_SITE_ID, siteRegistry)
 
     val boardId: String = savedStateHandle.get<String>(ARG_BOARD_ID).orEmpty()
 
@@ -103,6 +99,8 @@ class ForumBoardTopicsViewModel @Inject constructor(
 
     private var loadJob: Job? = null
     private var loadMoreJob: Job? = null
+    private var loadSeq: Long = 0L
+    private var loadMoreSeq: Long = 0L
 
     init {
         viewModelScope.launch {
@@ -122,11 +120,13 @@ class ForumBoardTopicsViewModel @Inject constructor(
         loadJob?.cancel()
         loadMoreJob?.cancel()
         loadMoreJob = null
+        val mySeq = ++loadSeq
+        loadMoreSeq++
         _state.update {
-            if (forceRefresh) {
-                it.copy(isRefreshing = true, isLoadingMore = false, errorMessage = null)
+            if (forceRefresh && it.topics.isNotEmpty()) {
+                it.copy(isLoading = false, isRefreshing = true, isLoadingMore = false, errorMessage = null)
             } else {
-                it.copy(isLoading = true, isLoadingMore = false, errorMessage = null)
+                it.copy(isLoading = true, isRefreshing = false, isLoadingMore = false, errorMessage = null)
             }
         }
         loadJob = viewModelScope.launch {
@@ -134,6 +134,7 @@ class ForumBoardTopicsViewModel @Inject constructor(
                 val page = runWithChallengeRetry(challengeBridge, sessionGeneration, siteId) {
                     site.boards.getBoardTopics(boardId, PageCursor.Initial, forceRefresh)
                 }
+                if (loadSeq != mySeq) return@launch
                 _state.update {
                     it.copy(
                         topics = page.items,
@@ -148,14 +149,27 @@ class ForumBoardTopicsViewModel @Inject constructor(
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (error: Throwable) {
-                _state.update {
-                    it.copy(
-                        isLoading = false,
-                        isRefreshing = false,
-                        isLoadingMore = false,
-                        loaded = true,
-                        errorMessage = error.toUserMessage(),
-                    )
+                if (loadSeq != mySeq) return@launch
+                val message = error.toUserMessage()
+                _state.update { state ->
+                    if (state.topics.isNotEmpty()) {
+                        state.copy(
+                            isLoading = false,
+                            isRefreshing = false,
+                            isLoadingMore = false,
+                            loaded = true,
+                            errorMessage = null,
+                            noticeMessage = message,
+                        )
+                    } else {
+                        state.copy(
+                            isLoading = false,
+                            isRefreshing = false,
+                            isLoadingMore = false,
+                            loaded = true,
+                            errorMessage = message,
+                        )
+                    }
                 }
             }
         }
@@ -169,6 +183,8 @@ class ForumBoardTopicsViewModel @Inject constructor(
         val cursor = current.nextCursor ?: return
         if (current.isLoadingMore || current.isLoading || current.isRefreshing) return
         loadMoreJob?.cancel()
+        val myLoadSeq = loadSeq
+        val myMoreSeq = ++loadMoreSeq
         _state.update { it.copy(isLoadingMore = true) }
         loadMoreJob = viewModelScope.launch {
             try {
@@ -176,7 +192,7 @@ class ForumBoardTopicsViewModel @Inject constructor(
                     site.boards.getBoardTopics(boardId, cursor, false)
                 }
                 _state.update { state ->
-                    if (state.nextCursor != cursor) {
+                    if (loadSeq != myLoadSeq || loadMoreSeq != myMoreSeq || state.nextCursor != cursor) {
                         state
                     } else {
                         val seen = state.topics.mapTo(HashSet()) { card -> card.id }
@@ -193,7 +209,7 @@ class ForumBoardTopicsViewModel @Inject constructor(
             } catch (error: Throwable) {
                 val message = error.toUserMessage()
                 _state.update { state ->
-                    if (state.nextCursor != cursor) {
+                    if (loadSeq != myLoadSeq || loadMoreSeq != myMoreSeq || state.nextCursor != cursor) {
                         state
                     } else if (state.topics.isNotEmpty()) {
                         state.copy(isLoadingMore = false, noticeMessage = message)

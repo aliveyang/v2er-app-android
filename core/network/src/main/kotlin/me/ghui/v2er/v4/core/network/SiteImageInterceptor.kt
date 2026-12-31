@@ -28,8 +28,13 @@ class SiteImageInterceptor(
         }
 
         val config = siteNetworkConfigProvider?.effectiveConfigFor(siteId)
+        val canonicalHost = cookieStore.canonicalHostFor(siteId)
         val logicalUrl = if (originalUrl.isHttps && config != null) {
-            SiteEndpoint.logicalUrl(originalUrl, config)
+            if (canonicalHost != null) {
+                SiteEndpoint.logicalUrl(originalUrl, config, fallbackHost = canonicalHost)
+            } else {
+                SiteEndpoint.logicalUrl(originalUrl, config)
+            }
         } else {
             originalUrl
         }
@@ -37,7 +42,6 @@ class SiteImageInterceptor(
         val builder = request.newBuilder()
             .header(HEADER_USER_AGENT, userAgentProvider.userAgentFor(siteId))
         if (originalUrl.isHttps) {
-            val canonicalHost = cookieStore.canonicalHostFor(siteId)
             val cookies = cookieStore.cookieJarFor(siteId).loadForRequest(logicalUrl)
                 .filter { cookie ->
                     if (SiteCookieStore.isSensitiveSessionCookie(cookie.name)) {
@@ -48,8 +52,7 @@ class SiteImageInterceptor(
                     }
                 }
             if (cookies.isNotEmpty()) {
-                val cookieHeader = cookies.sortedByDescending { it.path.length }
-                    .joinToString("; ") { "${it.name}=${it.value}" }
+                val cookieHeader = cookies.joinToString("; ") { "${it.name}=${it.value}" }
                 builder.header(HEADER_COOKIE, cookieHeader)
             } else {
                 builder.removeHeader(HEADER_COOKIE)

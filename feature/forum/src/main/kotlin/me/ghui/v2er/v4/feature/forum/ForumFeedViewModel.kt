@@ -19,9 +19,11 @@ import me.ghui.v2er.v4.core.data.SiteConfig
 import me.ghui.v2er.v4.core.data.SiteSessionCoordinator
 import me.ghui.v2er.v4.core.data.StartupSiteMode
 import me.ghui.v2er.v4.core.data.cache.MultiSiteCacheCoordinator
+import me.ghui.v2er.v4.core.forum.BoardGroup
 import me.ghui.v2er.v4.core.forum.FeedTab
 import me.ghui.v2er.v4.core.forum.ForumError
 import me.ghui.v2er.v4.core.forum.ForumSite
+import me.ghui.v2er.v4.core.forum.NotificationItem
 import me.ghui.v2er.v4.core.forum.PageCursor
 import me.ghui.v2er.v4.core.forum.PagedResult
 import me.ghui.v2er.v4.core.forum.SiteDescriptor
@@ -34,10 +36,11 @@ import me.ghui.v2er.v4.core.network.SiteSessionGeneration
 import javax.inject.Inject
 
 /**
- * 多站点统一信息流 ViewModel：切换站点时按 [SiteId] 隔离并保留各站的 Tab 选择、列表、账号与已读状态。
+ * 多站点统一信息流 ViewModel：切换站点时按 [SiteId] 隔离并保留各站的 Tab 选择、列表、账号与已读状态，
+ * 并托管版块/通知/收藏嵌入式面板的分页状态机（按 `(siteId, accountKey)` 隔离，切底栏免重载、换号防串用）。
  *
- * 冷启/切 Tab 采用 SWR：fresh 缓存直接命中 0 网络请求；stale/磁盘快照先渲染再后台静默刷新；
- * 回源请求通过 [MultiSiteCacheCoordinator] 的 single-flight 去重并写回缓存。
+ * 冷启/切 Tab 采用并行 SWR：fresh 缓存直接命中 0 网络请求；stale 直接渲染并后台回源；
+ * 磁盘快照与网络回源并行发起（消除磁盘串行瀑布），且 `loadMore()` 会主动取消后台 SWR 防止覆盖第 2 页。
  */
 @HiltViewModel
 class ForumFeedViewModel private constructor(
@@ -68,26 +71,6 @@ class ForumFeedViewModel private constructor(
         marker = Unit,
     )
 
-    /** 单测用：可显式传入缓存协调器/会话代际（可为 null）。 */
-    internal constructor(
-        siteRegistry: SiteRegistry,
-        sessionCoordinator: SiteSessionCoordinator,
-        preferencesStore: MultiSitePreferencesStore,
-        challengeBridge: ChallengeBridge,
-        cacheCoordinator: MultiSiteCacheCoordinator?,
-        sessionGeneration: SiteSessionGeneration?,
-        @Suppress("UNUSED_PARAMETER") testMarker: Int = 0,
-    ) : this(
-        siteRegistry = siteRegistry,
-        sessionCoordinator = sessionCoordinator,
-        preferencesStore = preferencesStore,
-        challengeBridge = challengeBridge,
-        cacheCoordinator = cacheCoordinator,
-        sessionGeneration = sessionGeneration,
-        marker = Unit,
-    )
-
-    /** 兼容既有单测/调用方的无缓存构造。 */
     constructor(
         siteRegistry: SiteRegistry,
         sessionCoordinator: SiteSessionCoordinator,
@@ -130,50 +113,190 @@ class ForumFeedViewModel private constructor(
         val isLoading: Boolean = false,
         val isRefreshing: Boolean = false,
         val isLoadingMore: Boolean = false,
+        val isLoggingOut: Boolean = false,
         val loaded: Boolean = false,
         val errorMessage: String? = null,
-        val noticeMessage: String? = null,
         val notice: FeedNotice? = null,
         val supportsSearch: Boolean = false,
         val supportsNotifications: Boolean = false,
         val supportsMembers: Boolean = false,
-    )
+    ) {
+        val noticeMessage: String? get() = notice?.message
+    }
 
-    private data class SiteFeedState(
+    private data class SiteFeedAggregate(
         val selectedTabId: String? = null,
         val tabs: List<FeedTab> = emptyList(),
         val topics: List<TopicCard> = emptyList(),
         val nextCursor: PageCursor? = null,
         val isLoading: Boolean = false,
-        val isRefreshing: Boolean = false,
+        val refreshPhase: RefreshPhase = RefreshPhase.Idle,
         val isLoadingMore: Boolean = false,
         val loaded: Boolean = false,
         val errorMessage: String? = null,
-    )
+        val loadSeq: Long = 0L,
+        val loadMoreSeq: Long = 0L,
+    ) {
+        val isRefreshing: Boolean get() = refreshPhase == RefreshPhase.Pulling
+    }
 
     private val _state = MutableStateFlow(
         UiState(sites = siteRegistry.sites.map { SiteOption(it.descriptor, null) }),
     )
     val state: StateFlow<UiState> = _state.asStateFlow()
 
-    private val siteStates = mutableMapOf<String, SiteFeedState>()
+    private val siteStates = mutableMapOf<String, SiteFeedAggregate>()
     private val accounts = mutableMapOf<String, UserAccount?>()
     private val siteConfigs = mutableMapOf<String, SiteConfig>()
     private val readIds = mutableMapOf<String, Set<String>>()
     private val loadJobs = mutableMapOf<String, Job>()
     private val loadMoreJobs = mutableMapOf<String, Job>()
+    private val unreadJobs = mutableMapOf<String, Job>()
+    private val unreadSeqs = mutableMapOf<String, Long>()
+    private val unreadCounts = mutableMapOf<String, Int>()
+    private val loggingOutSites = mutableSetOf<String>()
+
+    // ViewModel 托管的嵌入式面板控制器：切底栏免重拉，按 (siteId, accountKey) 隔离防跨号泄露。
+    private val boardsControllers = mutableMapOf<SiteId, PagedListController<BoardGroup>>()
+    private val notificationControllers = mutableMapOf<PaneScopeKey, PagedListController<NotificationItem>>()
+    private val bookmarkControllers = mutableMapOf<PaneScopeKey, PagedListController<TopicCard>>()
 
     private var activeSiteId: SiteId? = null
     private var readIdsJob: Job? = null
     private var bottomTabs: List<HomeNavTab> = HomeNavTab.DEFAULT_TABS
     private var selectedBottomTab: HomeNavTab = HomeNavTab.FEED
-    private val unreadCounts = mutableMapOf<String, Int>()
-    private val loggingOutSites = mutableSetOf<String>()
 
     val activeChallengeBridge: ChallengeBridge
         get() = challengeBridge
 
     fun activeForumSite(): ForumSite? = activeSiteId?.let(siteRegistry::find)
+
+    internal fun boardsControllerFor(site: ForumSite): PagedListController<BoardGroup> {
+        val siteId = site.descriptor.id
+        return boardsControllers.getOrPut(siteId) {
+            PagedListController(
+                scope = viewModelScope,
+                itemKey = { it.title },
+                fetchPage = { _, forceRefresh ->
+                    val groups = runWithChallengeRetry(challengeBridge, sessionGeneration, siteId) {
+                        site.boards.getBoardGroups(forceRefresh)
+                    }
+                    PagedResult(items = groups, nextCursor = null)
+                },
+                onNotice = { message, requireLogin ->
+                    if (activeSiteId == siteId) {
+                        emitNotice(FeedNotice(message, requireLogin, siteId.takeIf { requireLogin }))
+                    }
+                },
+            )
+        }
+    }
+
+    internal fun notificationsControllerFor(
+        site: ForumSite,
+        account: UserAccount?,
+    ): PagedListController<NotificationItem> {
+        val siteId = site.descriptor.id
+        val key = PaneScopeKey.forAccount(siteId, account)
+        return notificationControllers.getOrPut(key) {
+            val source = site.notifications
+            if (account == null || source == null) {
+                PagedListController(
+                    scope = viewModelScope,
+                    itemKey = { it.id },
+                    fetchPage = { _, _ -> throw ForumError.AuthRequired(siteId) },
+                    initialPhase = PagedContentPhase.AuthRequired,
+                )
+            } else {
+                PagedListController(
+                    scope = viewModelScope,
+                    itemKey = { it.id },
+                    fetchPage = { cursor, _ ->
+                        val page = runWithChallengeRetry(challengeBridge, sessionGeneration, siteId) {
+                            source.getNotifications(cursor)
+                        }
+                        if (cursor == PageCursor.Initial) {
+                            val unread = suspendRunCatching { source.getUnreadCount() }
+                                .getOrElse { page.items.count { !it.isRead } }
+                            updateUnreadCount(siteId, unread)
+                        }
+                        page
+                    },
+                    onNotice = { message, requireLogin ->
+                        if (activeSiteId == siteId) {
+                            emitNotice(FeedNotice(message, requireLogin, siteId.takeIf { requireLogin }))
+                        }
+                    },
+                )
+            }
+        }
+    }
+
+    internal fun bookmarksControllerFor(
+        site: ForumSite,
+        account: UserAccount?,
+    ): PagedListController<TopicCard> {
+        val siteId = site.descriptor.id
+        val key = PaneScopeKey.forAccount(siteId, account)
+        return bookmarkControllers.getOrPut(key) {
+            val source = site.bookmarks
+            if (account == null || source == null) {
+                PagedListController(
+                    scope = viewModelScope,
+                    itemKey = { it.id },
+                    fetchPage = { _, _ -> throw ForumError.AuthRequired(siteId) },
+                    initialPhase = PagedContentPhase.AuthRequired,
+                )
+            } else {
+                PagedListController(
+                    scope = viewModelScope,
+                    itemKey = { it.id },
+                    fetchPage = { cursor, forceRefresh ->
+                        runWithChallengeRetry(challengeBridge, sessionGeneration, siteId) {
+                            source.getBookmarkedTopics(cursor, forceRefresh = forceRefresh)
+                        }
+                    },
+                    onNotice = { message, requireLogin ->
+                        if (activeSiteId == siteId) {
+                            emitNotice(FeedNotice(message, requireLogin, siteId.takeIf { requireLogin }))
+                        }
+                    },
+                )
+            }
+        }
+    }
+
+    private fun clearPersonalPaneControllers(
+        siteId: SiteId,
+        keepKey: PaneScopeKey? = null,
+    ) {
+        notificationControllers.entries.iterator().apply {
+            while (hasNext()) {
+                val entry = next()
+                if (entry.key.siteId == siteId && entry.key != keepKey) {
+                    entry.value.cancelAll()
+                    remove()
+                }
+            }
+        }
+        bookmarkControllers.entries.iterator().apply {
+            while (hasNext()) {
+                val entry = next()
+                if (entry.key.siteId == siteId && entry.key != keepKey) {
+                    entry.value.cancelAll()
+                    remove()
+                }
+            }
+        }
+    }
+
+    private fun invalidateBookmarkControllers(siteId: SiteId) {
+        bookmarkControllers.entries.forEach { (key, controller) ->
+            if (key.siteId == siteId) {
+                controller.invalidateAndReload()
+            }
+        }
+    }
 
     init {
         val allSiteIds = siteRegistry.sites.map { it.descriptor.id }
@@ -199,18 +322,6 @@ class ForumFeedViewModel private constructor(
                 publish()
             }
         }
-        viewModelScope.launch {
-            suspendRunCatching {
-                val policy = preferencesStore.observeStartupSitePolicy().first()
-                if (policy.mode == StartupSiteMode.FIXED) {
-                    val target = policy.resolveFixedSiteId()
-                    val cfg = preferencesStore.observeSiteConfig(target).first()
-                    if (cfg.enabled && siteRegistry.find(target) != null) {
-                        sessionCoordinator.switchSite(target)
-                    }
-                }
-            }
-        }
         cacheCoordinator?.let { coordinator ->
             viewModelScope.launch {
                 coordinator.topicReplyEvents.collect { event ->
@@ -230,6 +341,11 @@ class ForumFeedViewModel private constructor(
                     }
                 }
             }
+            viewModelScope.launch {
+                coordinator.bookmarkToggleEvents.collect { siteId ->
+                    invalidateBookmarkControllers(siteId)
+                }
+            }
         }
         siteRegistry.sites.forEach { site ->
             viewModelScope.launch {
@@ -239,29 +355,44 @@ class ForumFeedViewModel private constructor(
                     accounts[siteId.value] = account
                     publish()
                     if (previous == null && account != null) {
+                        clearPersonalPaneControllers(siteId, keepKey = PaneScopeKey.forAccount(siteId, account))
                         reloadAuthTabIfNeeded(siteId)
                         refreshUnreadCount(siteId)
                     } else if (previous != null && account != null &&
                         (previous.username != account.username || previous.userId != account.userId)
                     ) {
-                        // 账号切换：清理旧账号的个人内容与缓存后按新账号重新加载。
+                        // 账号切换：清理旧账号的个人内容与缓存后按新账号重新加载，保留新账号控制器防卡死。
+                        clearPersonalPaneControllers(siteId, keepKey = PaneScopeKey.forAccount(siteId, account))
                         cacheCoordinator?.onSessionChanged(siteId)
                         resetSiteAfterLogout(siteId, reloadActive = true)
                         refreshUnreadCount(siteId)
                     } else if (previous != null && account == null) {
                         // 设置页/会话过期等外部登出路径：同样清理该站个人态并匿名重载公开 Tab。
+                        clearPersonalPaneControllers(siteId)
                         if (siteId.value !in loggingOutSites) {
                             cacheCoordinator?.onSessionChanged(siteId)
                             resetSiteAfterLogout(siteId, reloadActive = true)
                         }
                     } else if (account == null) {
+                        cancelUnreadRefresh(siteId)
                         unreadCounts[siteId.value] = 0
                         publish()
                     }
                 }
             }
         }
+        // 启动策略先于 activeSite 首次订阅落定，消除 FIXED 站点模式与默认站点并发抢载。
         viewModelScope.launch {
+            suspendRunCatching {
+                val policy = preferencesStore.observeStartupSitePolicy().first()
+                if (policy.mode == StartupSiteMode.FIXED) {
+                    val target = policy.resolveFixedSiteId()
+                    val cfg = preferencesStore.observeSiteConfig(target).first()
+                    if (cfg.enabled && siteRegistry.find(target) != null) {
+                        sessionCoordinator.switchSite(target)
+                    }
+                }
+            }
             sessionCoordinator.activeSite
                 .distinctUntilChanged { old, new ->
                     old.descriptor.id == new.descriptor.id
@@ -295,14 +426,22 @@ class ForumFeedViewModel private constructor(
         if (activeSiteId == siteId) publish()
     }
 
+    private fun cancelUnreadRefresh(siteId: SiteId) {
+        unreadSeqs[siteId.value] = (unreadSeqs[siteId.value] ?: 0L) + 1L
+        unreadJobs.remove(siteId.value)?.cancel()
+    }
+
     private fun refreshUnreadCount(siteId: SiteId) {
         val site = siteRegistry.find(siteId) ?: return
         val notifSource = site.notifications ?: return
         if (accounts[siteId.value] == null) return
-        viewModelScope.launch {
+        val seq = (unreadSeqs[siteId.value] ?: 0L) + 1L
+        unreadSeqs[siteId.value] = seq
+        unreadJobs[siteId.value]?.cancel()
+        unreadJobs[siteId.value] = viewModelScope.launch {
             suspendRunCatching { notifSource.getUnreadCount() }
                 .onSuccess { count ->
-                    if (accounts[siteId.value] != null) {
+                    if (unreadSeqs[siteId.value] == seq && accounts[siteId.value] != null) {
                         updateUnreadCount(siteId, count)
                     }
                 }
@@ -315,19 +454,11 @@ class ForumFeedViewModel private constructor(
         if (!selectedTab.requiresAuth) return
         if (current.topics.isNotEmpty() && current.errorMessage == null) return
         val site = siteRegistry.find(siteId) ?: return
-        loadMoreJobs.remove(siteId.value)?.cancel()
-        updateSiteState(siteId) {
-            it.copy(
-                isLoading = true,
-                isLoadingMore = false,
-                errorMessage = null,
-            )
-        }
-        loadSite(site, tabIdOverride = selectedTab.id, forceRefresh = false)
+        loadSite(site, tabIdOverride = selectedTab.id, forceRefresh = false, isPullRefresh = false)
     }
 
     private fun emitNotice(notice: FeedNotice) {
-        _state.update { it.copy(notice = notice, noticeMessage = notice.message) }
+        _state.update { it.copy(notice = notice) }
     }
 
     private fun onActiveSiteChanged(site: ForumSite) {
@@ -353,8 +484,7 @@ class ForumFeedViewModel private constructor(
 
         val existing = siteStates[siteId.value]
         if (existing?.loaded != true && loadJobs[siteId.value]?.isActive != true) {
-            updateSiteState(siteId) { it.copy(isLoading = true, errorMessage = null) }
-            loadSite(site, tabIdOverride = existing?.selectedTabId, forceRefresh = false)
+            loadSite(site, tabIdOverride = existing?.selectedTabId, forceRefresh = false, isPullRefresh = false)
         }
     }
 
@@ -406,10 +536,12 @@ class ForumFeedViewModel private constructor(
                     topics = cachedFresh.items,
                     nextCursor = cachedFresh.nextCursor,
                     isLoading = false,
-                    isRefreshing = false,
+                    refreshPhase = RefreshPhase.Idle,
                     isLoadingMore = false,
                     loaded = true,
                     errorMessage = null,
+                    loadSeq = it.loadSeq + 1L,
+                    loadMoreSeq = it.loadMoreSeq + 1L,
                 )
             }
             return
@@ -421,13 +553,13 @@ class ForumFeedViewModel private constructor(
                 topics = cachedStale?.items ?: emptyList(),
                 nextCursor = cachedStale?.nextCursor,
                 isLoading = cachedStale == null,
-                isRefreshing = false,
+                refreshPhase = if (cachedStale != null) RefreshPhase.BackgroundRevalidating else RefreshPhase.Idle,
                 isLoadingMore = false,
                 loaded = cachedStale != null,
                 errorMessage = null,
             )
         }
-        loadSite(site, tabIdOverride = tabId, forceRefresh = false)
+        loadSite(site, tabIdOverride = tabId, forceRefresh = false, isPullRefresh = false)
     }
 
     fun refresh() {
@@ -438,85 +570,20 @@ class ForumFeedViewModel private constructor(
         val tabId = current.selectedTabId
             ?: current.tabs.firstOrNull { !it.requiresAuth || accounts[siteId.value] != null }?.id
             ?: current.tabs.firstOrNull()?.id
-        if (tabId == null) {
-            loadSite(site, forceRefresh = true)
-            return
-        }
-        val tab = current.tabs.firstOrNull { it.id == tabId }
-        if (tab != null && tab.requiresAuth && accounts[siteId.value] == null) {
-            emitNotice(
-                FeedNotice(
-                    message = "「${tab.title}」需要登录后查看",
-                    requireLogin = true,
-                    actionSiteId = siteId,
-                ),
-            )
-            return
-        }
-        updateSiteState(siteId) {
-            it.copy(
-                isRefreshing = true,
-                isLoadingMore = false,
-                errorMessage = null,
-            )
-        }
-        loadJobs[siteId.value]?.cancel()
-        loadMoreJobs.remove(siteId.value)?.cancel()
-        loadJobs[siteId.value] = viewModelScope.launch {
-            val epoch = epochFor(siteId)
-            try {
-                val page = runWithChallengeRetry(challengeBridge, sessionGeneration, siteId) {
-                    site.feed.getFeed(tabId, PageCursor.Initial, forceRefresh = true)
-                }
-                if (epochFor(siteId) != epoch) return@launch
-                updateSiteState(siteId) {
-                    it.copy(
-                        selectedTabId = tabId,
-                        topics = page.items,
-                        nextCursor = page.nextCursor,
-                        isRefreshing = false,
-                        isLoading = false,
-                        isLoadingMore = false,
-                        loaded = true,
-                        errorMessage = null,
-                    )
-                }
-                cacheCoordinator?.let { coordinator ->
-                    coordinator.feedCache.put(
-                        siteId = siteId,
-                        tabId = tabId,
-                        pageKey = INITIAL_PAGE_KEY,
-                        result = page,
-                        expectedEpoch = epoch,
-                    )
-                    viewModelScope.launch {
-                        if (coordinator.epochManager.currentEpoch(siteId) != epoch) return@launch
-                        suspendRunCatching {
-                            coordinator.diskCache.putFeed(
-                                siteId = siteId,
-                                tabId = tabId,
-                                pageKey = INITIAL_PAGE_KEY,
-                                result = page,
-                                expectedEpoch = epoch,
-                                epochManager = coordinator.epochManager,
-                            )
-                        }
-                    }
-                }
-            } catch (cancel: CancellationException) {
-                throw cancel
-            } catch (error: Throwable) {
-                if (epochFor(siteId) != epoch) return@launch
-                updateSiteState(siteId) {
-                    it.copy(
-                        isRefreshing = false,
-                        isLoading = false,
-                        loaded = true,
-                        errorMessage = error.toUserMessage(),
-                    )
-                }
+        if (tabId != null) {
+            val tab = current.tabs.firstOrNull { it.id == tabId }
+            if (tab != null && tab.requiresAuth && accounts[siteId.value] == null) {
+                emitNotice(
+                    FeedNotice(
+                        message = "「${tab.title}」需要登录后查看",
+                        requireLogin = true,
+                        actionSiteId = siteId,
+                    ),
+                )
+                return
             }
         }
+        loadSite(site, tabIdOverride = tabId, forceRefresh = true, isPullRefresh = tabId != null)
     }
 
     fun loadMore() {
@@ -526,15 +593,46 @@ class ForumFeedViewModel private constructor(
         val cursor = current.nextCursor ?: return
         val tabId = current.selectedTabId ?: return
         if (current.isLoadingMore || current.isLoading || current.isRefreshing) return
+
+        // 若后台 SWR 首屏回源尚未结束，取消它并推进 loadSeq，杜绝迟到的第 1 页覆盖用户已翻到的第 2 页。
+        if (current.refreshPhase == RefreshPhase.BackgroundRevalidating) {
+            loadJobs.remove(siteId.value)?.cancel()
+        }
         loadMoreJobs.remove(siteId.value)?.cancel()
-        updateSiteState(siteId) { it.copy(isLoadingMore = true) }
+        var myLoadSeq = 0L
+        var myMoreSeq = 0L
+        updateSiteState(siteId) { state ->
+            val nextLoadSeq = if (state.refreshPhase == RefreshPhase.BackgroundRevalidating) {
+                state.loadSeq + 1L
+            } else {
+                state.loadSeq
+            }
+            val nextMoreSeq = state.loadMoreSeq + 1L
+            myLoadSeq = nextLoadSeq
+            myMoreSeq = nextMoreSeq
+            state.copy(
+                refreshPhase = RefreshPhase.Idle,
+                isLoadingMore = true,
+                loadSeq = nextLoadSeq,
+                loadMoreSeq = nextMoreSeq,
+            )
+        }
         loadMoreJobs[siteId.value] = viewModelScope.launch {
+            val epoch = epochFor(siteId)
             try {
                 val page = runWithChallengeRetry(challengeBridge, sessionGeneration, siteId) {
                     site.feed.getFeed(tabId, cursor, forceRefresh = false)
                 }
+                if (epochFor(siteId) != epoch) {
+                    clearStaleLoadMoreIfOwned(siteId, myLoadSeq, myMoreSeq)
+                    return@launch
+                }
                 updateSiteState(siteId) { state ->
-                    if (state.selectedTabId != tabId || state.nextCursor != cursor) {
+                    if (state.loadSeq != myLoadSeq ||
+                        state.loadMoreSeq != myMoreSeq ||
+                        state.selectedTabId != tabId ||
+                        state.nextCursor != cursor
+                    ) {
                         state
                     } else {
                         val seen = state.topics.mapTo(HashSet()) { card -> card.id }
@@ -549,13 +647,24 @@ class ForumFeedViewModel private constructor(
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (error: Throwable) {
+                if (epochFor(siteId) != epoch) {
+                    clearStaleLoadMoreIfOwned(siteId, myLoadSeq, myMoreSeq)
+                    return@launch
+                }
                 val message = error.toUserMessage()
                 val requireLogin = error is ForumError.AuthRequired
                 val state = siteStates[siteId.value]
-                val stillCurrent = state?.selectedTabId == tabId && state.nextCursor == cursor
+                val stillCurrent = state?.loadSeq == myLoadSeq &&
+                    state.loadMoreSeq == myMoreSeq &&
+                    state.selectedTabId == tabId &&
+                    state.nextCursor == cursor
                 val hasTopics = state?.topics?.isNotEmpty() == true
                 updateSiteState(siteId) { currentState ->
-                    if (currentState.selectedTabId == tabId && currentState.nextCursor == cursor) {
+                    if (currentState.loadSeq == myLoadSeq &&
+                        currentState.loadMoreSeq == myMoreSeq &&
+                        currentState.selectedTabId == tabId &&
+                        currentState.nextCursor == cursor
+                    ) {
                         if (hasTopics) {
                             currentState.copy(isLoadingMore = false)
                         } else {
@@ -588,12 +697,14 @@ class ForumFeedViewModel private constructor(
 
     fun logoutActiveSite() {
         val siteId = activeSiteId ?: return
+        if (!loggingOutSites.add(siteId.value)) return
+        publish()
         viewModelScope.launch {
             val previousAccount = accounts[siteId.value]
-            loggingOutSites += siteId.value
             try {
                 sessionCoordinator.logout(siteId)
                 accounts[siteId.value] = null
+                clearPersonalPaneControllers(siteId)
                 resetSiteAfterLogout(siteId, reloadActive = true)
                 if (activeSiteId == siteId) {
                     publish()
@@ -617,6 +728,7 @@ class ForumFeedViewModel private constructor(
                 }
             } finally {
                 loggingOutSites -= siteId.value
+                publish()
             }
         }
     }
@@ -626,9 +738,15 @@ class ForumFeedViewModel private constructor(
      * 并切回公开 Tab；若该站点仍是当前站点则立即以匿名态重新加载。
      */
     private suspend fun resetSiteAfterLogout(siteId: SiteId, reloadActive: Boolean) {
+        cancelUnreadRefresh(siteId)
         unreadCounts[siteId.value] = 0
-        loadJobs[siteId.value]?.cancel()
+        loadJobs.remove(siteId.value)?.cancel()
         loadMoreJobs.remove(siteId.value)?.cancel()
+        val currentAccount = accounts[siteId.value]
+        clearPersonalPaneControllers(
+            siteId = siteId,
+            keepKey = currentAccount?.let { PaneScopeKey.forAccount(siteId, it) },
+        )
         val site = siteRegistry.find(siteId)
         site?.descriptor?.baseUrl?.let { baseUrl ->
             SiteWebStorageCleaner.clearForBaseUrl(baseUrl)
@@ -639,22 +757,22 @@ class ForumFeedViewModel private constructor(
             ?: current?.tabs?.firstOrNull { !it.requiresAuth }
         val isActive = activeSiteId == siteId
         if (publicTab != null) {
-            // 无论当前 Tab 是否要求登录，登出后都清空列表并以匿名态重新加载公开 Tab，
-            // 避免残留登录态的收藏/点赞/私有节点内容。
             updateSiteState(siteId) {
                 it.copy(
                     selectedTabId = publicTab.id,
                     topics = emptyList(),
                     nextCursor = null,
                     isLoading = isActive,
-                    isRefreshing = false,
+                    refreshPhase = RefreshPhase.Idle,
                     isLoadingMore = false,
                     loaded = false,
                     errorMessage = null,
+                    loadSeq = it.loadSeq + 1L,
+                    loadMoreSeq = it.loadMoreSeq + 1L,
                 )
             }
             if (isActive && reloadActive && site != null) {
-                loadSite(site, tabIdOverride = publicTab.id, forceRefresh = false)
+                loadSite(site, tabIdOverride = publicTab.id, forceRefresh = false, isPullRefresh = false)
             }
         } else {
             updateSiteState(siteId) {
@@ -663,9 +781,11 @@ class ForumFeedViewModel private constructor(
                     nextCursor = null,
                     loaded = false,
                     isLoading = false,
-                    isRefreshing = false,
+                    refreshPhase = RefreshPhase.Idle,
                     isLoadingMore = false,
                     errorMessage = null,
+                    loadSeq = it.loadSeq + 1L,
+                    loadMoreSeq = it.loadMoreSeq + 1L,
                 )
             }
         }
@@ -673,40 +793,60 @@ class ForumFeedViewModel private constructor(
     }
 
     fun consumeNotice() {
-        _state.update { it.copy(noticeMessage = null, notice = null) }
+        _state.update { it.copy(notice = null) }
     }
 
     private fun loadSite(
         site: ForumSite,
         tabIdOverride: String? = null,
         forceRefresh: Boolean,
+        isPullRefresh: Boolean,
     ) {
         val siteId = site.descriptor.id
-        loadJobs[siteId.value]?.cancel()
+        loadJobs.remove(siteId.value)?.cancel()
         loadMoreJobs.remove(siteId.value)?.cancel()
-        val existing = siteStates[siteId.value] ?: SiteFeedState()
-        if (existing.tabs.isEmpty()) {
-            updateSiteState(siteId) {
-                it.copy(isLoading = true, isLoadingMore = false, errorMessage = null)
-            }
-        } else if (existing.isLoadingMore) {
-            updateSiteState(siteId) { it.copy(isLoadingMore = false) }
+        var mySeq = 0L
+        updateSiteState(siteId) { current ->
+            val nextSeq = current.loadSeq + 1L
+            mySeq = nextSeq
+            val keepVisibleItems = isPullRefresh || current.topics.isNotEmpty()
+            current.copy(
+                isLoading = !isPullRefresh && !keepVisibleItems,
+                refreshPhase = if (isPullRefresh) {
+                    RefreshPhase.Pulling
+                } else if (keepVisibleItems) {
+                    RefreshPhase.BackgroundRevalidating
+                } else {
+                    RefreshPhase.Idle
+                },
+                isLoadingMore = false,
+                errorMessage = null,
+                loadSeq = nextSeq,
+                loadMoreSeq = current.loadMoreSeq + 1L,
+            )
         }
+        val existingTabs = siteStates[siteId.value]?.tabs.orEmpty()
+        val existingSelectedTab = siteStates[siteId.value]?.selectedTabId
+
         loadJobs[siteId.value] = viewModelScope.launch {
-            var resolvedTabs: List<FeedTab>? = null
+            var resolvedTabs: List<FeedTab>? = existingTabs.takeIf { it.isNotEmpty() }
             var resolvedTabId: String? = null
+            var diskJob: Job? = null
             val epoch = epochFor(siteId)
             try {
-                val tabs = existing.tabs.takeIf { it.isNotEmpty() }
+                val tabs = existingTabs.takeIf { it.isNotEmpty() }
                     ?: runWithChallengeRetry(challengeBridge, sessionGeneration, siteId) {
                         site.feed.getTabs()
                     }
-                if (epochFor(siteId) != epoch) return@launch
+                if (!isCurrentLoad(siteId, mySeq, epoch)) {
+                    clearStaleLoadingIfOwned(siteId, mySeq)
+                    return@launch
+                }
                 resolvedTabs = tabs
                 val loggedIn = accounts[siteId.value] != null
                 val selectedTab = tabIdOverride
                     ?.takeIf { id -> tabs.any { it.id == id } }
-                    ?: existing.selectedTabId?.takeIf { id -> tabs.any { it.id == id } }
+                    ?: existingSelectedTab?.takeIf { id -> tabs.any { it.id == id } }
                     ?: tabs.firstOrNull { tab -> !tab.requiresAuth || loggedIn }?.id
                     ?: tabs.firstOrNull()?.id
                 resolvedTabId = selectedTab
@@ -714,17 +854,21 @@ class ForumFeedViewModel private constructor(
                 val tab = tabs.firstOrNull { it.id == selectedTab }
                 if (tab != null && tab.requiresAuth && !loggedIn) {
                     updateSiteState(siteId) {
-                        it.copy(
-                            tabs = tabs,
-                            selectedTabId = selectedTab,
-                            topics = emptyList(),
-                            nextCursor = null,
-                            isLoading = false,
-                            isRefreshing = false,
-                            isLoadingMore = false,
-                            loaded = true,
-                            errorMessage = null,
-                        )
+                        if (it.loadSeq != mySeq) {
+                            it
+                        } else {
+                            it.copy(
+                                tabs = tabs,
+                                selectedTabId = selectedTab,
+                                topics = emptyList(),
+                                nextCursor = null,
+                                isLoading = false,
+                                refreshPhase = RefreshPhase.Idle,
+                                isLoadingMore = false,
+                                loaded = true,
+                                errorMessage = null,
+                            )
+                        }
                     }
                     if (activeSiteId == siteId) {
                         emitNotice(
@@ -740,17 +884,21 @@ class ForumFeedViewModel private constructor(
 
                 if (selectedTab == null) {
                     updateSiteState(siteId) {
-                        it.copy(
-                            tabs = tabs,
-                            selectedTabId = null,
-                            topics = emptyList(),
-                            nextCursor = null,
-                            isLoading = false,
-                            isRefreshing = false,
-                            isLoadingMore = false,
-                            loaded = true,
-                            errorMessage = null,
-                        )
+                        if (it.loadSeq != mySeq) {
+                            it
+                        } else {
+                            it.copy(
+                                tabs = tabs,
+                                selectedTabId = null,
+                                topics = emptyList(),
+                                nextCursor = null,
+                                isLoading = false,
+                                refreshPhase = RefreshPhase.Idle,
+                                isLoadingMore = false,
+                                loaded = true,
+                                errorMessage = null,
+                            )
+                        }
                     }
                     return@launch
                 }
@@ -762,44 +910,74 @@ class ForumFeedViewModel private constructor(
                         INITIAL_PAGE_KEY,
                     )
                     if (fresh != null) {
-                        if (epochFor(siteId) != epoch) return@launch
+                        if (!isCurrentLoad(siteId, mySeq, epoch)) return@launch
                         updateSiteState(siteId) {
-                            it.copy(
-                                tabs = tabs,
-                                selectedTabId = selectedTab,
-                                topics = fresh.items,
-                                nextCursor = fresh.nextCursor,
-                                isLoading = false,
-                                isRefreshing = false,
-                                isLoadingMore = false,
-                                loaded = true,
-                                errorMessage = null,
-                            )
+                            if (it.loadSeq != mySeq) {
+                                it
+                            } else {
+                                it.copy(
+                                    tabs = tabs,
+                                    selectedTabId = selectedTab,
+                                    topics = fresh.items,
+                                    nextCursor = fresh.nextCursor,
+                                    isLoading = false,
+                                    refreshPhase = RefreshPhase.Idle,
+                                    isLoadingMore = false,
+                                    loaded = true,
+                                    errorMessage = null,
+                                )
+                            }
                         }
                         return@launch
                     }
-                    val snapshot = cacheCoordinator?.feedCache?.getStale(
-                        siteId,
-                        selectedTab,
-                        INITIAL_PAGE_KEY,
-                    ) ?: cacheCoordinator?.diskCache?.getFeed(
+                    val stale = cacheCoordinator?.feedCache?.getStale(
                         siteId,
                         selectedTab,
                         INITIAL_PAGE_KEY,
                     )
-                    if (snapshot != null) {
-                        if (epochFor(siteId) != epoch) return@launch
+                    if (stale != null) {
+                        if (!isCurrentLoad(siteId, mySeq, epoch)) return@launch
                         updateSiteState(siteId) {
-                            it.copy(
-                                tabs = tabs,
-                                selectedTabId = selectedTab,
-                                topics = snapshot.items,
-                                nextCursor = snapshot.nextCursor,
-                                isLoading = false,
-                                isLoadingMore = false,
-                                loaded = true,
-                                errorMessage = null,
-                            )
+                            if (it.loadSeq != mySeq) {
+                                it
+                            } else {
+                                it.copy(
+                                    tabs = tabs,
+                                    selectedTabId = selectedTab,
+                                    topics = stale.items,
+                                    nextCursor = stale.nextCursor,
+                                    isLoading = false,
+                                    refreshPhase = RefreshPhase.BackgroundRevalidating,
+                                    isLoadingMore = false,
+                                    loaded = true,
+                                    errorMessage = null,
+                                )
+                            }
+                        }
+                    } else if (cacheCoordinator != null) {
+                        // 并行读取磁盘快照与发起网络回源，消除冷启磁盘 I/O 阻塞网络发包的瀑布。
+                        diskJob = launch {
+                            val diskSnapshot = suspendRunCatching {
+                                cacheCoordinator.diskCache.getFeed(siteId, selectedTab, INITIAL_PAGE_KEY)
+                            }.getOrNull() ?: return@launch
+                            if (!isCurrentLoad(siteId, mySeq, epoch)) return@launch
+                            updateSiteState(siteId) {
+                                if (it.loadSeq != mySeq || it.topics.isNotEmpty()) {
+                                    it
+                                } else {
+                                    it.copy(
+                                        tabs = tabs,
+                                        selectedTabId = selectedTab,
+                                        topics = diskSnapshot.items,
+                                        nextCursor = diskSnapshot.nextCursor,
+                                        isLoading = false,
+                                        refreshPhase = RefreshPhase.BackgroundRevalidating,
+                                        isLoadingMore = false,
+                                        loaded = true,
+                                        errorMessage = null,
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -809,25 +987,37 @@ class ForumFeedViewModel private constructor(
                         site.feed.getFeed(selectedTab, PageCursor.Initial, forceRefresh)
                     }
                 }
-                val page = cacheCoordinator?.deduplicator?.execute(
-                    siteId = siteId,
-                    epoch = epoch,
-                    key = "feed:$selectedTab:$INITIAL_PAGE_KEY",
-                    block = request,
-                ) ?: request()
-                if (epochFor(siteId) != epoch) return@launch
-                updateSiteState(siteId) {
-                    it.copy(
-                        tabs = tabs,
-                        selectedTabId = selectedTab,
-                        topics = page.items,
-                        nextCursor = page.nextCursor,
-                        isLoading = false,
-                        isRefreshing = false,
-                        isLoadingMore = false,
-                        loaded = true,
-                        errorMessage = null,
+                val page = if (!forceRefresh && cacheCoordinator != null) {
+                    cacheCoordinator.deduplicator.execute(
+                        siteId = siteId,
+                        epoch = epoch,
+                        key = "feed:$selectedTab:$INITIAL_PAGE_KEY",
+                        block = request,
                     )
+                } else {
+                    request()
+                }
+                diskJob?.cancel()
+                if (!isCurrentLoad(siteId, mySeq, epoch)) {
+                    clearStaleLoadingIfOwned(siteId, mySeq)
+                    return@launch
+                }
+                updateSiteState(siteId) {
+                    if (it.loadSeq != mySeq) {
+                        it
+                    } else {
+                        it.copy(
+                            tabs = tabs,
+                            selectedTabId = selectedTab,
+                            topics = page.items,
+                            nextCursor = page.nextCursor,
+                            isLoading = false,
+                            refreshPhase = RefreshPhase.Idle,
+                            isLoadingMore = false,
+                            loaded = true,
+                            errorMessage = null,
+                        )
+                    }
                 }
                 cacheCoordinator?.let { coordinator ->
                     coordinator.feedCache.put(
@@ -852,21 +1042,64 @@ class ForumFeedViewModel private constructor(
                     }
                 }
             } catch (cancel: CancellationException) {
+                diskJob?.cancel()
                 throw cancel
             } catch (error: Throwable) {
-                if (epochFor(siteId) != epoch) return@launch
+                diskJob?.cancel()
+                if (!isCurrentLoad(siteId, mySeq, epoch)) {
+                    clearStaleLoadingIfOwned(siteId, mySeq)
+                    return@launch
+                }
                 val message = error.toUserMessage()
+                val requireLogin = error is ForumError.AuthRequired
+                val hasVisibleTopics = siteStates[siteId.value]?.topics?.isNotEmpty() == true
                 updateSiteState(siteId) {
-                    it.copy(
-                        tabs = resolvedTabs ?: it.tabs,
-                        selectedTabId = resolvedTabId ?: it.selectedTabId,
-                        isLoading = false,
-                        isRefreshing = false,
-                        isLoadingMore = false,
-                        loaded = true,
-                        errorMessage = message,
+                    if (it.loadSeq != mySeq) {
+                        it
+                    } else {
+                        it.copy(
+                            tabs = resolvedTabs ?: it.tabs,
+                            selectedTabId = resolvedTabId ?: it.selectedTabId,
+                            isLoading = false,
+                            refreshPhase = RefreshPhase.Idle,
+                            isLoadingMore = false,
+                            loaded = true,
+                            errorMessage = if (hasVisibleTopics) null else message,
+                        )
+                    }
+                }
+                if (hasVisibleTopics && activeSiteId == siteId) {
+                    emitNotice(
+                        FeedNotice(
+                            message = message,
+                            requireLogin = requireLogin,
+                            actionSiteId = siteId.takeIf { requireLogin },
+                        ),
                     )
                 }
+            }
+        }
+    }
+
+    private fun isCurrentLoad(siteId: SiteId, seq: Long, epoch: Long): Boolean =
+        epochFor(siteId) == epoch && siteStates[siteId.value]?.loadSeq == seq
+
+    private fun clearStaleLoadingIfOwned(siteId: SiteId, seq: Long) {
+        updateSiteState(siteId) { current ->
+            if (current.loadSeq == seq && (current.isLoading || current.refreshPhase != RefreshPhase.Idle)) {
+                current.copy(isLoading = false, refreshPhase = RefreshPhase.Idle)
+            } else {
+                current
+            }
+        }
+    }
+
+    private fun clearStaleLoadMoreIfOwned(siteId: SiteId, loadSeq: Long, loadMoreSeq: Long) {
+        updateSiteState(siteId) { current ->
+            if (current.loadSeq == loadSeq && current.loadMoreSeq == loadMoreSeq && current.isLoadingMore) {
+                current.copy(isLoadingMore = false)
+            } else {
+                current
             }
         }
     }
@@ -876,15 +1109,15 @@ class ForumFeedViewModel private constructor(
 
     private fun updateSiteState(
         siteId: SiteId,
-        transform: (SiteFeedState) -> SiteFeedState,
+        transform: (SiteFeedAggregate) -> SiteFeedAggregate,
     ) {
-        siteStates[siteId.value] = transform(siteStates[siteId.value] ?: SiteFeedState())
+        siteStates[siteId.value] = transform(siteStates[siteId.value] ?: SiteFeedAggregate())
         if (activeSiteId == siteId) publish()
     }
 
     private fun publish() {
         val siteId = activeSiteId ?: return
-        val siteState = siteStates[siteId.value] ?: SiteFeedState()
+        val siteState = siteStates[siteId.value] ?: SiteFeedAggregate()
         val activeSiteObject = siteRegistry.find(siteId)
         val capabilities = activeSiteObject?.descriptor?.capabilities
         val enabledSites = siteRegistry.sites.filter { site ->
@@ -923,6 +1156,7 @@ class ForumFeedViewModel private constructor(
                 isLoading = siteState.isLoading,
                 isRefreshing = siteState.isRefreshing,
                 isLoadingMore = siteState.isLoadingMore,
+                isLoggingOut = siteId.value in loggingOutSites,
                 loaded = siteState.loaded,
                 errorMessage = siteState.errorMessage,
                 supportsSearch = capabilities?.supportsSearch == true && activeSiteObject?.search != null,

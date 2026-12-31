@@ -182,26 +182,37 @@ class MultiSitePreferencesStore(
             .orEmpty()
         if (secret.isNotEmpty()) {
             if (decoded.apiV2Token.isNotEmpty()) {
-                runCatching {
-                    val sanitized = decoded.copy(apiV2Token = "")
-                    dataStore.edit { prefs ->
-                        prefs[siteConfigKey(siteId)] = json.encodeToString(sanitized)
-                    }
-                }
+                clearLegacyPlaintextTokenCas(siteId)
             }
             return decoded.copy(apiV2Token = secret)
         }
         val legacyToken = decoded.apiV2Token.trim()
         if (legacyToken.isEmpty()) return decoded
-        // 兼容历史版本写入 DataStore 的明文 Token：读取时返回，并尝试迁移到加密存储后清空明文。
+        // 兼容历史版本写入 DataStore 的明文 Token：原子条件迁移至加密存储，再用事务内 CAS 清理明文，
+        // 绝不覆盖并发 updateSiteConfig 写入的新配置或新 Token。
         runCatching {
-            store.putSecret(siteId, SECRET_KEY_API_V2_TOKEN, legacyToken)
-            val sanitized = decoded.copy(apiV2Token = "")
+            store.putSecretIfAbsent(siteId, SECRET_KEY_API_V2_TOKEN, legacyToken)
+            clearLegacyPlaintextTokenCas(siteId)
+        }
+        val effectiveToken = runCatching { store.getSecret(siteId, SECRET_KEY_API_V2_TOKEN) }
+            .getOrNull()
+            ?.trim()
+            .orEmpty()
+            .ifEmpty { legacyToken }
+        return decoded.copy(apiV2Token = effectiveToken)
+    }
+
+    private suspend fun clearLegacyPlaintextTokenCas(siteId: SiteId) {
+        val key = siteConfigKey(siteId)
+        runCatching {
             dataStore.edit { prefs ->
-                prefs[siteConfigKey(siteId)] = json.encodeToString(sanitized)
+                val latestRaw = prefs[key] ?: return@edit
+                val latest = decodeSiteConfig(latestRaw)
+                if (latest.apiV2Token.isNotEmpty()) {
+                    prefs[key] = json.encodeToString(latest.copy(apiV2Token = ""))
+                }
             }
         }
-        return decoded.copy(apiV2Token = legacyToken)
     }
 
     fun observeBottomTabs(): Flow<List<HomeNavTab>> = safeData.map { prefs ->

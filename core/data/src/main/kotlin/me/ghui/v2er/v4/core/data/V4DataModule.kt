@@ -11,6 +11,9 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import dagger.multibindings.Multibinds
 import kotlinx.serialization.json.Json
+import me.ghui.v2er.v3.core.data.preferences.SettingsDataStore
+import me.ghui.v2er.v3.core.data.repository.DefaultSettingsRepository
+import me.ghui.v2er.v3.core.data.repository.SettingsRepository
 import me.ghui.v2er.v4.core.data.cache.MultiSiteCacheCoordinator
 import me.ghui.v2er.v4.core.data.cache.MultiSiteCacheEpochManager
 import me.ghui.v2er.v4.core.data.cache.MultiSiteDiskSnapshotCache
@@ -45,9 +48,28 @@ abstract class V4DataModule {
         impl: SiteNetworkConfigSnapshotProvider,
     ): SiteNetworkConfigProvider
 
+    @Binds
+    @Singleton
+    abstract fun bindSettingsRepository(
+        impl: DefaultSettingsRepository,
+    ): SettingsRepository
+
     companion object {
 
         private const val MULTISITE_PREFS_FILE = "v4_multisite_prefs"
+        private const val SETTINGS_PREFS_FILE = "v2er_settings"
+
+        @Provides
+        @Singleton
+        fun provideSettingsDataStore(
+            @ApplicationContext context: Context,
+            secretStore: SiteSecretStore,
+        ): SettingsDataStore = SettingsDataStore(
+            dataStore = PreferenceDataStoreFactory.create(
+                produceFile = { context.preferencesDataStoreFile(SETTINGS_PREFS_FILE) },
+            ),
+            secretStore = secretStore,
+        )
 
         @Provides
         @Singleton

@@ -3,15 +3,10 @@ package me.ghui.v2er.v3.core.network.v2ex.parser
 import me.ghui.v2er.v3.core.model.NewsPage
 import me.ghui.v2er.v3.core.model.NodeNavGroup
 import me.ghui.v2er.v3.core.model.NodeNavItem
-import me.ghui.v2er.v3.core.model.StarredNodeItem
 import me.ghui.v2er.v3.core.model.TopicSummary
-import me.ghui.v2er.v3.core.model.XnaItem
-import me.ghui.v2er.v3.core.model.XnaPage
 import org.jsoup.Jsoup
 
 object FeedParser {
-
-    const val XNA_PAGE_SIZE = 50
 
     fun parseNewsPage(html: String, page: Int = 1): NewsPage {
         val doc = Jsoup.parse(html)
@@ -169,33 +164,6 @@ object FeedParser {
         )
     }
 
-    fun parseXnaPage(html: String, page: Int = 1): XnaPage {
-        val doc = Jsoup.parse(html)
-        val wrapper = doc.selectFirst("div#Wrapper") ?: doc.body()
-        val items = wrapper.select("div.xna-entry").mapNotNull { entry ->
-            val linkEl = entry.selectFirst("div.xna-entry-title a.topic-link") ?: return@mapNotNull null
-            val title = linkEl.text().trim()
-            val link = linkEl.attr("href").trim()
-            if (title.isEmpty() || link.isEmpty()) return@mapNotNull null
-
-            XnaItem(
-                title = title,
-                link = link,
-                avatar = ParserUtils.normalizeAvatar(
-                    entry.selectFirst("div.xna-entry-avatar-container img.avatar")?.attr("src"),
-                ),
-                source = entry.selectFirst("span.xna-entry-source a")?.text()?.trim().orEmpty(),
-                author = entry.selectFirst("span.xna-source-author a")?.text()?.trim().orEmpty(),
-                time = entry.selectFirst("span.xna-entry-date")?.text()?.trim().orEmpty(),
-            )
-        }
-        return XnaPage(
-            items = items,
-            page = page,
-            hasMore = items.size >= XNA_PAGE_SIZE,
-        )
-    }
-
     fun parseNodeNav(html: String): List<NodeNavGroup> {
         val doc = Jsoup.parse(html)
         return doc.select("div.box").mapNotNull { box ->
@@ -210,24 +178,6 @@ object FeedParser {
             }
             if (nodes.isEmpty()) return@mapNotNull null
             NodeNavGroup(category = category, nodes = nodes)
-        }
-    }
-
-    fun parseStarredNodes(html: String): List<StarredNodeItem> {
-        val doc = Jsoup.parse(html)
-        val container = doc.selectFirst("div#my-nodes") ?: doc.body()
-        return container.select("a.fav-node").mapNotNull { a ->
-            val link = a.attr("href").trim()
-            val name = ParserUtils.extractNodeName(link)
-            val title = a.selectFirst("span.fav-node-name")?.ownText()?.trim().orEmpty()
-            if (name.isEmpty() && title.isEmpty()) return@mapNotNull null
-            StarredNodeItem(
-                name = name.ifEmpty { title },
-                title = title.ifEmpty { name },
-                avatar = ParserUtils.normalizeAvatar(a.selectFirst("img")?.attr("src")),
-                topicCount = ParserUtils.parseIntSafe(a.selectFirst("span.fade.f12")?.text()),
-                link = link,
-            )
         }
     }
 

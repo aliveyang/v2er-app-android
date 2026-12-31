@@ -212,11 +212,19 @@ class DiscourseHttpClient(
         val url = resolveUrl(path)
         val gate = trafficGate ?: return sendWriteLoop(method, path, url, body)
         gate.checkNotCoolingDown(siteId)
-        return gate.withWriteAction(siteId, "$method:$path") {
+        return gate.withWriteAction(siteId, writeActionKey(method, path, body)) {
             val result = sendWriteLoop(method, path, url, body)
             gate.recordSuccess(siteId)
             result
         }
+    }
+
+    private fun writeActionKey(method: String, path: String, body: String?): String {
+        if (body.isNullOrEmpty()) return "$method:$path"
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(body.toByteArray(Charsets.UTF_8))
+        val hex = digest.joinToString("") { byte -> "%02x".format(byte) }
+        return "$method:$path:$hex"
     }
 
     private suspend fun <T> gatedRead(block: suspend () -> T): T {
@@ -386,27 +394,8 @@ class DiscourseHttpClient(
             .firstOrNull { it.key.equals(name, ignoreCase = true) }
             ?.value
 
-    private fun parseRetryAfterSeconds(headers: Map<String, String>): Long? {
-        parseRetryAfterValue(headerValue(headers, "retry-after"))?.let { return it }
-        return parseRetryAfterValue(headerValue(headers, "x-ratelimit-reset"))
-    }
-
-    private fun parseRetryAfterValue(raw: String?): Long? {
-        val trimmed = raw?.trim().orEmpty()
-        if (trimmed.isEmpty()) return null
-        trimmed.toLongOrNull()?.let { seconds ->
-            return seconds.takeIf { it >= 0L }
-        }
-        return runCatching {
-            java.time.ZonedDateTime.parse(
-                trimmed,
-                java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME,
-            ).toInstant().toEpochMilli()
-        }.getOrNull()?.let { targetMs ->
-            val seconds = (targetMs - System.currentTimeMillis()) / 1_000L
-            seconds.takeIf { it > 0L }
-        }
-    }
+    private fun parseRetryAfterSeconds(headers: Map<String, String>): Long? =
+        SiteTrafficGate.parseRetryAfterSeconds(headers)
 
     private fun Headers.toMap(): Map<String, String> =
         toMultimap().mapValues { (_, values) -> values.firstOrNull().orEmpty() }

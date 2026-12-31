@@ -3,14 +3,6 @@ package me.ghui.v2er.v3.core.model
 import kotlinx.serialization.Serializable
 
 @Serializable
-data class UserSession(
-    val username: String,
-    val avatar: String = "",
-    val userId: String = "",
-    val isLoggedIn: Boolean = true,
-)
-
-@Serializable
 data class UserTopicItem(
     val id: String,
     val title: String,
@@ -83,39 +75,3 @@ data class DailyCheckInInfo(
     val once: String = "",
     val redeemUrl: String = "",
 )
-
-@Serializable
-data class LoginParam(
-    val usernameField: String,
-    val passwordField: String,
-    val once: String,
-    val captchaField: String? = null,
-    val problemHtml: String? = null,
-) {
-    val needsCaptcha: Boolean
-        get() = !captchaField.isNullOrBlank()
-
-    val isValid: Boolean
-        get() = usernameField.isNotBlank() && passwordField.isNotBlank() && once.isNotBlank()
-}
-
-@Serializable
-sealed interface AuthResult {
-    @Serializable
-    data class Success(
-        val session: UserSession? = null,
-        val message: String = "",
-    ) : AuthResult
-
-    @Serializable
-    data class TwoFactorRequired(
-        val once: String,
-        val title: String = "",
-    ) : AuthResult
-
-    @Serializable
-    data class Error(
-        val message: String,
-        val loginParam: LoginParam? = null,
-    ) : AuthResult
-}

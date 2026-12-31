@@ -91,12 +91,26 @@ fun ContentBlockList(
     bodyTextStyle: TextStyle = MaterialTheme.typography.bodyLarge,
     blockSpacing: Dp = 10.dp,
     linkColor: Color = MaterialTheme.colorScheme.primary,
+    selectable: Boolean = true,
     onLinkClick: (String) -> Unit = {},
     onMentionClick: (String) -> Unit = {},
     onImageClick: (clickedUrl: String, allImages: List<String>) -> Unit = { _, _ -> },
 ) {
     val allImages = remember(blocks) { HtmlContentParser.extractImageUrls(blocks) }
-    SelectionContainer(modifier = modifier) {
+    if (selectable) {
+        SelectionContainer(modifier = modifier) {
+            BlockColumn(
+                blocks = blocks,
+                allImages = allImages,
+                bodyTextStyle = bodyTextStyle,
+                linkColor = linkColor,
+                onLinkClick = onLinkClick,
+                onMentionClick = onMentionClick,
+                onImageClick = onImageClick,
+                spacing = blockSpacing,
+            )
+        }
+    } else {
         BlockColumn(
             blocks = blocks,
             allImages = allImages,
@@ -105,6 +119,7 @@ fun ContentBlockList(
             onLinkClick = onLinkClick,
             onMentionClick = onMentionClick,
             onImageClick = onImageClick,
+            modifier = modifier,
             spacing = blockSpacing,
         )
     }
@@ -127,7 +142,7 @@ private fun BlockColumn(
         verticalArrangement = Arrangement.spacedBy(spacing),
     ) {
         blocks.forEachIndexed { index, block ->
-            key(index, block) {
+            key(index) {
                 BlockItem(
                     block = block,
                     allImages = allImages,
@@ -797,21 +812,28 @@ private fun buildSpansString(
         )
     }
 
-    val inlineContent = mutableMapOf<String, InlineTextContent>()
-    for (emoji in built.emojis) {
-        inlineContent[emoji.id] = InlineTextContent(
-            Placeholder(
-                width = 1.35.em,
-                height = 1.35.em,
-                placeholderVerticalAlign = PlaceholderVerticalAlign.TextBottom,
-            ),
-        ) {
-            AsyncImage(
-                model = emoji.imageUrl,
-                contentDescription = emoji.alt,
-                contentScale = ContentScale.Fit,
-                modifier = Modifier.fillMaxSize(),
-            )
+    val inlineContent = remember(built.emojis) {
+        if (built.emojis.isEmpty()) {
+            emptyMap()
+        } else {
+            val map = LinkedHashMap<String, InlineTextContent>(built.emojis.size)
+            for (emoji in built.emojis) {
+                map[emoji.id] = InlineTextContent(
+                    Placeholder(
+                        width = 1.35.em,
+                        height = 1.35.em,
+                        placeholderVerticalAlign = PlaceholderVerticalAlign.TextBottom,
+                    ),
+                ) {
+                    AsyncImage(
+                        model = emoji.imageUrl,
+                        contentDescription = emoji.alt,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
+            map
         }
     }
     return RenderedSpans(text = built.text, inlineContent = inlineContent)
@@ -831,14 +853,20 @@ private fun buildAnnotatedSpans(
     val text = buildAnnotatedString {
         for (span in spans) {
             when (span) {
-                is InlineSpan.Text -> withStyle(
-                    SpanStyle(
-                        fontWeight = if (span.bold) FontWeight.Bold else null,
-                        fontStyle = if (span.italic) FontStyle.Italic else null,
-                        textDecoration = if (span.strikethrough) TextDecoration.LineThrough else null,
-                    ),
-                ) {
-                    append(span.text)
+                is InlineSpan.Text -> {
+                    if (!span.bold && !span.italic && !span.strikethrough) {
+                        append(span.text)
+                    } else {
+                        withStyle(
+                            SpanStyle(
+                                fontWeight = if (span.bold) FontWeight.Bold else null,
+                                fontStyle = if (span.italic) FontStyle.Italic else null,
+                                textDecoration = if (span.strikethrough) TextDecoration.LineThrough else null,
+                            ),
+                        ) {
+                            append(span.text)
+                        }
+                    }
                 }
 
                 is InlineSpan.Code -> withStyle(

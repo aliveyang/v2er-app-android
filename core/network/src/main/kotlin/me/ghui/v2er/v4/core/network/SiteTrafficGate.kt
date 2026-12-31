@@ -27,8 +27,17 @@ class SiteTrafficGate internal constructor(
 
     constructor() : this(System::currentTimeMillis)
 
+    init {
+        require(maxConcurrentReads > 0) { "maxConcurrentReads must be > 0, was $maxConcurrentReads" }
+    }
+
+    private data class WriteKey(
+        val siteId: String,
+        val actionKey: String,
+    )
+
     private val readSemaphores = ConcurrentHashMap<String, Semaphore>()
-    private val inFlightWrites = ConcurrentHashMap<String, CompletableDeferred<Any?>>()
+    private val inFlightWrites = ConcurrentHashMap<WriteKey, CompletableDeferred<Any?>>()
     private val rateLimitStates = ConcurrentHashMap<String, RateLimitState>()
 
     private class RateLimitState {
@@ -51,7 +60,7 @@ class SiteTrafficGate internal constructor(
         actionKey: String,
         block: suspend () -> T,
     ): T {
-        val key = "${siteId.value}:$actionKey"
+        val key = WriteKey(siteId.value, actionKey)
         while (true) {
             val existing = inFlightWrites[key]
             if (existing != null) {
@@ -68,6 +77,8 @@ class SiteTrafficGate internal constructor(
             if (inFlightWrites.putIfAbsent(key, created) == null) {
                 try {
                     val result = block()
+                    // 先移除再 complete，避免完成后到达的新调用拿到已结束的旧结果。
+                    inFlightWrites.remove(key, created)
                     created.complete(result)
                     return result
                 } catch (t: Throwable) {
@@ -90,15 +101,17 @@ class SiteTrafficGate internal constructor(
         val state = rateLimitStates.getOrPut(siteId.value) { RateLimitState() }
         return synchronized(state) {
             val now = clock()
+            clampCooldownLocked(state, now)
             val activeCooldown = now < state.cooldownUntilMs
             if (!activeCooldown) {
-                state.consecutiveHits += 1
+                state.consecutiveHits = (state.consecutiveHits + 1).coerceAtMost(BACKOFF_SECONDS.size)
             }
             val seconds = when {
                 retryAfterSeconds != null ->
                     retryAfterSeconds.coerceIn(MIN_COOLDOWN_SECONDS, MAX_COOLDOWN_SECONDS)
                 activeCooldown ->
-                    ((state.cooldownUntilMs - now) + 999L) / 1_000L
+                    (((state.cooldownUntilMs - now) + 999L) / 1_000L)
+                        .coerceIn(MIN_COOLDOWN_SECONDS, MAX_COOLDOWN_SECONDS)
                 else ->
                     BACKOFF_SECONDS[(state.consecutiveHits - 1).coerceAtMost(BACKOFF_SECONDS.lastIndex)]
             }
@@ -111,9 +124,13 @@ class SiteTrafficGate internal constructor(
 
     fun remainingCooldownSeconds(siteId: SiteId): Long {
         val state = rateLimitStates[siteId.value] ?: return 0L
-        val remainingMs = synchronized(state) { state.cooldownUntilMs - clock() }
+        val remainingMs = synchronized(state) {
+            val now = clock()
+            clampCooldownLocked(state, now)
+            state.cooldownUntilMs - now
+        }
         if (remainingMs <= 0L) return 0L
-        return (remainingMs + 999L) / 1_000L
+        return ((remainingMs + 999L) / 1_000L).coerceAtMost(MAX_COOLDOWN_SECONDS)
     }
 
     fun checkNotCoolingDown(siteId: SiteId) {
@@ -126,10 +143,19 @@ class SiteTrafficGate internal constructor(
     fun recordSuccess(siteId: SiteId) {
         val state = rateLimitStates[siteId.value] ?: return
         synchronized(state) {
-            if (clock() >= state.cooldownUntilMs) {
+            val now = clock()
+            clampCooldownLocked(state, now)
+            if (now >= state.cooldownUntilMs) {
                 state.consecutiveHits = 0
                 state.cooldownUntilMs = 0L
             }
+        }
+    }
+
+    private fun clampCooldownLocked(state: RateLimitState, now: Long) {
+        val maxUntil = now + MAX_COOLDOWN_SECONDS * 1_000L
+        if (state.cooldownUntilMs > maxUntil) {
+            state.cooldownUntilMs = maxUntil
         }
     }
 
@@ -138,5 +164,33 @@ class SiteTrafficGate internal constructor(
         const val MIN_COOLDOWN_SECONDS = 1L
         const val MAX_COOLDOWN_SECONDS = 120L
         val BACKOFF_SECONDS: List<Long> = listOf(15L, 30L, 60L, 120L)
+
+        fun parseRetryAfterSeconds(headers: Map<String, String>): Long? {
+            val retryAfter = headers.entries
+                .firstOrNull { it.key.equals("retry-after", ignoreCase = true) }
+                ?.value
+            parseRetryAfterValue(retryAfter)?.let { return it }
+            val rateLimitReset = headers.entries
+                .firstOrNull { it.key.equals("x-ratelimit-reset", ignoreCase = true) }
+                ?.value
+            return parseRetryAfterValue(rateLimitReset)
+        }
+
+        fun parseRetryAfterValue(raw: String?): Long? {
+            val trimmed = raw?.trim().orEmpty()
+            if (trimmed.isEmpty()) return null
+            trimmed.toLongOrNull()?.let { seconds ->
+                return seconds.takeIf { it >= 0L }
+            }
+            return runCatching {
+                java.time.ZonedDateTime.parse(
+                    trimmed,
+                    java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME,
+                ).toInstant().toEpochMilli()
+            }.getOrNull()?.let { targetMs ->
+                val seconds = (targetMs - System.currentTimeMillis()) / 1_000L
+                seconds.takeIf { it > 0L }
+            }
+        }
     }
 }

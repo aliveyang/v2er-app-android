@@ -75,11 +75,7 @@ class ForumSearchViewModel @Inject constructor(
     private val sessionGeneration: SiteSessionGeneration? = null,
 ) : ViewModel() {
 
-    val siteId: SiteId = savedStateHandle.get<String>(ARG_SITE_ID)
-        ?.takeIf { it.isNotBlank() }
-        ?.let { raw -> runCatching { SiteId(raw) }.getOrNull() }
-        ?: siteRegistry.sites.firstOrNull()?.descriptor?.id
-        ?: SiteId.V2EX
+    val siteId: SiteId = savedStateHandle.resolveSiteId(ARG_SITE_ID, siteRegistry)
 
     data class UiState(
         val siteId: SiteId,
@@ -116,6 +112,8 @@ class ForumSearchViewModel @Inject constructor(
 
     private var loadJob: Job? = null
     private var loadMoreJob: Job? = null
+    private var searchSeq: Long = 0L
+    private var loadMoreSeq: Long = 0L
 
     init {
         viewModelScope.launch {
@@ -130,20 +128,24 @@ class ForumSearchViewModel @Inject constructor(
     }
 
     fun onSortChange(sort: SearchSort) {
-        if (_state.value.sort == sort) return
+        val current = _state.value
+        if (current.sort == sort) return
         _state.update { it.copy(sort = sort) }
-        if (_state.value.hasSearched && _state.value.query.isNotBlank()) {
-            search()
+        val activeKeyword = current.submittedQuery.ifBlank { current.query.trim() }
+        if (current.hasSearched && activeKeyword.isNotBlank()) {
+            search(keywordOverride = activeKeyword)
         }
     }
 
-    fun search() {
+    fun search(keywordOverride: String? = null) {
         val current = _state.value
         val site = siteRegistry.find(siteId)
-        val keyword = current.query.trim()
+        val keyword = (keywordOverride ?: current.query).trim()
         loadJob?.cancel()
         loadMoreJob?.cancel()
         loadMoreJob = null
+        val mySeq = ++searchSeq
+        loadMoreSeq++
         if (keyword.isEmpty()) {
             _state.update { it.copy(isSearching = false, isLoadingMore = false) }
             return
@@ -186,7 +188,10 @@ class ForumSearchViewModel @Inject constructor(
                     )
                 }
                 _state.update { state ->
-                    if (state.submittedQuery != keyword || state.submittedSort != sort) {
+                    if (searchSeq != mySeq ||
+                        state.submittedQuery != keyword ||
+                        state.submittedSort != sort
+                    ) {
                         state
                     } else {
                         state.copy(
@@ -202,7 +207,10 @@ class ForumSearchViewModel @Inject constructor(
             } catch (error: Throwable) {
                 val message = error.toUserMessage()
                 _state.update { state ->
-                    if (state.submittedQuery != keyword || state.submittedSort != sort) {
+                    if (searchSeq != mySeq ||
+                        state.submittedQuery != keyword ||
+                        state.submittedSort != sort
+                    ) {
                         state
                     } else {
                         state.copy(
@@ -224,6 +232,8 @@ class ForumSearchViewModel @Inject constructor(
         val sort = current.submittedSort
         if (keyword.isEmpty() || current.isLoadingMore || current.isSearching) return
         loadMoreJob?.cancel()
+        val mySearchSeq = searchSeq
+        val myMoreSeq = ++loadMoreSeq
         _state.update { it.copy(isLoadingMore = true) }
         loadMoreJob = viewModelScope.launch {
             try {
@@ -234,7 +244,9 @@ class ForumSearchViewModel @Inject constructor(
                     )
                 }
                 _state.update { state ->
-                    if (state.submittedQuery != keyword ||
+                    if (searchSeq != mySearchSeq ||
+                        loadMoreSeq != myMoreSeq ||
+                        state.submittedQuery != keyword ||
                         state.submittedSort != sort ||
                         state.nextCursor != cursor
                     ) {
@@ -254,7 +266,9 @@ class ForumSearchViewModel @Inject constructor(
             } catch (error: Throwable) {
                 val message = error.toUserMessage()
                 _state.update { state ->
-                    if (state.submittedQuery != keyword ||
+                    if (searchSeq != mySearchSeq ||
+                        loadMoreSeq != myMoreSeq ||
+                        state.submittedQuery != keyword ||
                         state.submittedSort != sort ||
                         state.nextCursor != cursor
                     ) {

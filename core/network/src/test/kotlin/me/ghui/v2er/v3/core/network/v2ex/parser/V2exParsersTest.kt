@@ -1,9 +1,7 @@
 package me.ghui.v2er.v3.core.network.v2ex.parser
 
-import me.ghui.v2er.v3.core.model.AuthResult
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -51,24 +49,7 @@ class V2exParsersTest {
     }
 
     @Test
-    fun feedParser_parsesXnaAndNodeNavAndStarredNodes() {
-        val xnaHtml = """
-            <div id="Wrapper">
-              <div class="xna-entry">
-                <div class="xna-entry-avatar-container"><img class="avatar" src="//cdn.v2ex.com/a_mini.png" /></div>
-                <div class="xna-entry-title"><a class="topic-link" href="https://example.com/post">Android 14 Guide</a></div>
-                <span class="xna-entry-source"><a href="#">TechBlog</a></span>
-                <span class="xna-source-author"><a href="#">dev</a></span>
-                <span class="xna-entry-date">2 小时前</span>
-              </div>
-            </div>
-        """.trimIndent()
-        val xna = FeedParser.parseXnaPage(xnaHtml, page = 1)
-        assertEquals(1, xna.items.size)
-        assertFalse(xna.hasMore)
-        assertEquals("Android 14 Guide", xna.items[0].title)
-        assertEquals("TechBlog", xna.items[0].source)
-
+    fun feedParser_parsesNodeNav() {
         val planesHtml = """
             <div class="box">
               <div class="header">技术 <span class="fr">10 nodes</span></div>
@@ -83,20 +64,6 @@ class V2exParsersTest {
         assertEquals("技术", nav[0].category)
         assertEquals(2, nav[0].nodes.size)
         assertEquals("android", nav[0].nodes[0].name)
-
-        val starNodesHtml = """
-            <div id="my-nodes">
-              <a class="fav-node" href="/go/python">
-                <img src="//cdn.v2ex.com/nav/python_normal.png" />
-                <span class="fav-node-name">Python<span class="fade f12">1234</span></span>
-              </a>
-            </div>
-        """.trimIndent()
-        val starredNodes = FeedParser.parseStarredNodes(starNodesHtml)
-        assertEquals(1, starredNodes.size)
-        assertEquals("python", starredNodes[0].name)
-        assertEquals("Python", starredNodes[0].title)
-        assertEquals(1234, starredNodes[0].topicCount)
     }
 
     @Test
@@ -190,53 +157,6 @@ class V2exParsersTest {
         assertEquals("5002", r2.id)
         assertEquals(2, r2.floor)
         assertTrue(r2.isOp)
-    }
-
-    @Test
-    fun authParser_parsesLoginParamAndThreeLoginStates() {
-        val signinHtml = """
-            <form method="post" action="/signin">
-              <input type="text" class="sl" name="u_field_hash" autofocus="autofocus" />
-              <input type="password" class="sl" name="p_field_hash" />
-              <input type="text" class="sl" name="c_field_hash" placeholder="请输入验证码" />
-              <input type="hidden" name="once" value="54321" />
-            </form>
-        """.trimIndent()
-        val param = AuthParser.parseLoginParam(signinHtml)
-        assertTrue(param.isValid)
-        assertEquals("u_field_hash", param.usernameField)
-        assertEquals("p_field_hash", param.passwordField)
-        assertEquals("c_field_hash", param.captchaField)
-        assertEquals("54321", param.once)
-        assertTrue(param.needsCaptcha)
-
-        val twoFactorHtml = """
-            <form method="post" action="/2fa">
-              <table><tr><td>你的 V2EX 账号已经开启了两步验证</td></tr></table>
-              <input type="hidden" name="once" value="99112" />
-            </form>
-        """.trimIndent()
-        val twoFactor = AuthParser.parseLoginResponse(twoFactorHtml, "https://edge.v2ex.com/2fa")
-        assertTrue(twoFactor is AuthResult.TwoFactorRequired)
-        assertEquals("99112", (twoFactor as AuthResult.TwoFactorRequired).once)
-
-        val errorHtml = """
-            <div class="problem">请解决以下问题然后再提交：<ul><li>验证码不正确</li></ul></div>
-            $signinHtml
-        """.trimIndent()
-        val error = AuthParser.parseLoginResponse(errorHtml, "https://edge.v2ex.com/signin")
-        assertTrue(error is AuthResult.Error)
-        assertTrue((error as AuthResult.Error).message.contains("验证码不正确"))
-        assertNotNull(error.loginParam)
-
-        val successHtml = """
-            <div id="Top"><a href="/member/v2user">v2user</a></div>
-            <img src="//cdn.v2ex.com/avatar/v2_normal.png" />
-            <div class="cell"><input type="button" onclick="location.href = '/balance';" /></div>
-        """.trimIndent()
-        val success = AuthParser.parseLoginResponse(successHtml, "https://www.v2ex.com/mission/daily")
-        assertTrue(success is AuthResult.Success)
-        assertEquals("v2user", (success as AuthResult.Success).session?.username)
     }
 
     @Test
@@ -422,7 +342,7 @@ class V2exParsersTest {
     }
 
     @Test
-    fun notificationAndEditorParsers_parseExpectedFields() {
+    fun notificationParser_parsesExpectedFields() {
         val notifHtml = """
             <div id="Main"><div class="box">
               <div class="header"><div class="fr f12"><strong>15</strong></div></div>
@@ -441,17 +361,5 @@ class V2exParsersTest {
         assertEquals("bob", notifPage.items[0].senderName)
         assertEquals("888999", notifPage.items[0].topicId)
         assertEquals("@alice 你好", notifPage.items[0].contentHtml)
-
-        val createHtml = """
-            <div id="Wrapper">
-              <input type="hidden" name="once" value="66778" />
-              <a class="node" href="javascript:chooseNode('android')">Android</a>
-              <a class="node" href="javascript:chooseNode('qna')">问与答</a>
-            </div>
-        """.trimIndent()
-        val createPage = EditorParser.parseCreateTopicPage(createHtml)
-        assertTrue(createPage.isValid)
-        assertEquals("66778", createPage.once)
-        assertEquals(listOf("android", "qna"), createPage.hotNodeIds)
     }
 }

@@ -1,43 +1,63 @@
 package me.ghui.v2er.v4.core.data.cache
 
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.decodeFromStream
+import kotlinx.serialization.json.encodeToStream
 import me.ghui.v2er.v4.core.forum.BoardGroup
 import me.ghui.v2er.v4.core.forum.PagedResult
 import me.ghui.v2er.v4.core.forum.SiteId
 import me.ghui.v2er.v4.core.forum.TopicCard
 import me.ghui.v2er.v4.core.forum.TopicDetailPage
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 
 /**
- * Atomic disk snapshot cache partitioned per [SiteId] under `cacheDir/v4_snapshots/${siteId}/`.
+ * Atomic disk snapshot cache partitioned per [SiteId] under `cacheDir/v4_snapshots_v2/${siteDir}/`.
  *
  * Layout per site:
  * - `feed_*.json` — home feed snapshots
  * - `boards_nav.json` — public board/category navigation snapshot (retained across sessions)
  * - `topics/topic_*.json` — topic detail snapshots, capped at [MAX_TOPICS_PER_SITE] per site
  *
- * Writes always go through a `.tmp` file followed by an atomic move with a safe fallback.
+ * Writes serialize outside the per-site mutex and always go through a `.tmp` file followed by an
+ * atomic move with a safe fallback.
  */
+@OptIn(ExperimentalSerializationApi::class)
 class MultiSiteDiskSnapshotCache(
     private val cacheDir: File,
-    private val json: Json = Json {
+    json: Json = Json {
         ignoreUnknownKeys = true
-        encodeDefaults = true
+        encodeDefaults = false
     },
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
+
+    // 统一省略默认值字段，结合 ContentBlock 短 @SerialName 显著压缩磁盘体积与编解码耗时。
+    private val snapshotJson: Json = Json(json) {
+        ignoreUnknownKeys = true
+        encodeDefaults = false
+    }
 
     @Serializable
     private data class SnapshotEnvelope<T>(
@@ -50,15 +70,33 @@ class MultiSiteDiskSnapshotCache(
     }
 
     private val siteMutexes = ConcurrentHashMap<String, Mutex>()
+    private val createdDirs = ConcurrentHashMap.newKeySet<String>()
+    private val topicWriteSeq = AtomicLong(0L)
+    // Per-site in-memory index: topic file name -> (savedAtMs, monotonicWriteSeq), guarded by siteMutex.
+    private val topicIndexBySite = ConcurrentHashMap<String, LinkedHashMap<String, Pair<Long, Long>>>()
 
     private fun siteMutex(siteId: SiteId): Mutex =
         siteMutexes.computeIfAbsent(siteId.value) { Mutex() }
 
-    fun siteDir(siteId: SiteId): File =
-        File(rootDir, safeSegment(siteId.value)).apply { mkdirs() }
+    fun siteDir(siteId: SiteId): File {
+        val dir = File(rootDir, siteDirectorySegment(siteId.value))
+        ensureDir(dir)
+        return dir
+    }
 
-    private fun topicsDir(siteId: SiteId): File =
-        File(siteDir(siteId), TOPIC_SUBDIR).apply { mkdirs() }
+    private fun topicsDir(siteId: SiteId): File {
+        val dir = File(siteDir(siteId), TOPIC_SUBDIR)
+        ensureDir(dir)
+        return dir
+    }
+
+    private fun ensureDir(dir: File) {
+        val path = dir.path
+        if (createdDirs.contains(path) && dir.isDirectory) return
+        if (dir.mkdirs() || dir.isDirectory) {
+            createdDirs.add(path)
+        }
+    }
 
     suspend fun getFeed(
         siteId: SiteId,
@@ -79,6 +117,12 @@ class MultiSiteDiskSnapshotCache(
         expectedEpoch: Long? = null,
         epochManager: MultiSiteCacheEpochManager? = null,
     ) {
+        val savedAt = clock()
+        val encoded = encodeSnapshotBytes(
+            dataSerializer = PagedResult.serializer(TopicCard.serializer()),
+            savedAtMs = savedAt,
+            data = result,
+        ) ?: return
         siteMutex(siteId).withLock {
             if (expectedEpoch != null &&
                 epochManager != null &&
@@ -86,10 +130,10 @@ class MultiSiteDiskSnapshotCache(
             ) {
                 return@withLock
             }
-            writeSnapshot(
+            writeSnapshotBytes(
                 file = feedFile(siteId, tabId, pageKey),
-                dataSerializer = PagedResult.serializer(TopicCard.serializer()),
-                data = result,
+                bytes = encoded,
+                savedAtMs = savedAt,
             )
         }
     }
@@ -104,10 +148,16 @@ class MultiSiteDiskSnapshotCache(
     )
 
     suspend fun putBoardGroups(siteId: SiteId, groups: List<BoardGroup>) {
-        writeSnapshot(
-            file = navigationFile(siteId),
+        val savedAt = clock()
+        val encoded = encodeSnapshotBytes(
             dataSerializer = ListSerializer(BoardGroup.serializer()),
+            savedAtMs = savedAt,
             data = groups,
+        ) ?: return
+        writeSnapshotBytes(
+            file = navigationFile(siteId),
+            bytes = encoded,
+            savedAtMs = savedAt,
         )
     }
 
@@ -132,6 +182,12 @@ class MultiSiteDiskSnapshotCache(
         epochManager: MultiSiteCacheEpochManager? = null,
     ) {
         if (topicId.isBlank()) return
+        val savedAt = clock()
+        val encoded = encodeSnapshotBytes(
+            dataSerializer = TopicDetailPage.serializer(),
+            savedAtMs = savedAt,
+            data = page,
+        ) ?: return
         siteMutex(siteId).withLock {
             if (expectedEpoch != null &&
                 epochManager != null &&
@@ -139,19 +195,42 @@ class MultiSiteDiskSnapshotCache(
             ) {
                 return@withLock
             }
-            writeSnapshot(
-                file = topicFile(siteId, topicId),
-                dataSerializer = TopicDetailPage.serializer(),
-                data = page,
+            val file = topicFile(siteId, topicId)
+            writeSnapshotBytes(
+                file = file,
+                bytes = encoded,
+                savedAtMs = savedAt,
             )
-            trimTopicSnapshots(siteId)
+            recordTopicAndTrimLocked(siteId, file.name, savedAt)
         }
     }
 
     suspend fun invalidateTopic(siteId: SiteId, topicId: String) {
         if (topicId.isBlank()) return
-        withContext(Dispatchers.IO) {
-            runCatching { topicFile(siteId, topicId).delete() }
+        siteMutex(siteId).withLock {
+            withContext(ioDispatcher) {
+                val file = topicFile(siteId, topicId)
+                runCatching { file.delete() }
+                topicIndexBySite[siteId.value]?.remove(file.name)
+            }
+        }
+    }
+
+    /**
+     * Invalidates bookmark/starred feed snapshots on disk for [siteId] only.
+     */
+    suspend fun invalidateBookmarks(siteId: SiteId) {
+        siteMutex(siteId).withLock {
+            withContext(ioDispatcher) {
+                runCatching {
+                    val dir = siteDir(siteId)
+                    dir.listFiles()?.forEach { file ->
+                        if (file.isFile && isBookmarkFeedFileName(file.name)) {
+                            file.delete()
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -161,7 +240,7 @@ class MultiSiteDiskSnapshotCache(
      */
     suspend fun clearSessionSnapshots(siteId: SiteId) {
         siteMutex(siteId).withLock {
-            withContext(Dispatchers.IO) {
+            withContext(ioDispatcher) {
                 runCatching {
                     val dir = siteDir(siteId)
                     dir.listFiles()?.forEach { file ->
@@ -170,6 +249,7 @@ class MultiSiteDiskSnapshotCache(
                         }
                     }
                     topicsDir(siteId).listFiles()?.forEach { it.delete() }
+                    topicIndexBySite.remove(siteId.value)
                 }
             }
         }
@@ -188,16 +268,25 @@ class MultiSiteDiskSnapshotCache(
         file: File,
         dataSerializer: KSerializer<T>,
         maxAgeMs: Long,
-    ): T? = withContext(Dispatchers.IO) {
+    ): T? = withContext(ioDispatcher) {
         if (!file.exists() || !file.isFile) return@withContext null
+        val now = clock()
+        if (maxAgeMs > 0L) {
+            val modified = file.lastModified()
+            // 文件系统 mtime 可能按秒截断；留 2s 容差做零解析快速过期淘汰，边界内交由信封精确校验。
+            if (modified > 0L && now - modified > maxAgeMs + MTIME_FAST_PATH_TOLERANCE_MS) {
+                return@withContext null
+            }
+        }
         runCatching {
-            val raw = file.readText()
-            if (raw.isBlank()) return@runCatching null
-            val envelope = json.decodeFromString(
-                SnapshotEnvelope.serializer(dataSerializer),
-                raw,
-            )
-            if (maxAgeMs > 0L && clock() - envelope.savedAtMs > maxAgeMs) {
+            if (file.length() <= 0L) return@runCatching null
+            val envelope = BufferedInputStream(FileInputStream(file), IO_BUFFER_BYTES).use { stream ->
+                snapshotJson.decodeFromStream(
+                    SnapshotEnvelope.serializer(dataSerializer),
+                    stream,
+                )
+            }
+            if (maxAgeMs > 0L && now - envelope.savedAtMs > maxAgeMs) {
                 null
             } else {
                 envelope.data
@@ -205,25 +294,41 @@ class MultiSiteDiskSnapshotCache(
         }.getOrNull()
     }
 
-    private suspend fun <T> writeSnapshot(
-        file: File,
+    private suspend fun <T> encodeSnapshotBytes(
         dataSerializer: KSerializer<T>,
+        savedAtMs: Long,
         data: T,
-    ) = withContext(Dispatchers.IO) {
+    ): ByteArray? = withContext(Dispatchers.Default) {
         runCatching {
-            file.parentFile?.mkdirs()
-            val payload = json.encodeToString(
+            val buffer = ByteArrayOutputStream(DEFAULT_ENCODE_BUFFER_BYTES)
+            snapshotJson.encodeToStream(
                 SnapshotEnvelope.serializer(dataSerializer),
-                SnapshotEnvelope(savedAtMs = clock(), data = data),
+                SnapshotEnvelope(savedAtMs = savedAtMs, data = data),
+                buffer,
             )
+            buffer.toByteArray()
+        }.getOrNull()
+    }
+
+    private suspend fun writeSnapshotBytes(
+        file: File,
+        bytes: ByteArray,
+        savedAtMs: Long,
+    ) = withContext(ioDispatcher) {
+        runCatching {
+            file.parentFile?.let(::ensureDir)
             val tmp = File(file.parentFile, "${file.name}.${UUID.randomUUID()}$TMP_SUFFIX")
             try {
-                tmp.writeText(payload)
+                BufferedOutputStream(FileOutputStream(tmp), IO_BUFFER_BYTES).use { out ->
+                    out.write(bytes)
+                }
                 val moved = moveAtomically(tmp, file)
                 if (!moved) {
-                    file.writeText(payload)
+                    BufferedOutputStream(FileOutputStream(file), IO_BUFFER_BYTES).use { out ->
+                        out.write(bytes)
+                    }
                 }
-                runCatching { file.setLastModified(clock()) }
+                runCatching { file.setLastModified(savedAtMs) }
             } finally {
                 if (tmp.exists()) {
                     runCatching { tmp.delete() }
@@ -258,27 +363,75 @@ class MultiSiteDiskSnapshotCache(
             true
         }.getOrDefault(false)
 
-    private suspend fun trimTopicSnapshots(siteId: SiteId) = withContext(Dispatchers.IO) {
+    private suspend fun recordTopicAndTrimLocked(
+        siteId: SiteId,
+        fileName: String,
+        savedAtMs: Long,
+    ) = withContext(ioDispatcher) {
         runCatching {
-            val files = topicsDir(siteId).listFiles { f ->
-                f.isFile && f.name.startsWith(TOPIC_PREFIX) && f.name.endsWith(".json")
-            } ?: return@runCatching
-            if (files.size <= MAX_TOPICS_PER_SITE) return@runCatching
-            files.sortedWith(
-                compareByDescending<File> { it.lastModified() }.thenBy { it.name },
-            )
+            val dir = topicsDir(siteId)
+            val index = topicIndexBySite.getOrPut(siteId.value) {
+                val seeded = LinkedHashMap<String, Pair<Long, Long>>()
+                val existing = dir.listFiles { f ->
+                    f.isFile && f.name.startsWith(TOPIC_PREFIX) && f.name.endsWith(".json")
+                }.orEmpty()
+                existing.sortedWith(compareBy<File> { it.lastModified() }.thenBy { it.name })
+                    .forEach { file ->
+                        seeded[file.name] = file.lastModified() to topicWriteSeq.incrementAndGet()
+                    }
+                seeded
+            }
+            index.remove(fileName)
+            index[fileName] = savedAtMs to topicWriteSeq.incrementAndGet()
+            if (index.size <= MAX_TOPICS_PER_SITE) return@runCatching
+            // 始终按 (savedAtMs, writeSeq) 保留最新的 MAX_TOPICS_PER_SITE 篇，
+            // 同秒/固定时钟连续写入绝不会把刚写入的最新 Topic 误删。
+            val toEvict = index.entries
+                .sortedWith(
+                    compareByDescending<Map.Entry<String, Pair<Long, Long>>> { it.value.first }
+                        .thenByDescending { it.value.second },
+                )
                 .drop(MAX_TOPICS_PER_SITE)
-                .forEach { it.delete() }
+                .map { it.key }
+            for (evictedName in toEvict) {
+                index.remove(evictedName)
+                runCatching { File(dir, evictedName).delete() }
+            }
         }
     }
 
-    private fun safeSegment(raw: String): String = raw.replace(Regex("[^A-Za-z0-9_\\-]"), "_")
+    private fun isBookmarkFeedFileName(name: String): Boolean {
+        if (!name.startsWith(FEED_PREFIX) || !name.endsWith(".json")) return false
+        val lower = name.lowercase()
+        return lower.contains("bookmark") || lower.contains("starred")
+    }
+
+    private fun siteDirectorySegment(raw: String): String {
+        val safe = safeSegment(raw)
+        if (safe == raw && !raw.contains(HASH_MARKER)) {
+            return raw
+        }
+        return "${safe}${HASH_MARKER}${sha256Prefix16(raw)}"
+    }
+
+    private fun safeSegment(raw: String): String = raw.replace(SAFE_SEGMENT_REGEX, "_")
 
     private fun fileSafeKey(raw: String): String =
         "${safeSegment(raw)}_${Integer.toHexString(raw.hashCode())}"
 
+    private fun sha256Prefix16(raw: String): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(raw.toByteArray(Charsets.UTF_8))
+        val sb = StringBuilder(16)
+        for (i in 0 until 8) {
+            val b = digest[i].toInt() and 0xFF
+            sb.append(HEX_CHARS[b ushr 4])
+            sb.append(HEX_CHARS[b and 0x0F])
+        }
+        return sb.toString()
+    }
+
     companion object {
-        const val SNAPSHOT_DIR = "v4_snapshots"
+        const val SNAPSHOT_DIR = "v4_snapshots_v2"
         const val TOPIC_SUBDIR = "topics"
         const val FEED_PREFIX = "feed_"
         const val TOPIC_PREFIX = "topic_"
@@ -288,5 +441,15 @@ class MultiSiteDiskSnapshotCache(
         const val MAX_TOPICS_PER_SITE = 20
         const val DEFAULT_DISK_MAX_AGE_MS = 7L * 24 * 60 * 60 * 1000L
         const val NAVIGATION_DISK_MAX_AGE_MS = 24L * 60 * 60 * 1000L
+
+        private const val HASH_MARKER = "__h_"
+        private const val IO_BUFFER_BYTES = 16 * 1024
+        private const val DEFAULT_ENCODE_BUFFER_BYTES = 4 * 1024
+        private const val MTIME_FAST_PATH_TOLERANCE_MS = 2_000L
+        private val SAFE_SEGMENT_REGEX = Regex("[^A-Za-z0-9_\\-]")
+        private val HEX_CHARS = charArrayOf(
+            '0', '1', '2', '3', '4', '5', '6', '7',
+            '8', '9', 'a', 'b', 'c', 'd', 'e', 'f',
+        )
     }
 }

@@ -30,6 +30,11 @@ class MultiSiteCacheCoordinator(
     )
     val topicReplyEvents: SharedFlow<TopicReplyEvent> = _topicReplyEvents.asSharedFlow()
 
+    private val _bookmarkToggleEvents = MutableSharedFlow<SiteId>(
+        extraBufferCapacity = 16,
+    )
+    val bookmarkToggleEvents: SharedFlow<SiteId> = _bookmarkToggleEvents.asSharedFlow()
+
     /**
      * Called after a site's session identity changes (login/logout/account switch/expiry): advances
      * that site's cache epoch, clears its in-memory caches and drops its session disk snapshots.
@@ -47,15 +52,17 @@ class MultiSiteCacheCoordinator(
      */
     suspend fun onTopicReplied(siteId: SiteId, topicId: String, replyDelta: Int = 1) {
         topicCache.invalidateTopic(siteId, topicId)
-        diskCache.invalidateTopic(siteId, topicId)
         feedCache.updateTopicReplyCount(siteId, topicId, replyDelta)
+        diskCache.invalidateTopic(siteId, topicId)
         _topicReplyEvents.tryEmit(TopicReplyEvent(siteId, topicId, replyDelta))
     }
 
     suspend fun onBookmarkToggled(siteId: SiteId, topicId: String) {
         feedCache.invalidateBookmarks(siteId)
         topicCache.invalidateTopic(siteId, topicId)
+        diskCache.invalidateBookmarks(siteId)
         diskCache.invalidateTopic(siteId, topicId)
+        _bookmarkToggleEvents.tryEmit(siteId)
     }
 
     suspend fun onTopicLiked(siteId: SiteId, topicId: String) {

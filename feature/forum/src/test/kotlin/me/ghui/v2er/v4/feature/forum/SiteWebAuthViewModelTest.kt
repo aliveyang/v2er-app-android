@@ -460,6 +460,152 @@ class SiteWebAuthViewModelTest {
         assertNull(bridge.pendingChallenge.value)
     }
 
+    @Test
+    fun `auto settled challenge followed by manual complete does not poison fresh clearance`() = runTest {
+        val site = FakeAuthSite(linuxDoDescriptor())
+        val env = TestAuthEnv(listOf(site))
+        val webViewCookies = mutableMapOf<String, String>()
+        val cookieStore = newCookieStore(webViewCookies, SiteId.LINUX_DO, "https://linux.do")
+        val generation = SiteSessionGeneration()
+        val bridge = ChallengeBridge(generation)
+        val viewModel = SiteWebAuthViewModel(
+            cookieStore = cookieStore,
+            userAgentProvider = SiteUserAgentProvider(),
+            sessionCoordinator = SiteSessionCoordinator(env.registry, env.prefs, cookieStore, generation),
+            challengeBridge = bridge,
+            ioDispatcher = testDispatcher,
+            sessionGeneration = generation,
+            siteRegistry = env.registry,
+        )
+
+        val result = async {
+            bridge.requestChallenge(SiteId.LINUX_DO, "https://linux.do/latest", "cf")
+        }
+        runCurrent()
+        val pending = bridge.pendingChallenge.value!!
+        viewModel.trackChallenge(pending.id, SiteId.LINUX_DO, "https://linux.do/latest")
+        advanceUntilIdle()
+
+        // 1. Auto-settle via onPageFinished with fresh clearance
+        webViewCookies["https://linux.do/latest"] = "cf_clearance=brand-new-clearance"
+        viewModel.onPageFinished(
+            siteId = SiteId.LINUX_DO,
+            currentUrl = "https://linux.do/latest",
+            initialUrl = "https://linux.do/latest",
+            loginMode = false,
+            challengeRequestId = pending.id,
+        )
+        advanceUntilIdle()
+        assertTrue(result.await())
+        assertEquals(1L, generation.currentClearanceGen(SiteId.LINUX_DO))
+        assertFalse(generation.isClearanceChallenged("brand-new-clearance"))
+
+        // 2. User taps "完成" after auto-settle: must finish navigation cleanly WITHOUT poisoning brand-new-clearance
+        var finishedCalls = 0
+        viewModel.complete(
+            siteId = SiteId.LINUX_DO,
+            currentUrl = "https://linux.do/latest",
+            loginMode = false,
+            challengeRequestId = pending.id,
+            onFinished = { finishedCalls++ },
+        )
+        advanceUntilIdle()
+
+        assertEquals(1, finishedCalls)
+        assertFalse(generation.isClearanceChallenged("brand-new-clearance"))
+        assertTrue(viewModel.sessionState.value is WebAuthSessionState.Settled)
+    }
+
+    @Test
+    fun `popup page finished does not cancel main page challenge verification`() = runTest {
+        val site = FakeAuthSite(linuxDoDescriptor())
+        val env = TestAuthEnv(listOf(site))
+        val webViewCookies = mutableMapOf<String, String>()
+        val cookieStore = newCookieStore(webViewCookies, SiteId.LINUX_DO, "https://linux.do")
+        val generation = SiteSessionGeneration()
+        val bridge = ChallengeBridge(generation)
+        val viewModel = SiteWebAuthViewModel(
+            cookieStore = cookieStore,
+            userAgentProvider = SiteUserAgentProvider(),
+            sessionCoordinator = SiteSessionCoordinator(env.registry, env.prefs, cookieStore, generation),
+            challengeBridge = bridge,
+            ioDispatcher = testDispatcher,
+            sessionGeneration = generation,
+            siteRegistry = env.registry,
+        )
+
+        val result = async {
+            bridge.requestChallenge(SiteId.LINUX_DO, "https://linux.do/latest", "cf")
+        }
+        runCurrent()
+        val pending = bridge.pendingChallenge.value!!
+        viewModel.trackChallenge(pending.id, SiteId.LINUX_DO, "https://linux.do/latest")
+        advanceUntilIdle()
+
+        webViewCookies["https://linux.do/latest"] = "cf_clearance=main-fresh"
+        viewModel.onPageFinished(
+            siteId = SiteId.LINUX_DO,
+            currentUrl = "https://linux.do/latest",
+            initialUrl = "https://linux.do/latest",
+            loginMode = false,
+            challengeRequestId = pending.id,
+            isPopup = false,
+        )
+        // Popup finishes on a challenge/auth URL right away; must NOT cancel the main job.
+        viewModel.onPageFinished(
+            siteId = SiteId.LINUX_DO,
+            currentUrl = "https://linux.do/challenge",
+            initialUrl = "https://linux.do/latest",
+            loginMode = false,
+            challengeRequestId = pending.id,
+            isPopup = true,
+        )
+        advanceUntilIdle()
+
+        assertTrue(result.await())
+        assertEquals(1L, generation.currentClearanceGen(SiteId.LINUX_DO))
+    }
+
+    @Test
+    fun `topic url containing login or challenge slug is not treated as challenge page`() = runTest {
+        val site = FakeAuthSite(linuxDoDescriptor())
+        val env = TestAuthEnv(listOf(site))
+        val webViewCookies = mutableMapOf<String, String>()
+        val cookieStore = newCookieStore(webViewCookies, SiteId.LINUX_DO, "https://linux.do")
+        val generation = SiteSessionGeneration()
+        val bridge = ChallengeBridge(generation)
+        val viewModel = SiteWebAuthViewModel(
+            cookieStore = cookieStore,
+            userAgentProvider = SiteUserAgentProvider(),
+            sessionCoordinator = SiteSessionCoordinator(env.registry, env.prefs, cookieStore, generation),
+            challengeBridge = bridge,
+            ioDispatcher = testDispatcher,
+            sessionGeneration = generation,
+            siteRegistry = env.registry,
+        )
+
+        val result = async {
+            bridge.requestChallenge(SiteId.LINUX_DO, "https://linux.do/t/login-issue/123", "cf")
+        }
+        runCurrent()
+        val pending = bridge.pendingChallenge.value!!
+        viewModel.trackChallenge(pending.id, SiteId.LINUX_DO, "https://linux.do/t/login-issue/123")
+        advanceUntilIdle()
+
+        webViewCookies["https://linux.do/t/login-issue/123"] = "cf_clearance=passed-on-topic"
+        viewModel.onPageFinished(
+            siteId = SiteId.LINUX_DO,
+            currentUrl = "https://linux.do/t/login-issue/123",
+            initialUrl = "https://linux.do/t/login-issue/123",
+            loginMode = false,
+            challengeRequestId = pending.id,
+        )
+        advanceUntilIdle()
+
+        assertTrue(result.await())
+        assertEquals(1L, generation.currentClearanceGen(SiteId.LINUX_DO))
+    }
+
     // ---------------------------------------------------------------------
     // Fixtures
     // ---------------------------------------------------------------------

@@ -27,11 +27,9 @@ class MultiSiteFeedMemoryCache(
     private class SiteState {
         val lock = Any()
         var cachedEpoch: Long = -1L
-        val entries = object : LinkedHashMap<Pair<String, String>, TimedEntry>(16, 0.75f, true) {
-            override fun removeEldestEntry(
-                eldest: MutableMap.MutableEntry<Pair<String, String>, TimedEntry>?,
-            ): Boolean = size > MAX_ENTRIES_PER_SITE
-        }
+        // 插入序 LinkedHashMap：仅在 fresh 命中或 put 时手动提权 MRU，
+        // 避免 getFresh 读到已过期条目时反而把过期项提升为 MRU 而淘汰新鲜项。
+        val entries = LinkedHashMap<Pair<String, String>, TimedEntry>(16, 0.75f, false)
     }
 
     private val siteStates = ConcurrentHashMap<String, SiteState>()
@@ -45,8 +43,14 @@ class MultiSiteFeedMemoryCache(
         val state = stateFor(siteId)
         return synchronized(state.lock) {
             ensureEpochLocked(siteId, state)
+            val key = tabId to pageKey
+            val entry = state.entries[key] ?: return@synchronized null
             val now = clock()
-            state.entries[tabId to pageKey]?.takeIf { it.isFresh(maxAgeMs, now) }?.result
+            if (!entry.isFresh(maxAgeMs, now)) return@synchronized null
+            // Fresh hit -> promote to MRU tail.
+            state.entries.remove(key)
+            state.entries[key] = entry
+            entry.result
         }
     }
 
@@ -73,7 +77,13 @@ class MultiSiteFeedMemoryCache(
         synchronized(state.lock) {
             ensureEpochLocked(siteId, state)
             if (expectedEpoch != state.cachedEpoch) return
-            state.entries[tabId to pageKey] = TimedEntry(result, clock())
+            val key = tabId to pageKey
+            state.entries.remove(key)
+            state.entries[key] = TimedEntry(result, clock())
+            while (state.entries.size > MAX_ENTRIES_PER_SITE) {
+                val eldestKey = state.entries.keys.firstOrNull() ?: break
+                state.entries.remove(eldestKey)
+            }
         }
     }
 

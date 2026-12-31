@@ -14,7 +14,6 @@ import me.ghui.v2er.v3.core.data.repository.SettingsRepository
 import me.ghui.v2er.v3.core.model.AppSettings
 import me.ghui.v2er.v3.core.model.DarkModeConfig
 import me.ghui.v2er.v3.core.model.FontScale
-import me.ghui.v2er.v3.core.model.HomeTab
 import me.ghui.v2er.v3.core.model.NetworkExitConfig
 import me.ghui.v2er.v3.core.model.ProxyType
 import me.ghui.v2er.v3.core.model.ThemeStyle
@@ -143,32 +142,13 @@ class NetworkSettingsViewModelTest {
     ) : SettingsRepository {
         private val state = MutableStateFlow(initial)
         override val settings: Flow<AppSettings> = state
-        override val lastSelectTab: Flow<HomeTab> = MutableStateFlow(HomeTab.ALL)
-        override val xnaSubTab: Flow<Int> = MutableStateFlow(0)
-        override val starSubTab: Flow<Int> = MutableStateFlow(0)
-        override val dynamicShortcutVersion: Flow<Int> = MutableStateFlow(0)
 
         var savedNetworkConfig: NetworkExitConfig? = null
 
-        override suspend fun setLastSelectTab(tab: HomeTab) = Unit
-        override suspend fun setXnaSubTab(index: Int) = Unit
-        override suspend fun setStarSubTab(index: Int) = Unit
-        override suspend fun setDynamicShortcutVersion(version: Int) = Unit
         override suspend fun updateThemeStyle(style: ThemeStyle) = Unit
         override suspend fun updateDarkModeConfig(config: DarkModeConfig) = Unit
         override suspend fun updateFontScale(scale: FontScale) = Unit
-        override suspend fun updateLongPressToThank(enabled: Boolean) = Unit
-        override suspend fun updateAutoCheckIn(enabled: Boolean) = Unit
-        override suspend fun updateReverseReplyOrder(enabled: Boolean) = Unit
         override suspend fun updateUseBuiltInBrowser(enabled: Boolean) = Unit
-        override suspend fun updateScrollToCollapseTopBar(enabled: Boolean) = Unit
-        override suspend fun updateTitleOverviewTwoLines(enabled: Boolean) = Unit
-        override suspend fun updateHideReplyButton(enabled: Boolean) = Unit
-        override suspend fun updateHighlightCommentCount(enabled: Boolean) = Unit
-        override suspend fun updateHighlightOpReply(enabled: Boolean) = Unit
-        override suspend fun updateDisableListAnimation(enabled: Boolean) = Unit
-        override suspend fun updateImgurClientId(clientId: String) = Unit
-        override suspend fun updateDefaultHomeTab(tab: HomeTab) = Unit
 
         override suspend fun updateNetworkExitConfig(newConfig: NetworkExitConfig) {
             savedNetworkConfig = newConfig

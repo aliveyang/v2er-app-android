@@ -10,6 +10,7 @@ import kotlinx.serialization.json.Json
 import me.ghui.v2er.v4.core.forum.SiteId
 import java.security.KeyStore
 import java.util.Base64
+import java.util.concurrent.ConcurrentHashMap
 import javax.crypto.AEADBadTagException
 import javax.crypto.BadPaddingException
 import javax.crypto.Cipher
@@ -68,6 +69,7 @@ internal class AndroidKeystoreSiteCookieCipher(
 ) : SiteCookieCipher {
 
     private val keyLock = Any()
+    private val keyCache = ConcurrentHashMap<Int, SecretKey>()
 
     @Volatile
     private var activeKeyVersion: Int = 0
@@ -118,6 +120,7 @@ internal class AndroidKeystoreSiteCookieCipher(
                     cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, parsed.iv))
                     return@synchronized String(cipher.doFinal(parsed.encrypted), Charsets.UTF_8)
                 } catch (invalidated: KeyPermanentlyInvalidatedException) {
+                    keyCache.remove(version)
                     throw SiteCiphertextCorruptedException(
                         version,
                         "Keystore key permanently invalidated",
@@ -155,9 +158,9 @@ internal class AndroidKeystoreSiteCookieCipher(
     override fun rotateKey() {
         try {
             synchronized(keyLock) {
-                val current = resolveActiveKeyVersionLocked()
-                val next = maxOf(current, knownKeyVersionsLocked().maxOrNull() ?: 0) + 1
-                generateKeyLocked(aliasForVersion(next))
+                val next = maxOf(activeKeyVersion, knownKeyVersionsLocked().maxOrNull() ?: 0) + 1
+                val newKey = generateKeyLocked(aliasForVersion(next))
+                keyCache[next] = newKey
                 activeKeyVersion = next
             }
         } catch (unavailable: EncryptedStorageUnavailableException) {
@@ -168,37 +171,61 @@ internal class AndroidKeystoreSiteCookieCipher(
     }
 
     private fun resolveActiveKeyVersionLocked(): Int {
-        val keyStore = loadKeyStore()
         val active = activeKeyVersion
-        if (active > 0 && resolveAliasForKeyStore(keyStore, active) != null) {
+        if (active > 0 && keyCache.containsKey(active)) {
             return active
+        }
+        val keyStore = loadKeyStore()
+        if (active > 0) {
+            val alias = resolveAliasForKeyStore(keyStore, active)
+            if (alias != null) {
+                (keyStore.getEntry(alias, null) as? KeyStore.SecretKeyEntry)?.secretKey?.let {
+                    keyCache[active] = it
+                }
+                return active
+            }
         }
         val known = knownKeyVersions(keyStore)
         if (known.isNotEmpty()) {
             val max = known.maxOrNull()!!
+            val alias = resolveAliasForKeyStore(keyStore, max)
+            if (alias != null) {
+                (keyStore.getEntry(alias, null) as? KeyStore.SecretKeyEntry)?.secretKey?.let {
+                    keyCache[max] = it
+                }
+            }
             activeKeyVersion = max
             return max
         }
         val created = 1
-        generateKeyLocked(aliasForVersion(created))
+        keyCache[created] = generateKeyLocked(aliasForVersion(created))
         activeKeyVersion = created
         return created
     }
 
     private fun getOrCreateKeyLocked(version: Int): SecretKey {
+        keyCache[version]?.let { return it }
         val keyStore = loadKeyStore()
         val existingAlias = resolveAliasForKeyStore(keyStore, version)
         val alias = existingAlias ?: aliasForVersion(version)
-        return (keyStore.getEntry(alias, null) as? KeyStore.SecretKeyEntry)?.secretKey
+        val key = (keyStore.getEntry(alias, null) as? KeyStore.SecretKeyEntry)?.secretKey
             ?: generateKeyLocked(alias)
+        keyCache[version] = key
+        return key
     }
 
     private fun existingKeyLocked(version: Int): SecretKey? {
+        keyCache[version]?.let { return it }
         return try {
             val keyStore = loadKeyStore()
             val alias = resolveAliasForKeyStore(keyStore, version) ?: return null
-            (keyStore.getEntry(alias, null) as? KeyStore.SecretKeyEntry)?.secretKey
+            val key = (keyStore.getEntry(alias, null) as? KeyStore.SecretKeyEntry)?.secretKey
+            if (key != null) {
+                keyCache[version] = key
+            }
+            key
         } catch (invalidated: KeyPermanentlyInvalidatedException) {
+            keyCache.remove(version)
             throw SiteCiphertextCorruptedException(
                 version,
                 "Keystore key permanently invalidated",
@@ -276,7 +303,9 @@ internal class AndroidKeystoreSiteCookieCipher(
         return try {
             when (parts.size) {
                 3 -> {
-                    val version = parts[0].removePrefix("v").toIntOrNull() ?: return null
+                    val version = parts[0].removePrefix("v").toIntOrNull()
+                        ?.takeIf { it > 0 }
+                        ?: return null
                     ParsedPayload(
                         keyVersion = version,
                         iv = Base64.getDecoder().decode(parts[1]),
@@ -315,8 +344,8 @@ internal class SiteCryptoGuard(
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
     private val lock = Any()
-    private var lastUnavailableAt: Long = 0L
-    private val keyMissingFailures = HashMap<Int, Int>()
+    private var lastUnavailableAt: Long = Long.MIN_VALUE
+    private val keyMissingFailures = HashMap<String, HashMap<Int, Int>>()
 
     @Volatile
     var requiresReauth: Boolean = false
@@ -338,23 +367,24 @@ internal class SiteCryptoGuard(
     }
 
     /**
-     * Decrypts [payload], returning `null` when the ciphertext is permanently unreadable. Transient
-     * storage failures are propagated as [EncryptedStorageUnavailableException].
+     * Decrypts [payload], returning `null` when the ciphertext is permanently unreadable or the
+     * referenced key is missing. Transient storage failures are propagated as
+     * [EncryptedStorageUnavailableException].
      */
-    fun decrypt(payload: String): String? {
+    fun decrypt(payload: String, scopeKey: String = DEFAULT_SCOPE): String? {
         ensureNotCoolingDown()
         return try {
             val plaintext = synchronized(lock) { cipher.decrypt(payload) }
-            synchronized(lock) { keyMissingFailures.clear() }
+            synchronized(lock) { keyMissingFailures.remove(scopeKey) }
             plaintext
         } catch (unavailable: EncryptedStorageUnavailableException) {
             markUnavailable()
             throw unavailable
         } catch (missing: SiteKeyMissingException) {
-            handleKeyMissing(missing.keyVersion)
+            handleKeyMissing(scopeKey, missing.keyVersion)
             null
         } catch (corrupted: SiteCiphertextCorruptedException) {
-            reportPermanentCorruption()
+            reportPermanentCorruption(scopeKey)
             null
         } catch (error: Exception) {
             markUnavailable()
@@ -362,11 +392,19 @@ internal class SiteCryptoGuard(
         }
     }
 
-    fun reportPermanentCorruption() {
+    fun hasPendingKeyMissing(scopeKey: String = DEFAULT_SCOPE): Boolean = synchronized(lock) {
+        keyMissingFailures[scopeKey]?.values?.any { it in 1 until MAX_KEY_MISSING_FAILURES } == true
+    }
+
+    fun reportPermanentCorruption(scopeKey: String? = null) {
         var notify: ((Boolean) -> Unit)? = null
         synchronized(lock) {
             runCatching { cipher.rotateKey() }
-            keyMissingFailures.clear()
+            if (scopeKey == null) {
+                keyMissingFailures.clear()
+            } else {
+                keyMissingFailures.remove(scopeKey)
+            }
             if (!requiresReauth) {
                 requiresReauth = true
                 notify = onRequiresReauthChanged
@@ -386,28 +424,46 @@ internal class SiteCryptoGuard(
         notify?.invoke(false)
     }
 
-    fun resetFailures() {
-        synchronized(lock) { keyMissingFailures.clear() }
+    fun resetFailures(scopeKey: String? = null) {
+        synchronized(lock) {
+            if (scopeKey == null) {
+                keyMissingFailures.clear()
+            } else {
+                keyMissingFailures.remove(scopeKey)
+            }
+        }
     }
 
-    private fun handleKeyMissing(keyVersion: Int) {
+    private fun handleKeyMissing(scopeKey: String, keyVersion: Int) {
         val shouldRotate = synchronized(lock) {
-            val failures = (keyMissingFailures[keyVersion] ?: 0) + 1
-            keyMissingFailures[keyVersion] = failures
+            val siteFailures = keyMissingFailures.getOrPut(scopeKey) { HashMap() }
+            val failures = (siteFailures[keyVersion] ?: 0) + 1
+            siteFailures[keyVersion] = failures
             failures >= MAX_KEY_MISSING_FAILURES
         }
         if (shouldRotate) {
-            reportPermanentCorruption()
+            reportPermanentCorruption(scopeKey)
         }
     }
 
     private fun ensureNotCoolingDown() {
-        val last = synchronized(lock) { lastUnavailableAt }
-        if (last > 0L && clock() - last < UNAVAILABLE_COOLDOWN_MS) {
-            throw EncryptedStorageUnavailableException(
-                "Secure storage temporarily unavailable; retry after cooldown",
-            )
+        val now = clock()
+        synchronized(lock) {
+            val last = lastUnavailableAt
+            if (last == Long.MIN_VALUE) return
+            val elapsed = now - last
+            if (elapsed >= UNAVAILABLE_COOLDOWN_MS) {
+                lastUnavailableAt = Long.MIN_VALUE
+                return
+            }
+            if (elapsed < 0L) {
+                // 时钟回拨时重锚到当前时间，避免长期 DoS。
+                lastUnavailableAt = now
+            }
         }
+        throw EncryptedStorageUnavailableException(
+            "Secure storage temporarily unavailable; retry after cooldown",
+        )
     }
 
     private fun markUnavailable() {
@@ -417,6 +473,7 @@ internal class SiteCryptoGuard(
     companion object {
         const val UNAVAILABLE_COOLDOWN_MS = 1_000L
         const val MAX_KEY_MISSING_FAILURES = 3
+        private const val DEFAULT_SCOPE = "__default__"
     }
 }
 
@@ -457,29 +514,30 @@ class EncryptedSiteCookiePersistence internal constructor(
         guard.resetRequiresReauth()
     }
 
+    override fun hasPendingKeyMissingFailure(siteId: SiteId): Boolean =
+        guard.hasPendingKeyMissing(siteId.value)
+
     override fun load(siteId: SiteId): List<String> {
         val stored = preferences.getStringSet(key(siteId), emptySet())?.toList().orEmpty()
         if (stored.isEmpty()) return emptyList()
         if (stored.size == 1 && stored[0].startsWith(ENCRYPTED_PREFIX)) {
             val payload = stored[0].removePrefix(ENCRYPTED_PREFIX)
-            val plaintext = guard.decrypt(payload) ?: return emptyList()
-            return decodeJsonArray(plaintext)
+            val plaintext = guard.decrypt(payload, siteId.value) ?: return emptyList()
+            return decodeJsonArray(plaintext, siteId)
         }
         val result = ArrayList<String>()
         for (entry in stored) {
             when {
                 entry.startsWith(ENCRYPTED_PREFIX) -> {
-                    val plaintext = guard.decrypt(entry.removePrefix(ENCRYPTED_PREFIX)) ?: continue
-                    val decoded = decodeJsonArray(plaintext)
-                    if (decoded != null) {
-                        result.addAll(decoded)
-                    } else {
-                        guard.reportPermanentCorruption()
-                    }
+                    val plaintext = guard.decrypt(entry.removePrefix(ENCRYPTED_PREFIX), siteId.value)
+                        ?: continue
+                    result.addAll(decodeJsonArray(plaintext, siteId))
                 }
                 entry.startsWith(LEGACY_ENCRYPTED_V1_PREFIX) -> {
-                    val plaintext = guard.decrypt(entry.removePrefix(LEGACY_ENCRYPTED_V1_PREFIX))
-                        ?: continue
+                    val plaintext = guard.decrypt(
+                        entry.removePrefix(LEGACY_ENCRYPTED_V1_PREFIX),
+                        siteId.value,
+                    ) ?: continue
                     result.add(plaintext)
                 }
                 else -> {
@@ -494,7 +552,7 @@ class EncryptedSiteCookiePersistence internal constructor(
     override fun save(siteId: SiteId, cookies: List<String>) {
         if (cookies.isEmpty()) {
             preferences.edit().remove(key(siteId)).apply()
-            guard.resetFailures()
+            guard.resetFailures(siteId.value)
             return
         }
         val json = Json.encodeToString(ListSerializer(String.serializer()), cookies)
@@ -503,18 +561,19 @@ class EncryptedSiteCookiePersistence internal constructor(
             add("$ENCRYPTED_PREFIX$encrypted")
         }
         preferences.edit().putStringSet(key(siteId), encoded).apply()
+        guard.resetFailures(siteId.value)
     }
 
     override fun clear(siteId: SiteId) {
         preferences.edit().remove(key(siteId)).apply()
-        guard.resetFailures()
+        guard.resetFailures(siteId.value)
     }
 
-    private fun decodeJsonArray(plaintext: String): List<String> =
+    private fun decodeJsonArray(plaintext: String, siteId: SiteId): List<String> =
         runCatching {
             Json.decodeFromString(ListSerializer(String.serializer()), plaintext)
         }.getOrNull() ?: run {
-            guard.reportPermanentCorruption()
+            guard.reportPermanentCorruption(siteId.value)
             emptyList()
         }
 

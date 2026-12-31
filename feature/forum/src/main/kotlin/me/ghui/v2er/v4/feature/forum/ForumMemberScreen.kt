@@ -40,6 +40,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -64,11 +65,7 @@ class ForumMemberViewModel @Inject constructor(
     private val sessionGeneration: SiteSessionGeneration? = null,
 ) : ViewModel() {
 
-    val siteId: SiteId = savedStateHandle.get<String>(ARG_SITE_ID)
-        ?.takeIf { it.isNotBlank() }
-        ?.let { raw -> runCatching { SiteId(raw) }.getOrNull() }
-        ?: siteRegistry.sites.firstOrNull()?.descriptor?.id
-        ?: SiteId.V2EX
+    val siteId: SiteId = savedStateHandle.resolveSiteId(ARG_SITE_ID, siteRegistry)
 
     val username: String = savedStateHandle.get<String>(ARG_USERNAME).orEmpty()
 
@@ -93,6 +90,9 @@ class ForumMemberViewModel @Inject constructor(
     )
     val state: StateFlow<UiState> = _state.asStateFlow()
 
+    private var loadJob: Job? = null
+    private var loadSeq: Long = 0L
+
     init {
         viewModelScope.launch {
             preferencesStore.observeReadTopicIds(siteId).collect { ids ->
@@ -113,12 +113,15 @@ class ForumMemberViewModel @Inject constructor(
             _state.update { it.copy(isLoading = false, errorMessage = "当前站点暂不支持用户主页") }
             return
         }
+        loadJob?.cancel()
+        val mySeq = ++loadSeq
         _state.update { it.copy(isLoading = true, errorMessage = null) }
-        viewModelScope.launch {
+        loadJob = viewModelScope.launch {
             try {
                 val profile = runWithChallengeRetry(challengeBridge, sessionGeneration, siteId) {
                     memberSource.getMemberProfile(username)
                 }
+                if (loadSeq != mySeq) return@launch
                 _state.update {
                     it.copy(
                         profile = profile,
@@ -129,6 +132,7 @@ class ForumMemberViewModel @Inject constructor(
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (error: Throwable) {
+                if (loadSeq != mySeq) return@launch
                 _state.update {
                     it.copy(isLoading = false, errorMessage = error.toUserMessage())
                 }

@@ -11,6 +11,18 @@ import me.ghui.v2er.v3.core.model.TopicDetail
 import me.ghui.v2er.v3.core.model.TopicPage
 import me.ghui.v2er.v3.core.model.TopicReply
 import org.jsoup.Jsoup
+import org.jsoup.nodes.Element
+
+/**
+ * 单遍 Jsoup 解析结果：保留主帖、附言与各回复的原始 [Element] 引用，
+ * 供上层直接调用 `HtmlContentParser.parseElement` 避免 `.html()` 二次序列化与重解析。
+ */
+data class ParsedTopicDom(
+    val page: TopicPage,
+    val contentElement: Element?,
+    val appendixElements: List<Element?>,
+    val replyElements: List<Element?>,
+)
 
 object TopicParser {
 
@@ -18,7 +30,30 @@ object TopicParser {
         html: String,
         fallbackTopicId: String = "",
         requestedPage: Int = 1,
-    ): TopicPage {
+    ): TopicPage = parseTopicDomInternal(
+        html = html,
+        fallbackTopicId = fallbackTopicId,
+        requestedPage = requestedPage,
+        includeHtmlStrings = true,
+    ).page
+
+    fun parseTopicDom(
+        html: String,
+        fallbackTopicId: String = "",
+        requestedPage: Int = 1,
+    ): ParsedTopicDom = parseTopicDomInternal(
+        html = html,
+        fallbackTopicId = fallbackTopicId,
+        requestedPage = requestedPage,
+        includeHtmlStrings = false,
+    )
+
+    private fun parseTopicDomInternal(
+        html: String,
+        fallbackTopicId: String,
+        requestedPage: Int,
+        includeHtmlStrings: Boolean,
+    ): ParsedTopicDom {
         val doc = Jsoup.parse(html)
         val wrapper = doc.selectFirst("div#Wrapper") ?: doc.body()
         val mainBox = wrapper.selectFirst("div.box")
@@ -49,24 +84,34 @@ object TopicParser {
         // Extract body content HTML and appendices
         val contentBox = doc.selectFirst("div.content div.box") ?: mainBox
         val appendices = mutableListOf<TopicAppendix>()
+        val appendixElements = mutableListOf<Element?>()
+        var contentElement: Element? = null
         val contentHtml = if (contentBox != null) {
             val cloned = contentBox.clone()
             cloned.select("div.header, div.inner, div.topic_buttons").remove()
             cloned.select("div.subtle").forEachIndexed { idx, subtleEl ->
                 val meta = subtleEl.selectFirst("span.fade")?.text()?.trim().orEmpty()
-                val body = subtleEl.selectFirst("div.topic_content")?.html()?.trim()
-                    ?: subtleEl.clone().apply { select("span.fade").remove() }.html().trim()
+                val subtleContent = subtleEl.selectFirst("div.topic_content")
+                    ?: subtleEl.clone().apply { select("span.fade").remove() }
+                appendixElements.add(subtleContent)
+                val body = if (includeHtmlStrings) subtleContent.html().trim() else ""
                 appendices += TopicAppendix(index = idx + 1, meta = meta, contentHtml = body)
             }
             cloned.select("div.subtle").remove()
             val topicContentEl = cloned.selectFirst("div.topic_content")
-            val rawBody = topicContentEl?.html()?.trim() ?: cloned.html().trim()
-            if (topicContentEl == null && cloned.text().isBlank() &&
+            val isEmptyBody = topicContentEl == null && cloned.text().isBlank() &&
                 cloned.selectFirst(".embedded_video_wrapper") == null
-            ) {
+            if (isEmptyBody) {
                 ""
             } else {
-                rawBody
+                val targetEl = topicContentEl ?: cloned
+                contentElement = targetEl
+                // 登录跳转检测需要轻量文本/链接特征，仅在 includeHtmlStrings 或稀疏页时读取 html。
+                if (includeHtmlStrings || (authorName.isBlank() && createdTime.isBlank())) {
+                    targetEl.html().trim()
+                } else {
+                    ""
+                }
             }
         } else {
             ""
@@ -123,6 +168,7 @@ object TopicParser {
         val stickyUrl = ParserUtils.extractQuotedPathFromOnClick(stickyOnClick, "/sticky/topic/")
 
         // Replies
+        val replyElements = mutableListOf<Element?>()
         val replies = doc.select("div[id^=r_]").mapNotNull { replyEl ->
             val rawId = replyEl.attr("id")
             val replyId = rawId.substringAfter('_', "")
@@ -130,7 +176,9 @@ object TopicParser {
             if (replyId.isEmpty() && replyAuthor.isEmpty()) return@mapNotNull null
 
             val replyAvatar = ParserUtils.normalizeAvatar(replyEl.selectFirst("img.avatar")?.attr("src"))
-            val replyHtml = replyEl.selectFirst("div.reply_content")?.html()?.trim().orEmpty()
+            val replyContentEl = replyEl.selectFirst("div.reply_content")
+            replyElements.add(replyContentEl)
+            val replyHtml = if (includeHtmlStrings) replyContentEl?.html()?.trim().orEmpty() else ""
             val replyTime = replyEl.selectFirst("span.fade.small:not(:contains(♥))")?.text()?.trim()
                 ?: replyEl.selectFirst("span.ago")?.text()?.trim().orEmpty()
             val loveText = replyEl.selectFirst("span.small.fade:has(img)")?.text()?.trim()
@@ -188,12 +236,18 @@ object TopicParser {
             thankUrl = thankUrl,
         )
 
-        return TopicPage(
+        val page = TopicPage(
             detail = detail,
             replies = replies,
             actionState = actionState,
             currentPage = currentPage,
             totalPages = totalPages,
+        )
+        return ParsedTopicDom(
+            page = page,
+            contentElement = contentElement,
+            appendixElements = appendixElements,
+            replyElements = replyElements,
         )
     }
 

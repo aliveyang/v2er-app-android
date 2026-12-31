@@ -1,11 +1,13 @@
 package me.ghui.v2er.v3.navigation
 
+import me.ghui.v2er.v4.core.forum.SiteId
+import me.ghui.v2er.v4.navigation.V4Route
 import java.net.URI
 import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
 
 data class ParsedDeepLink(
-    val route: V2erRoute,
+    val route: V4Route,
     val shortcutId: String? = null,
 )
 
@@ -58,29 +60,36 @@ object DeepLinkParser {
                 "t" -> {
                     val topicId = segments[1].trim()
                     if (topicId.isNotEmpty() && topicId.all(Char::isDigit)) {
-                        return ParsedDeepLink(route = V2erRoute.Topic(topicId = topicId))
+                        return ParsedDeepLink(
+                            route = V4Route.Topic(siteId = SiteId.V2EX.value, topicId = topicId),
+                        )
                     }
                 }
                 "go" -> {
                     val nodeName = segments[1].trim()
                     if (isValidPathSegment(nodeName)) {
-                        val page = extractPositiveIntQueryParam(uri.rawQuery, "p") ?: 1
                         return ParsedDeepLink(
-                            route = V2erRoute.Node(nodeName = nodeName, initialPage = page),
+                            route = V4Route.BoardTopics(
+                                siteId = SiteId.V2EX.value,
+                                boardId = nodeName,
+                                boardName = nodeName,
+                            ),
                         )
                     }
                 }
                 "member" -> {
                     val username = segments[1].trim()
                     if (isValidPathSegment(username)) {
-                        return ParsedDeepLink(route = V2erRoute.Member(username = username))
+                        return ParsedDeepLink(
+                            route = V4Route.Member(siteId = SiteId.V2EX.value, username = username),
+                        )
                     }
                 }
             }
         }
 
         if (scheme == "https") {
-            return ParsedDeepLink(route = V2erRoute.WapBrowser(url = normalizedInput))
+            return ParsedDeepLink(route = V4Route.WapBrowser(url = normalizedInput))
         }
 
         return null
@@ -90,15 +99,15 @@ object DeepLinkParser {
         val normalizedPath = path.trimEnd('/').lowercase()
         return when (normalizedPath) {
             "/daily_hot" -> ParsedDeepLink(
-                route = V2erRoute.DailyHot,
+                route = V4Route.Home,
                 shortcutId = SHORTCUT_ID_DAILY_HOT,
             )
             "/my_star" -> ParsedDeepLink(
-                route = V2erRoute.Star(initialTab = 0),
+                route = V4Route.Home,
                 shortcutId = SHORTCUT_ID_MY_STAR,
             )
             "/create_topic" -> ParsedDeepLink(
-                route = V2erRoute.CreateTopic(initialNodeName = null),
+                route = V4Route.Home,
                 shortcutId = SHORTCUT_ID_NEW_POST,
             )
             else -> null
@@ -120,22 +129,6 @@ object DeepLinkParser {
         val uri = runCatching { URI(candidate) }.getOrNull() ?: return null
         if (!uri.scheme.equals("https", ignoreCase = true)) return null
         return uri.host?.lowercase()?.takeIf { it.isNotBlank() }
-    }
-
-    private fun extractPositiveIntQueryParam(rawQuery: String?, key: String): Int? {
-        if (rawQuery.isNullOrBlank()) return null
-        return rawQuery.split('&')
-            .asSequence()
-            .mapNotNull { pair ->
-                val idx = pair.indexOf('=')
-                if (idx <= 0) return@mapNotNull null
-                val k = decodeSegment(pair.substring(0, idx))
-                val v = decodeSegment(pair.substring(idx + 1))
-                if (k == key) v else null
-            }
-            .firstOrNull()
-            ?.toIntOrNull()
-            ?.takeIf { it > 0 }
     }
 
     private fun decodeSegment(raw: String): String {

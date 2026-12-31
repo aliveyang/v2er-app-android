@@ -315,6 +315,9 @@ class SiteSettingsViewModel @Inject constructor(
                     )
                 }
 
+                cacheCoordinator?.epochManager?.advance(siteId)
+                cacheCoordinator?.feedCache?.invalidateSite(siteId)
+                cacheCoordinator?.topicCache?.invalidateSite(siteId)
                 siteHttpClientFactory.evict(siteId)
 
                 if (!newConfig.enabled) {

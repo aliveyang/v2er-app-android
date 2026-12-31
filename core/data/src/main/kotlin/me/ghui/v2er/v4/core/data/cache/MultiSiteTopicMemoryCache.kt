@@ -26,11 +26,7 @@ class MultiSiteTopicMemoryCache(
     private class SiteState {
         val lock = Any()
         var cachedEpoch: Long = -1L
-        val topics = object : LinkedHashMap<String, TimedEntry>(16, 0.75f, true) {
-            override fun removeEldestEntry(
-                eldest: MutableMap.MutableEntry<String, TimedEntry>?,
-            ): Boolean = size > MAX_TOPICS_PER_SITE
-        }
+        val topics = LinkedHashMap<String, TimedEntry>(16, 0.75f, false)
     }
 
     private val siteStates = ConcurrentHashMap<String, SiteState>()
@@ -44,8 +40,12 @@ class MultiSiteTopicMemoryCache(
         val state = stateFor(siteId)
         return synchronized(state.lock) {
             ensureEpochLocked(siteId, state)
+            val entry = state.topics[topicId] ?: return@synchronized null
             val now = clock()
-            state.topics[topicId]?.takeIf { it.isFresh(maxAgeMs, now) }?.page
+            if (!entry.isFresh(maxAgeMs, now)) return@synchronized null
+            state.topics.remove(topicId)
+            state.topics[topicId] = entry
+            entry.page
         }
     }
 
@@ -69,7 +69,12 @@ class MultiSiteTopicMemoryCache(
         synchronized(state.lock) {
             ensureEpochLocked(siteId, state)
             if (expectedEpoch != state.cachedEpoch) return
+            state.topics.remove(topicId)
             state.topics[topicId] = TimedEntry(page, clock())
+            while (state.topics.size > MAX_TOPICS_PER_SITE) {
+                val eldestKey = state.topics.keys.firstOrNull() ?: break
+                state.topics.remove(eldestKey)
+            }
         }
     }
 

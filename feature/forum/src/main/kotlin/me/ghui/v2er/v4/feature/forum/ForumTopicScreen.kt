@@ -66,8 +66,6 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -105,7 +103,7 @@ fun ForumTopicScreen(
     onOpenBrowser: (String) -> Unit,
     onOpenMember: (SiteId, String) -> Unit,
     onLoginClick: (SiteId) -> Unit,
-    onBoardClick: (SiteId, String) -> Unit = { _, _ -> },
+    onBoardClick: (SiteId, String, String) -> Unit = { _, _, _ -> },
     modifier: Modifier = Modifier,
     viewModel: ForumTopicViewModel = hiltViewModel(),
 ) {
@@ -115,9 +113,6 @@ fun ForumTopicScreen(
     val scope = rememberCoroutineScope()
     val scrollBehavior = TopAppBarDefaults.enterAlwaysScrollBehavior()
 
-    var showReplySheet by rememberSaveable { mutableStateOf(false) }
-    var submitPending by rememberSaveable { mutableStateOf(false) }
-    var sheetErrorMessage by remember { mutableStateOf<String?>(null) }
     var fabVisible by remember { mutableStateOf(true) }
     var fabScrollAccumulator by remember { mutableFloatStateOf(0f) }
 
@@ -156,36 +151,8 @@ fun ForumTopicScreen(
         }
     }
 
-    // 登录失效时立即复位回复弹层状态，避免重新登录后意外弹出
-    LaunchedEffect(state.isLoggedIn) {
-        if (!state.isLoggedIn) {
-            showReplySheet = false
-            submitPending = false
-            sheetErrorMessage = null
-        }
-    }
-
-    // 回复提交成功并清空草稿后自动关闭回复弹层
-    LaunchedEffect(state.isSubmittingReply, state.replyText, submitPending) {
-        if (submitPending && !state.isSubmittingReply) {
-            if (state.replyText.isBlank()) {
-                showReplySheet = false
-                sheetErrorMessage = null
-            }
-            submitPending = false
-        }
-    }
-
-    val latestShowReplySheet by rememberUpdatedState(showReplySheet)
-    val latestReplyText by rememberUpdatedState(state.replyText)
     LaunchedEffect(state.noticeMessage) {
         val message = state.noticeMessage ?: return@LaunchedEffect
-        if (latestShowReplySheet && latestReplyText.isNotBlank()) {
-            // 回复失败时在弹层内直接展示错误，避免被 ModalBottomSheet 和键盘遮挡
-            sheetErrorMessage = message
-            viewModel.consumeNotice()
-            return@LaunchedEffect
-        }
         val result = snackbarHostState.showSnackbar(
             message = message,
             actionLabel = "去登录".takeIf { !state.isLoggedIn && message.contains("登录") },
@@ -212,9 +179,8 @@ fun ForumTopicScreen(
                 listState.animateScrollToItem(exactIndex + 1)
                 didScrollToFloor = true
             }
-            state.loadMoreFailed -> {
-                didScrollToFloor = true
-            }
+            // 分页瞬时失败时仅暂停自动拉取，用户点击重试后自动恢复定位目标楼层。
+            state.loadMoreFailed -> Unit
             state.posts.last().floor > targetFloor -> {
                 state.posts.indices.minByOrNull { abs(state.posts[it].floor - targetFloor) }?.let { index ->
                     listState.animateScrollToItem(index + 1)
@@ -316,7 +282,7 @@ fun ForumTopicScreen(
                     if (state.capabilities.supportsBookmark) {
                         IconButton(
                             onClick = viewModel::toggleBookmark,
-                            enabled = !state.isActionInProgress,
+                            enabled = !state.isBookmarking,
                         ) {
                             Icon(
                                 imageVector = if (state.isBookmarked) {
@@ -376,13 +342,13 @@ fun ForumTopicScreen(
                                 detail = detail,
                                 capabilities = state.capabilities,
                                 isTopicLiked = state.isTopicLiked,
-                                isActionInProgress = state.isActionInProgress,
+                                isActionInProgress = state.isLikingTopic,
                                 onOpenMember = openMention,
                                 onOpenUrl = onOpenUrl,
                                 onOpenImageClick = openGalleryFromBlocks,
                                 onToggleLike = viewModel::toggleTopicLike,
                                 onBoardClick = { board ->
-                                    onBoardClick(state.siteId, board.id)
+                                    onBoardClick(state.siteId, board.id, board.name)
                                 },
                             )
                             V2erDivider()
@@ -395,7 +361,7 @@ fun ForumTopicScreen(
                             PostItemRow(
                                 post = post,
                                 capabilities = state.capabilities,
-                                isActionInProgress = state.isActionInProgress,
+                                isActionInProgress = post.id in state.likingPostIds,
                                 onOpenMember = openMention,
                                 onOpenUrl = onOpenUrl,
                                 onOpenImageClick = openGalleryFromBlocks,
@@ -404,9 +370,7 @@ fun ForumTopicScreen(
                                 onReply = if (state.capabilities.supportsQuoteReply) {
                                     {
                                         if (state.isLoggedIn) {
-                                            sheetErrorMessage = null
                                             viewModel.startReply(post)
-                                            showReplySheet = true
                                         } else {
                                             onLoginClick(state.siteId)
                                         }
@@ -443,8 +407,7 @@ fun ForumTopicScreen(
                         SmallFloatingActionButton(
                             onClick = {
                                 if (state.isLoggedIn) {
-                                    sheetErrorMessage = null
-                                    showReplySheet = true
+                                    viewModel.openReplyComposer()
                                 } else {
                                     onLoginClick(state.siteId)
                                 }
@@ -465,26 +428,16 @@ fun ForumTopicScreen(
         }
     }
 
-    if (showReplySheet && state.isLoggedIn) {
+    if (state.isReplySheetOpen && state.isLoggedIn) {
         ReplyComposerSheet(
             replyText = state.replyText,
             replyTarget = state.replyTarget,
             isSubmitting = state.isSubmittingReply,
-            errorMessage = sheetErrorMessage,
-            onReplyTextChange = { text ->
-                sheetErrorMessage = null
-                viewModel.onReplyTextChange(text)
-            },
+            errorMessage = state.replyErrorMessage,
+            onReplyTextChange = viewModel::onReplyTextChange,
             onClearReplyTarget = viewModel::clearReplyTarget,
-            onSubmitReply = {
-                sheetErrorMessage = null
-                submitPending = true
-                viewModel.submitReply()
-            },
-            onDismiss = {
-                showReplySheet = false
-                sheetErrorMessage = null
-            },
+            onSubmitReply = viewModel::submitReply,
+            onDismiss = viewModel::closeReplyComposer,
         )
     }
 }

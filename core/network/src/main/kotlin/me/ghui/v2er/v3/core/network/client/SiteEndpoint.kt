@@ -99,16 +99,26 @@ object SiteEndpoint {
         return routedUrl.encodedPath
     }
 
+    fun logicalCookiePath(cookiePath: String, config: NetworkExitConfig): String {
+        val mirror = parseMirrorUrl(config) ?: return cookiePath.ifEmpty { "/" }
+        val prefix = mirror.encodedPath.trimEnd('/')
+        if (prefix.isEmpty() || prefix == "/") return cookiePath.ifEmpty { "/" }
+        if (!isPathWithin(cookiePath, prefix)) return cookiePath.ifEmpty { "/" }
+        val stripped = cookiePath.removePrefix(prefix)
+        return if (stripped.isEmpty()) "/" else stripped
+    }
+
     fun logicalUrl(
         url: HttpUrl,
         config: NetworkExitConfig,
         preferredHost: String? = null,
+        fallbackHost: String = V2exConstants.MAIN_HOST,
     ): HttpUrl {
         if (!isMirrorUrl(url, config)) return url
-        val host = if (isOfficialHost(preferredHost)) {
-            preferredHost!!
-        } else {
-            V2exConstants.MAIN_HOST
+        val host = when {
+            isOfficialHost(preferredHost) -> preferredHost!!
+            !preferredHost.isNullOrBlank() && fallbackHost != V2exConstants.MAIN_HOST -> preferredHost
+            else -> fallbackHost
         }
         return url.newBuilder()
             .scheme("https")

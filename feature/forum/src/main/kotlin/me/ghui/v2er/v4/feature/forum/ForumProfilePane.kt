@@ -44,6 +44,7 @@ internal fun ForumProfilePane(
     onOpenSettings: () -> Unit,
     onLogout: () -> Unit,
     modifier: Modifier = Modifier,
+    isLoggingOut: Boolean = false,
     topContentPadding: Dp = 0.dp,
     bottomContentPadding: Dp = 12.dp,
 ) {
@@ -144,11 +145,11 @@ internal fun ForumProfilePane(
                 },
                 headlineContent = {
                     Text(
-                        text = "退出 ${site.displayName} 登录",
+                        text = if (isLoggingOut) "正在退出登录…" else "退出 ${site.displayName} 登录",
                         color = MaterialTheme.colorScheme.error,
                     )
                 },
-                modifier = Modifier.clickable(onClick = onLogout),
+                modifier = Modifier.clickable(enabled = !isLoggingOut, onClick = onLogout),
             )
         }
     }

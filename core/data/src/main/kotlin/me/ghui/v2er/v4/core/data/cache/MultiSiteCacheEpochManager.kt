@@ -21,6 +21,10 @@ class MultiSiteCacheEpochManager {
 
     fun advance(siteId: SiteId): Long = flowFor(siteId).updateAndGet { it + 1L }
 
+    fun advanceAll() {
+        epochs.values.forEach { flow -> flow.updateAndGet { it + 1L } }
+    }
+
     fun observeEpoch(siteId: SiteId): StateFlow<Long> = flowFor(siteId).asStateFlow()
 
     private fun flowFor(siteId: SiteId): MutableStateFlow<Long> =

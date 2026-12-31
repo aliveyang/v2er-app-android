@@ -3,12 +3,6 @@ package me.ghui.v2er.v3.core.model
 import kotlinx.serialization.Serializable
 
 @Serializable
-enum class ReplySortOrder {
-    BY_TIME,
-    BY_POPULAR,
-}
-
-@Serializable
 data class TopicAppendix(
     val index: Int,
     val meta: String = "",
@@ -80,28 +74,6 @@ data class TopicPage(
     val currentPage: Int = 1,
     val totalPages: Int = 1,
 )
-
-@Serializable
-data class CreateTopicPage(
-    val once: String = "",
-    val hotNodeIds: List<String> = emptyList(),
-    val isBanned: Boolean = false,
-    val bannedMessage: String = "",
-    val problemTitle: String = "",
-    val problemTips: List<String> = emptyList(),
-) {
-    val isValid: Boolean get() = once.isNotBlank() && !isBanned
-}
-
-@Serializable
-data class AppendTopicPage(
-    val once: String = "",
-    val tips: List<String> = emptyList(),
-    val problemTitle: String = "",
-    val problemTips: List<String> = emptyList(),
-) {
-    val isValid: Boolean get() = once.isNotBlank()
-}
 
 @Serializable
 data class ThankResult(

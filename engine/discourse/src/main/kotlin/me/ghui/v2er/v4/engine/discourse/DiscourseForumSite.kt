@@ -1,8 +1,13 @@
 package me.ghui.v2er.v4.engine.discourse
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -87,10 +92,30 @@ class DiscourseForumSite(
         boardGroupsDiskCacheSave: (suspend (List<BoardGroup>) -> Unit)? = null,
     ) : this(
         config = config,
+        httpClient = httpClientFactory.clientFor(config.siteId, config.normalizedBaseUrl),
+        challengeDetector = challengeDetector,
+        cookieStore = cookieStore,
+        trafficGate = trafficGate,
+        cachedUsernameProvider = cachedUsernameProvider,
+        boardGroupsDiskCacheLoad = boardGroupsDiskCacheLoad,
+        boardGroupsDiskCacheSave = boardGroupsDiskCacheSave,
+    )
+
+    private constructor(
+        config: DiscourseSiteConfig,
+        httpClient: OkHttpClient,
+        challengeDetector: ChallengeDetector,
+        cookieStore: SiteCookieStore,
+        trafficGate: SiteTrafficGate?,
+        cachedUsernameProvider: (suspend () -> String?)?,
+        boardGroupsDiskCacheLoad: (suspend () -> List<BoardGroup>?)?,
+        boardGroupsDiskCacheSave: (suspend (List<BoardGroup>) -> Unit)?,
+    ) : this(
+        config = config,
         http = DiscourseHttpClient(
             siteId = config.siteId,
             baseUrl = config.normalizedBaseUrl,
-            okHttpClient = httpClientFactory.clientFor(config.siteId, config.normalizedBaseUrl),
+            okHttpClient = httpClient,
             challengeDetector = challengeDetector,
             trafficGate = trafficGate,
         ),
@@ -99,7 +124,7 @@ class DiscourseForumSite(
         cachedUsernameProvider = cachedUsernameProvider,
         boardGroupsDiskCacheLoad = boardGroupsDiskCacheLoad,
         boardGroupsDiskCacheSave = boardGroupsDiskCacheSave,
-        baseOkHttpClient = httpClientFactory.clientFor(config.siteId, config.normalizedBaseUrl),
+        baseOkHttpClient = httpClient,
     )
 
     private val baseUrl: String = config.normalizedBaseUrl
@@ -139,12 +164,12 @@ class DiscourseForumSite(
     private val boardGroupsCache = AtomicReference<List<BoardGroup>?>(null)
     private val categoryLoadMutex = Mutex()
     private val categoryLoadAttempted = java.util.concurrent.atomic.AtomicBoolean(false)
-    private val topicStreamIds = TopicCache<List<String>>()
-    private val topicOpPostIds = TopicCache<String>()
-    private val topicOpUsernames = TopicCache<String>()
-    private val topicPostAuthors = TopicCache<ConcurrentHashMap<Int, String>>()
-    private val topicPostFloors = TopicCache<ConcurrentHashMap<String, Int>>()
-    private val bookmarkIds = TopicCache<String>()
+    private val topicStreamIds = me.ghui.v2er.v4.core.forum.BoundedMapCache<List<String>>()
+    private val topicOpPostIds = me.ghui.v2er.v4.core.forum.BoundedMapCache<String>()
+    private val topicOpUsernames = me.ghui.v2er.v4.core.forum.BoundedMapCache<String>()
+    private val topicPostAuthors = me.ghui.v2er.v4.core.forum.BoundedMapCache<ConcurrentHashMap<Int, String>>()
+    private val topicPostFloors = me.ghui.v2er.v4.core.forum.BoundedMapCache<ConcurrentHashMap<String, Int>>()
+    private val bookmarkIds = me.ghui.v2er.v4.core.forum.BoundedMapCache<String>()
 
     @Volatile
     private var lastKnownUsername: String? = null
@@ -254,7 +279,10 @@ class DiscourseForumSite(
             } else {
                 "/t/$topicId.json"
             }
-            val payload = decode<DiscourseTopicPayload>(http.get(path))
+            val rawBody = http.get(path)
+            val payload = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                decode<DiscourseTopicPayload>(rawBody)
+            }
             val posts = payload.post_stream.posts
 
             // A floor-targeted request (/t/{id}/{floor}.json) usually returns only a window around
@@ -262,121 +290,121 @@ class DiscourseForumSite(
             var opPost = posts.firstOrNull { it.post_number == 1 }
             var opPayload: DiscourseTopicPayload? = null
             if (opPost == null && initialFloor != null) {
-                opPayload = decode<DiscourseTopicPayload>(http.get("/t/$topicId.json"))
+                val opRaw = http.get("/t/$topicId.json")
+                opPayload = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                    decode<DiscourseTopicPayload>(opRaw)
+                }
                 opPost = opPayload.post_stream.posts.firstOrNull { it.post_number == 1 }
             }
-            val createdBy = payload.details?.created_by ?: opPayload?.details?.created_by
-            val topicTitle = payload.title?.takeIf { it.isNotBlank() }
-                ?: payload.fancy_title?.takeIf { it.isNotBlank() }
-                ?: opPayload?.title?.takeIf { it.isNotBlank() }
-                ?: opPayload?.fancy_title.orEmpty()
-            val streamIds = (if (payload.post_stream.stream.isNotEmpty()) {
-                payload.post_stream.stream
-            } else {
-                opPayload?.post_stream?.stream.orEmpty()
-            }).map { it.toString() }
-
-            val authorsMap = topicPostAuthors.computeIfAbsent(topicId) { ConcurrentHashMap() }
-            val floorsMap = topicPostFloors.computeIfAbsent(topicId) { ConcurrentHashMap() }
-            for (post in posts + listOfNotNull(opPost)) {
-                val floor = post.post_number ?: continue
-                post.username?.takeIf { it.isNotBlank() }?.let { authorsMap[floor] = it }
-                post.id?.toString()?.let { floorsMap[it] = floor }
-            }
-
-            val opAuthor = opPost?.let { authorFromPost(it) }
-                ?: authorFromUser(createdBy)
-            if (opAuthor.username != UNKNOWN_USERNAME) {
-                topicOpUsernames[topicId] = opAuthor.username
-            }
-            val opPostId = opPost?.id?.toString() ?: streamIds.firstOrNull()
-            if (opPostId != null) {
-                topicOpPostIds[topicId] = opPostId
-            }
-            if (streamIds.isNotEmpty()) {
-                topicStreamIds[topicId] = streamIds
-            }
-            val bookmarked = payload.bookmarked == true || opPayload?.bookmarked == true
-            val bookmarkId = extractBookmarkId(
-                payloads = listOfNotNull(payload, opPayload),
-                topicId = topicId,
-                opPostId = opPostId,
-            )
-            if (bookmarkId != null) {
-                bookmarkIds[topicId] = bookmarkId
-            } else if (!bookmarked) {
-                bookmarkIds.remove(topicId)
-            }
-            val isBookmarked = bookmarked || bookmarkId != null
-            val opUsername = opPost?.username?.takeIf { it.isNotBlank() }
-                ?: createdBy?.username?.takeIf { it.isNotBlank() }
-                ?: topicOpUsernames[topicId]
-
-            val loadedIds = posts.mapNotNull { it.id?.toString() }.toSet() +
-                listOfNotNull(opPost?.id?.toString())
-
-            val otherPosts = posts.filter { it.post_number != 1 }
-                .sortedBy { it.post_number ?: Int.MAX_VALUE }
-            val postItems = otherPosts.map { mapPostItem(it, authorsMap, opUsername) }
-
-            val lastLoadedIndex = if (initialFloor != null && otherPosts.isNotEmpty()) {
-                otherPosts.lastOrNull()?.id?.toString()?.let { streamIds.indexOf(it) } ?: -1
-            } else {
-                -1
-            }
-            val remaining = if (lastLoadedIndex >= 0) {
-                // 指定楼层打开时只向下分页，避免把前置楼层排到已加载楼层之后造成乱序。
-                streamIds.drop(lastLoadedIndex + 1)
-            } else {
-                streamIds.filterNot { it in loadedIds }
-            }
-            val chunkSize = config.postsPerChunk
-            val nextChunk = remaining.take(chunkSize)
-            val nextCursor = nextChunk.takeIf { it.isNotEmpty() }?.let { PageCursor.PostIds(it) }
-
-            val (opLikeCount, opIsLiked, _) = extractPostLikesAndReactions(
-                post = opPost,
-                fallbackLikeCount = payload.like_count ?: opPayload?.like_count ?: 0,
-            )
-            val postsCount = payload.posts_count ?: opPayload?.posts_count ?: (postItems.size + 1)
             val categoryId = payload.category_id ?: opPayload?.category_id
             ensureCategoriesLoadedFor(listOf(categoryId))
-            val tags = payload.tags.ifEmpty { opPayload?.tags.orEmpty() }
-            val slug = payload.slug?.takeIf { it.isNotBlank() } ?: opPayload?.slug
-            val closed = payload.closed ?: opPayload?.closed
 
-            val detail = TopicDetail(
-                siteId = siteId,
-                id = topicId,
-                title = topicTitle,
-                author = opAuthor,
-                board = boardRefForCategory(categoryId),
-                tags = tags,
-                createdLabel = formatTimeLabel(payload.created_at ?: opPayload?.created_at),
-                viewCount = payload.views ?: opPayload?.views,
-                replyCount = (postsCount - 1).coerceAtLeast(0),
-                likeCount = opLikeCount,
-                blocks = HtmlContentParser.parse(opPost?.cooked.orEmpty(), baseUrl),
-                interaction = TopicInteractionState(
-                    isBookmarked = isBookmarked,
-                    isLiked = opIsLiked,
-                    canReply = true,
-                    canLike = true,
-                    canBookmark = true,
-                    canOpenInBrowser = true,
-                ),
-                webUrl = topicWebUrl(slug, topicId),
-                noticeMessage = if (closed == true) "话题已关闭" else null,
-            )
-            return TopicDetailPage(
-                detail = detail,
-                posts = PagedResult(
-                    items = postItems,
-                    nextCursor = nextCursor,
-                    totalCount = postsCount,
-                ),
-                totalFloors = postsCount,
-            )
+            return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                val createdBy = payload.details?.created_by ?: opPayload?.details?.created_by
+                val topicTitle = payload.title?.takeIf { it.isNotBlank() }
+                    ?: payload.fancy_title?.takeIf { it.isNotBlank() }
+                    ?: opPayload?.title?.takeIf { it.isNotBlank() }
+                    ?: opPayload?.fancy_title.orEmpty()
+                val streamIds = (if (payload.post_stream.stream.isNotEmpty()) {
+                    payload.post_stream.stream
+                } else {
+                    opPayload?.post_stream?.stream.orEmpty()
+                }).map { it.toString() }
+
+                val authorsMap = indexPosts(topicId, posts + listOfNotNull(opPost))
+
+                val opAuthor = opPost?.let { authorFromPost(it) }
+                    ?: authorFromUser(createdBy)
+                if (opAuthor.username != UNKNOWN_USERNAME) {
+                    topicOpUsernames[topicId] = opAuthor.username
+                }
+                val opPostId = opPost?.id?.toString() ?: streamIds.firstOrNull()
+                if (opPostId != null) {
+                    topicOpPostIds[topicId] = opPostId
+                }
+                if (streamIds.isNotEmpty()) {
+                    topicStreamIds[topicId] = streamIds
+                }
+                val bookmarked = payload.bookmarked == true || opPayload?.bookmarked == true
+                val bookmarkId = extractBookmarkId(
+                    payloads = listOfNotNull(payload, opPayload),
+                    topicId = topicId,
+                    opPostId = opPostId,
+                )
+                if (bookmarkId != null) {
+                    bookmarkIds[topicId] = bookmarkId
+                } else if (!bookmarked) {
+                    bookmarkIds.remove(topicId)
+                }
+                val isBookmarked = bookmarked || bookmarkId != null
+                val opUsername = opPost?.username?.takeIf { it.isNotBlank() }
+                    ?: createdBy?.username?.takeIf { it.isNotBlank() }
+                    ?: topicOpUsernames[topicId]
+
+                val loadedIds = posts.mapNotNull { it.id?.toString() }.toSet() +
+                    listOfNotNull(opPost?.id?.toString())
+
+                val otherPosts = posts.filter { it.post_number != 1 }
+                    .sortedBy { it.post_number ?: Int.MAX_VALUE }
+                val postItems = mapPostsParallel(otherPosts, authorsMap, opUsername)
+
+                val lastLoadedIndex = if (initialFloor != null && otherPosts.isNotEmpty()) {
+                    otherPosts.lastOrNull()?.id?.toString()?.let { streamIds.indexOf(it) } ?: -1
+                } else {
+                    -1
+                }
+                val remaining = if (lastLoadedIndex >= 0) {
+                    // 指定楼层打开时只向下分页，避免把前置楼层排到已加载楼层之后造成乱序。
+                    streamIds.drop(lastLoadedIndex + 1)
+                } else {
+                    streamIds.filterNot { it in loadedIds }
+                }
+                val chunkSize = config.postsPerChunk
+                val nextChunk = remaining.take(chunkSize)
+                val nextCursor = nextChunk.takeIf { it.isNotEmpty() }?.let { PageCursor.PostIds(it) }
+
+                val (opLikeCount, opIsLiked, _) = extractPostLikesAndReactions(
+                    post = opPost,
+                    fallbackLikeCount = payload.like_count ?: opPayload?.like_count ?: 0,
+                )
+                val postsCount = payload.posts_count ?: opPayload?.posts_count ?: (postItems.size + 1)
+                val tags = payload.tags.ifEmpty { opPayload?.tags.orEmpty() }
+                val slug = payload.slug?.takeIf { it.isNotBlank() } ?: opPayload?.slug
+                val closed = payload.closed ?: opPayload?.closed
+
+                val detail = TopicDetail(
+                    siteId = siteId,
+                    id = topicId,
+                    title = topicTitle,
+                    author = opAuthor,
+                    board = boardRefForCategory(categoryId),
+                    tags = tags,
+                    createdLabel = formatTimeLabel(payload.created_at ?: opPayload?.created_at),
+                    viewCount = payload.views ?: opPayload?.views,
+                    replyCount = (postsCount - 1).coerceAtLeast(0),
+                    likeCount = opLikeCount,
+                    blocks = HtmlContentParser.parse(opPost?.cooked.orEmpty(), baseUrl),
+                    interaction = TopicInteractionState(
+                        isBookmarked = isBookmarked,
+                        isLiked = opIsLiked,
+                        canReply = true,
+                        canLike = true,
+                        canBookmark = true,
+                        canOpenInBrowser = true,
+                    ),
+                    webUrl = topicWebUrl(slug, topicId),
+                    noticeMessage = if (closed == true) "话题已关闭" else null,
+                )
+                TopicDetailPage(
+                    detail = detail,
+                    posts = PagedResult(
+                        items = postItems,
+                        nextCursor = nextCursor,
+                        totalCount = postsCount,
+                    ),
+                    totalFloors = postsCount,
+                )
+            }
         }
 
         override suspend fun getMorePosts(topicId: String, cursor: PageCursor): PagedResult<PostItem> {
@@ -389,31 +417,26 @@ class DiscourseForumSite(
             val query = ids.joinToString("&") { id ->
                 "post_ids%5B%5D=${URLEncoder.encode(id, "UTF-8")}"
             }
-            val payload = decode<DiscoursePostStreamPayload>(
-                http.get("/t/$topicId/posts.json?$query"),
-            )
-            val posts = payload.post_stream.posts
-            val authorsMap = topicPostAuthors.computeIfAbsent(topicId) { ConcurrentHashMap() }
-            val floorsMap = topicPostFloors.computeIfAbsent(topicId) { ConcurrentHashMap() }
-            for (post in posts) {
-                val floor = post.post_number ?: continue
-                post.username?.takeIf { it.isNotBlank() }?.let { authorsMap[floor] = it }
-                post.id?.toString()?.let { floorsMap[it] = floor }
-            }
-            val opUsername = topicOpUsernames[topicId]
-            val items = posts.sortedBy { it.post_number ?: Int.MAX_VALUE }
-                .map { mapPostItem(it, authorsMap, opUsername) }
+            val rawBody = http.get("/t/$topicId/posts.json?$query")
+            return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                val payload = decode<DiscoursePostStreamPayload>(rawBody)
+                val posts = payload.post_stream.posts
+                val authorsMap = indexPosts(topicId, posts)
+                val opUsername = topicOpUsernames[topicId]
+                val sorted = posts.sortedBy { it.post_number ?: Int.MAX_VALUE }
+                val items = mapPostsParallel(sorted, authorsMap, opUsername)
 
-            val lastLoadedIndex = lastLoadedId?.let { stream.indexOf(it) } ?: -1
-            val nextCursor = if (items.isNotEmpty() && stream.isNotEmpty() && lastLoadedIndex >= 0) {
-                stream.drop(lastLoadedIndex + 1)
-                    .take(config.postsPerChunk)
-                    .takeIf { it.isNotEmpty() }
-                    ?.let { PageCursor.PostIds(it) }
-            } else {
-                null
+                val lastLoadedIndex = lastLoadedId?.let { stream.indexOf(it) } ?: -1
+                val nextCursor = if (items.isNotEmpty() && stream.isNotEmpty() && lastLoadedIndex >= 0) {
+                    stream.drop(lastLoadedIndex + 1)
+                        .take(config.postsPerChunk)
+                        .takeIf { it.isNotEmpty() }
+                        ?.let { PageCursor.PostIds(it) }
+                } else {
+                    null
+                }
+                PagedResult(items = items, nextCursor = nextCursor, totalCount = null)
             }
-            return PagedResult(items = items, nextCursor = nextCursor, totalCount = null)
         }
 
         override suspend fun reply(draft: ReplyDraft): PostItem {
@@ -833,21 +856,54 @@ class DiscourseForumSite(
     // ---------------------------------------------------------------------
 
     private suspend fun parseTopicList(body: String): PagedResult<TopicCard> {
-        val payload = decode<DiscourseTopicListPayload>(body)
+        val payload = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            decode<DiscourseTopicListPayload>(body)
+        }
         ensureCategoriesLoadedFor(payload.topic_list.topics.map { it.category_id })
-        val users = payload.users.associateBy { it.id }
-        val cards = payload.topic_list.topics.mapNotNull { topic ->
-            val id = topic.id?.toString() ?: return@mapNotNull null
-            appAuthoredTopicCard(topic = topic, authorNameFallback = null, users = users)
+        return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            val users = payload.users.associateBy { it.id }
+            val cards = payload.topic_list.topics.mapNotNull { topic ->
+                val id = topic.id?.toString() ?: return@mapNotNull null
+                appAuthoredTopicCard(topic = topic, authorNameFallback = null, users = users)
+            }
+            val nextCursor = if (cards.isNotEmpty()) {
+                payload.topic_list.more_topics_url
+                    ?.takeIf { it.isNotBlank() }
+                    ?.let { PageCursor.Token(it) }
+            } else {
+                null
+            }
+            PagedResult(items = cards, nextCursor = nextCursor, totalCount = null)
         }
-        val nextCursor = if (cards.isNotEmpty()) {
-            payload.topic_list.more_topics_url
-                ?.takeIf { it.isNotBlank() }
-                ?.let { PageCursor.Token(it) }
-        } else {
-            null
+    }
+
+    private fun indexPosts(topicId: String, posts: List<DiscoursePostDto>): ConcurrentHashMap<Int, String> {
+        val authorsMap = topicPostAuthors.computeIfAbsent(topicId) { ConcurrentHashMap() }
+        val floorsMap = topicPostFloors.computeIfAbsent(topicId) { ConcurrentHashMap() }
+        for (post in posts) {
+            val floor = post.post_number ?: continue
+            post.username?.takeIf { it.isNotBlank() }?.let { authorsMap[floor] = it }
+            post.id?.toString()?.let { floorsMap[it] = floor }
         }
-        return PagedResult(items = cards, nextCursor = nextCursor, totalCount = null)
+        return authorsMap
+    }
+
+    private suspend fun mapPostsParallel(
+        posts: List<DiscoursePostDto>,
+        authorsByFloor: Map<Int, String>,
+        opUsername: String?,
+    ): List<PostItem> {
+        if (posts.size <= PARALLEL_PARSE_THRESHOLD) {
+            return posts.map { mapPostItem(it, authorsByFloor, opUsername) }
+        }
+        val chunkSize = (posts.size + 3) / 4
+        return coroutineScope {
+            posts.chunked(chunkSize).map { chunk ->
+                async(Dispatchers.Default) {
+                    chunk.map { mapPostItem(it, authorsByFloor, opUsername) }
+                }
+            }.awaitAll().flatten()
+        }
     }
 
     private fun appAuthoredTopicCard(
@@ -1144,28 +1200,39 @@ class DiscourseForumSite(
         }
     }
 
+    private val lastCategoryLoadFailedAtMs = java.util.concurrent.atomic.AtomicLong(0L)
+
     private suspend fun ensureCategoriesLoaded() {
         if (categoryCache.isNotEmpty() || categoryLoadAttempted.get()) return
+        val lastFailed = lastCategoryLoadFailedAtMs.get()
+        if (lastFailed > 0L && System.currentTimeMillis() - lastFailed < CATEGORY_RETRY_COOLDOWN_MS) return
         categoryLoadMutex.withLock {
             if (categoryCache.isNotEmpty() || categoryLoadAttempted.get()) return
+            val lockedLastFailed = lastCategoryLoadFailedAtMs.get()
+            if (lockedLastFailed > 0L && System.currentTimeMillis() - lockedLastFailed < CATEGORY_RETRY_COOLDOWN_MS) {
+                return
+            }
             boardGroupsCache.get()?.let { cached ->
                 rememberLoadedBoardGroups(cached)
                 categoryLoadAttempted.set(true)
+                lastCategoryLoadFailedAtMs.set(0L)
                 return
             }
             loadBoardGroupsFromDisk()?.let { cached ->
                 rememberLoadedBoardGroups(cached)
                 categoryLoadAttempted.set(true)
+                lastCategoryLoadFailedAtMs.set(0L)
                 return
             }
-            categoryLoadAttempted.set(true)
             try {
                 loadBoardGroups()
+                categoryLoadAttempted.set(true)
+                lastCategoryLoadFailedAtMs.set(0L)
             } catch (e: CancellationException) {
-                categoryLoadAttempted.set(false)
                 throw e
             } catch (_: Exception) {
-                // 懒加载失败时继续使用 [boardRefForCategory] 的占位 BoardRef。
+                // 失败后仅短暂冷却而非永久锁死，允许后续请求重试加载分类名称。
+                lastCategoryLoadFailedAtMs.set(System.currentTimeMillis())
             }
         }
     }
@@ -1246,22 +1313,15 @@ class DiscourseForumSite(
     private fun jsonPathForToken(token: String): String {
         val trimmed = token.trim()
         val parsed = trimmed.toHttpUrlOrNull()
-        if (parsed != null) {
-            val encodedPath = parsed.encodedPath.trimEnd('/')
-            val jsonPath = when {
-                encodedPath.isEmpty() -> "/latest.json"
-                encodedPath.endsWith(".json") -> encodedPath
-                else -> "$encodedPath.json"
-            }
-            val query = parsed.encodedQuery?.takeIf { it.isNotEmpty() }?.let { "?$it" }.orEmpty()
-            return jsonPath + query
+        val (rawPath, query) = if (parsed != null) {
+            parsed.encodedPath to parsed.encodedQuery?.takeIf { it.isNotEmpty() }?.let { "?$it" }.orEmpty()
+        } else {
+            val full = if (trimmed.startsWith("/")) trimmed else "/$trimmed"
+            val withoutFragment = full.substringBefore('#')
+            withoutFragment.substringBefore('?') to withoutFragment.substringAfter('?', "")
+                .let { if (it.isEmpty()) "" else "?$it" }
         }
-        val full = if (trimmed.startsWith("/")) trimmed else "/$trimmed"
-        val withoutFragment = full.substringBefore('#')
-        val path = withoutFragment.substringBefore('?')
-        val query = withoutFragment.substringAfter('?', missingDelimiterValue = "")
-            .let { if (it.isEmpty()) "" else "?$it" }
-        val trimmedPath = path.trimEnd('/')
+        val trimmedPath = rawPath.trimEnd('/')
         val jsonPath = when {
             trimmedPath.isEmpty() -> "/latest.json"
             trimmedPath.endsWith(".json") -> trimmedPath
@@ -1283,47 +1343,9 @@ class DiscourseForumSite(
         const val BOOKMARKABLE_TOPIC = "Topic"
         const val BOOKMARKABLE_POST = "Post"
         const val UNREAD_CACHE_COOLDOWN_MS = 120_000L
+        const val PARALLEL_PARSE_THRESHOLD = 16
+        const val CATEGORY_RETRY_COOLDOWN_MS = 30_000L
         const val ALL_BOARDS_SUFFIX = " (全部)"
         val PAGE_QUERY_REGEX = Regex("(?:^|&)page=(\\d+)")
-    }
-}
-
-/**
- * 按话题键有界缓存（默认最多 128 个话题，超出时按最旧插入顺序淘汰）。
- */
-private class TopicCache<V>(private val maxEntries: Int = 128) {
-    private val entries = LinkedHashMap<String, V>()
-
-    operator fun get(key: String): V? = synchronized(this) { entries[key] }
-
-    operator fun set(key: String, value: V) {
-        synchronized(this) {
-            entries[key] = value
-            trim()
-        }
-    }
-
-    fun remove(key: String): V? = synchronized(this) { entries.remove(key) }
-
-    fun clear() {
-        synchronized(this) { entries.clear() }
-    }
-
-    fun computeIfAbsent(key: String, factory: () -> V): V = synchronized(this) {
-        entries[key] ?: factory().also { created ->
-            entries[key] = created
-            trim()
-        }
-    }
-
-    fun <R> locked(block: () -> R): R = synchronized(this) { block() }
-
-    private fun trim() {
-        while (entries.size > maxEntries) {
-            val iterator = entries.entries.iterator()
-            if (!iterator.hasNext()) break
-            iterator.next()
-            iterator.remove()
-        }
     }
 }

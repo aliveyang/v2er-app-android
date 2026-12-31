@@ -125,7 +125,7 @@ class V4LinkRoutingTest {
         val parsed = me.ghui.v2er.v3.navigation.DeepLinkParser.parse(
             "https://www.v2ex.com/member/..%2Fsecret",
         )
-        assertFalse(parsed?.route is me.ghui.v2er.v3.navigation.V2erRoute.Member)
+        assertFalse(parsed?.route is V4Route.Member)
     }
 
     @Test
