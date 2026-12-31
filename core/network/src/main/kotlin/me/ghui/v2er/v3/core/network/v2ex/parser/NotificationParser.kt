@@ -43,7 +43,7 @@ object NotificationParser {
             )
         }
 
-        val hasMore = total > page * 20 || items.size >= 20
+        val hasMore = if (total > 0) total > page * 20 else items.size >= 20
         return NotificationPage(
             items = items,
             totalCount = total,

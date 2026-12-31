@@ -15,6 +15,7 @@ import me.ghui.v2er.v3.core.model.NetworkExitConfig
 import me.ghui.v2er.v3.core.model.ThemeStyle
 import me.ghui.v2er.v3.core.network.client.HttpClientFactory
 import me.ghui.v2er.v3.core.network.client.V2erCookieJar
+import me.ghui.v2er.v4.core.network.SiteHttpClientFactory
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -57,6 +58,7 @@ class DefaultSettingsRepository @Inject constructor(
     private val topicMemoryCache: TopicMemoryCache,
     private val cookieJar: V2erCookieJar,
     private val httpClientFactory: HttpClientFactory,
+    private val siteHttpClientFactory: SiteHttpClientFactory,
 ) : SettingsRepository {
 
     override val settings: Flow<AppSettings> = settingsDataStore.settings
@@ -126,5 +128,6 @@ class DefaultSettingsRepository @Inject constructor(
         }
 
         httpClientFactory.evictConnections()
+        siteHttpClientFactory.evictAll()
     }
 }

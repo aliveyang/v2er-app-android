@@ -5,8 +5,9 @@
 -dontwarn okio.**
 
 # kotlinx.serialization
--keepattributes *Annotation*, InnerClasses
+-keepattributes *Annotation*, InnerClasses, Signature
 -dontnote kotlinx.serialization.AnnotationsKt
+-keep class * implements kotlinx.serialization.KSerializer { *; }
 -keepclassmembers class kotlinx.serialization.json.** {
     *** Companion;
 }
@@ -20,14 +21,22 @@
 -keepclasseswithmembers class me.ghui.v2er.v3.** {
     kotlinx.serialization.KSerializer serializer(...);
 }
-
-# WebView JavascriptInterface (TopicHtmlWebView V2erBridge)
--keepclassmembers class * {
-    @android.webkit.JavascriptInterface <methods>;
+-keep,includedescriptorclasses class me.ghui.v2er.v4.**$$serializer { *; }
+-keep,includedescriptorclasses @kotlinx.serialization.Serializable class me.ghui.v2er.v4.** { *; }
+-keepclassmembers class me.ghui.v2er.v4.** {
+    *** Companion;
 }
+-keepclasseswithmembers class me.ghui.v2er.v4.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+-keep class me.ghui.v2er.v4.core.forum.SiteId { *; }
+-keep class me.ghui.v2er.v4.core.forum.PageCursor** { *; }
+-keep class me.ghui.v2er.v4.core.forum.ContentBlock** { *; }
+-keep class me.ghui.v2er.v4.core.forum.InlineSpan** { *; }
 
 # Navigation Compose Type-Safe routes
 -keep class me.ghui.v2er.v3.navigation.V2erRoute** { *; }
+-keep class me.ghui.v2er.v4.navigation.V4Route** { *; }
 
 # BuildConfig
 -keep class me.ghui.v2er.v3.BuildConfig { *; }

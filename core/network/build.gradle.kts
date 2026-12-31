@@ -10,6 +10,7 @@ android {
 
 dependencies {
     api(projects.core.model)
+    api(projects.core.forumApi)
 
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)

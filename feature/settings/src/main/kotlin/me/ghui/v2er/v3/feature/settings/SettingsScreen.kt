@@ -19,7 +19,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -45,6 +44,7 @@ import me.ghui.v2er.v3.core.model.DarkModeMode
 import me.ghui.v2er.v3.core.model.FontScale
 import me.ghui.v2er.v3.core.model.ThemeStyle
 import me.ghui.v2er.v3.core.ui.component.V2erTopBar
+import me.ghui.v2er.v4.core.forum.SiteId
 
 private const val V2ER_TWITTER_URL = "https://twitter.com/v2er_app"
 private const val V2ER_TELEGRAM_URL = "https://t.me/v2er_app"
@@ -56,10 +56,9 @@ fun SettingsScreen(
     onBack: () -> Unit,
     onOpenDarkModeSettings: () -> Unit,
     onOpenNetworkSettings: () -> Unit,
-    onOpenMyUploads: () -> Unit,
     onOpenFaq: () -> Unit,
     onOpenVshare: () -> Unit,
-    onOpenLogin: () -> Unit,
+    onOpenLogin: (SiteId) -> Unit,
     onOpenUrl: (String) -> Unit,
     modifier: Modifier = Modifier,
     viewModel: SettingsViewModel = hiltViewModel(),
@@ -72,7 +71,6 @@ fun SettingsScreen(
 
     var showThemeStyleDialog by remember { mutableStateOf(false) }
     var showFontScaleDialog by remember { mutableStateOf(false) }
-    var showImgurClientIdDialog by remember { mutableStateOf(false) }
     var showLogoutDialog by remember { mutableStateOf(false) }
 
     val versionName = remember(context) {
@@ -80,6 +78,7 @@ fun SettingsScreen(
             context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()
         }.getOrDefault("")
     }
+    val siteName = uiState.activeSiteName.ifBlank { "当前站点" }
 
     LaunchedEffect(Unit) {
         viewModel.refreshCacheSize(context)
@@ -139,89 +138,8 @@ fun SettingsScreen(
                 )
             }
 
-            item {
-                SettingsSwitchRow(
-                    title = "标题最多显示两行",
-                    subtitle = "开启后帖子列表标题超长时省略，保持列表紧凑",
-                    checked = settings.titleOverviewTwoLines,
-                    onCheckedChange = viewModel::updateTitleOverviewTwoLines,
-                )
-            }
-
-            item {
-                SettingsSwitchRow(
-                    title = "滑动时自动折叠顶栏",
-                    subtitle = "向下滑动列表时收起顶部标题栏以扩大阅读视野",
-                    checked = settings.scrollToCollapseTopBar,
-                    onCheckedChange = viewModel::updateScrollToCollapseTopBar,
-                )
-            }
-
-            item {
-                SettingsSwitchRow(
-                    title = "高亮回复数",
-                    subtitle = "使用强调色突出显示帖子回复数量",
-                    checked = settings.highlightCommentCount,
-                    onCheckedChange = viewModel::updateHighlightCommentCount,
-                )
-            }
-
-            item {
-                SettingsSwitchRow(
-                    title = "高亮楼主回复",
-                    subtitle = "在帖子评论区高亮标识发帖人的回复",
-                    checked = settings.highlightOpReply,
-                    onCheckedChange = viewModel::updateHighlightOpReply,
-                )
-            }
-
-            item {
-                SettingsSwitchRow(
-                    title = "关闭列表动画",
-                    subtitle = "禁用列表项滚动过渡动画",
-                    checked = settings.disableListAnimation,
-                    onCheckedChange = viewModel::updateDisableListAnimation,
-                )
-            }
-
             item { HorizontalDivider() }
-            item { SettingsSectionHeader("阅读与交互") }
-
-            item {
-                SettingsSwitchRow(
-                    title = "启动时自动签到",
-                    subtitle = "登录状态下打开应用自动领取每日登录奖励",
-                    checked = settings.autoCheckIn,
-                    onCheckedChange = viewModel::updateAutoCheckIn,
-                )
-            }
-
-            item {
-                SettingsSwitchRow(
-                    title = "长按感谢回复",
-                    subtitle = "需要长按确认发送感谢，避免误触消耗铜币",
-                    checked = settings.longPressToThank,
-                    onCheckedChange = viewModel::updateLongPressToThank,
-                )
-            }
-
-            item {
-                SettingsSwitchRow(
-                    title = "默认倒序查看回复",
-                    subtitle = "打开帖子时优先从最新回复开始浏览",
-                    checked = settings.reverseReplyOrder,
-                    onCheckedChange = viewModel::updateReverseReplyOrder,
-                )
-            }
-
-            item {
-                SettingsSwitchRow(
-                    title = "隐藏悬浮回复按钮",
-                    subtitle = "在帖子详情页隐藏底部快速回复按钮",
-                    checked = settings.hideReplyButton,
-                    onCheckedChange = viewModel::updateHideReplyButton,
-                )
-            }
+            item { SettingsSectionHeader("浏览与网络") }
 
             item {
                 SettingsSwitchRow(
@@ -229,25 +147,6 @@ fun SettingsScreen(
                     subtitle = "关闭时优先使用 Chrome Custom Tabs",
                     checked = settings.useBuiltInBrowser,
                     onCheckedChange = viewModel::updateUseBuiltInBrowser,
-                )
-            }
-
-            item { HorizontalDivider() }
-            item { SettingsSectionHeader("图床与网络") }
-
-            item {
-                SettingsClickRow(
-                    title = "自定义 Imgur Client-ID",
-                    subtitle = settings.imgurClientId.ifBlank { "使用默认配置" },
-                    onClick = { showImgurClientIdDialog = true },
-                )
-            }
-
-            item {
-                SettingsClickRow(
-                    title = "我的上传",
-                    subtitle = "查看或管理 Imgur 本地上传历史",
-                    onClick = onOpenMyUploads,
                 )
             }
 
@@ -276,6 +175,32 @@ fun SettingsScreen(
                         }
                     },
                 )
+            }
+
+            item { HorizontalDivider() }
+            item { SettingsSectionHeader("账号") }
+
+            item {
+                if (uiState.isLoggedIn) {
+                    ListItem(
+                        headlineContent = {
+                            Text(
+                                text = "退出登录",
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        },
+                        supportingContent = {
+                            Text("$siteName · ${uiState.accountName}")
+                        },
+                        modifier = Modifier.clickable { showLogoutDialog = true },
+                    )
+                } else {
+                    SettingsClickRow(
+                        title = "登录 $siteName",
+                        subtitle = "登录后可发帖、回复、感谢、签到及同步收藏",
+                        onClick = { onOpenLogin(uiState.activeSiteId) },
+                    )
+                }
             }
 
             item { HorizontalDivider() }
@@ -325,35 +250,9 @@ fun SettingsScreen(
                 ListItem(
                     headlineContent = { Text("应用版本") },
                     supportingContent = {
-                        Text(if (versionName.isNotBlank()) "v$versionName" else "v3")
+                        Text(if (versionName.isNotBlank()) "v$versionName" else "v4")
                     },
                 )
-            }
-
-            item { HorizontalDivider() }
-            item { SettingsSectionHeader("账号") }
-
-            item {
-                if (uiState.isLoggedIn) {
-                    ListItem(
-                        headlineContent = {
-                            Text(
-                                text = "退出登录",
-                                color = MaterialTheme.colorScheme.error,
-                            )
-                        },
-                        supportingContent = {
-                            Text("当前账号：${uiState.session?.username.orEmpty()}")
-                        },
-                        modifier = Modifier.clickable { showLogoutDialog = true },
-                    )
-                } else {
-                    SettingsClickRow(
-                        title = "登录 V2EX",
-                        subtitle = "登录后可发帖、回复、感谢、签到及同步收藏",
-                        onClick = onOpenLogin,
-                    )
-                }
             }
         }
     }
@@ -384,25 +283,11 @@ fun SettingsScreen(
         )
     }
 
-    if (showImgurClientIdDialog) {
-        ImgurClientIdDialog(
-            initialValue = settings.imgurClientId,
-            onConfirm = { newId ->
-                viewModel.updateImgurClientId(newId)
-                showImgurClientIdDialog = false
-                coroutineScope.launch {
-                    snackbarHostState.showSnackbar("Imgur Client-ID 已保存")
-                }
-            },
-            onDismiss = { showImgurClientIdDialog = false },
-        )
-    }
-
     if (showLogoutDialog) {
         AlertDialog(
             onDismissRequest = { showLogoutDialog = false },
             title = { Text("退出登录") },
-            text = { Text("确定要退出当前 V2EX 账号并清除本地登录 Cookie 吗？") },
+            text = { Text("确定要退出当前 $siteName 账号并清除本地登录 Cookie 吗？") },
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -512,46 +397,6 @@ private fun <T> SingleChoiceDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text("取消")
-            }
-        },
-    )
-}
-
-@Composable
-private fun ImgurClientIdDialog(
-    initialValue: String,
-    onConfirm: (String) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    var value by remember(initialValue) { mutableStateOf(initialValue) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("自定义 Imgur Client-ID") },
-        text = {
-            Column {
-                Text(
-                    text = "留空则使用默认 Client-ID。如遇匿名上传限流，可在 Imgur 开发者后台申请并填入。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(bottom = 12.dp),
-                )
-                OutlinedTextField(
-                    value = value,
-                    onValueChange = { value = it },
-                    label = { Text("Client-ID") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = { onConfirm(value) }) {
-                Text("保存")
-            }
-        },
-        dismissButton = {
             TextButton(onClick = onDismiss) {
                 Text("取消")
             }

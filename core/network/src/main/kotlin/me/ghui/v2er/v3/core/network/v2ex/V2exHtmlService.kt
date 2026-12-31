@@ -18,8 +18,10 @@ import me.ghui.v2er.v3.core.model.TopicPage
 import me.ghui.v2er.v3.core.model.UserProfile
 import me.ghui.v2er.v3.core.model.XnaPage
 import me.ghui.v2er.v3.core.model.suspendRunCatching
+import me.ghui.v2er.v3.core.network.client.HttpBodyResult
+import me.ghui.v2er.v3.core.network.client.HttpStatusException
 import me.ghui.v2er.v3.core.network.client.V2exConstants
-import me.ghui.v2er.v3.core.network.client.awaitBodyString
+import me.ghui.v2er.v3.core.network.client.awaitBodyResult
 import me.ghui.v2er.v3.core.network.client.awaitIsSuccessful
 import me.ghui.v2er.v3.core.network.client.awaitStatusAndBody
 import me.ghui.v2er.v3.core.network.v2ex.parser.AuthParser
@@ -31,9 +33,25 @@ import me.ghui.v2er.v3.core.network.v2ex.parser.TopicParser
 import me.ghui.v2er.v3.core.network.v2ex.parser.UserParser
 import okhttp3.FormBody
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.IOException
+import java.util.Locale
+
+/**
+ * Raised when V2EX follows a redirect (or renders its login form) because the session is missing
+ * or expired, so callers can map it to `ForumError.AuthRequired` (or `null` account state).
+ */
+class V2exAuthRequiredException(
+    val finalUrl: String? = null,
+) : IOException("V2EX login required: ${finalUrl.orEmpty()}")
+
+data class ThankOutcome(
+    val result: ThankResult,
+    val nextOnce: String? = null,
+)
 
 class V2exHtmlService(
     private val client: OkHttpClient,
@@ -155,7 +173,10 @@ class V2exHtmlService(
     /**
      * Chained V2EX thank flow: `POST /thank/topic/{id}?once=` followed by `POST /ajax/money`.
      */
-    suspend fun thankTopic(topicId: String, once: String): ThankResult {
+    suspend fun thankTopic(topicId: String, once: String): ThankResult =
+        thankTopicOutcome(topicId, once).result
+
+    suspend fun thankTopicOutcome(topicId: String, once: String): ThankOutcome {
         val thankUrl = "$baseUrl/thank/topic/$topicId".toHttpUrl().newBuilder()
             .addQueryParameter("once", once)
             .build()
@@ -165,16 +186,25 @@ class V2exHtmlService(
             .header("Referer", "$baseUrl/t/$topicId")
             .header("Origin", baseUrl)
             .build()
-        val (isSuccessful, code, thankBody) = client.newCall(thankReq).awaitStatusAndBody()
-        if (!isSuccessful) return ThankResult(success = false, message = "HTTP $code")
+        val response = client.newCall(thankReq).awaitBodyResult()
+        validateResponse(response, rejectLoginRedirect = true)
         val moneyBody = fetchAjaxMoney()
-        return parseHtml { TopicParser.parseThankResponse(thankBody, balanceHtml = moneyBody) }
+        val result = parseHtml {
+            TopicParser.parseThankResponse(response.body, balanceHtml = moneyBody)
+        }
+        return ThankOutcome(
+            result = result,
+            nextOnce = TopicParser.extractOnceFromJson(response.body),
+        )
     }
 
     /**
      * Chained V2EX thank flow: `POST /thank/reply/{id}?once=` followed by `POST /ajax/money`.
      */
-    suspend fun thankReply(replyId: String, once: String): ThankResult {
+    suspend fun thankReply(replyId: String, once: String): ThankResult =
+        thankReplyOutcome(replyId, once).result
+
+    suspend fun thankReplyOutcome(replyId: String, once: String): ThankOutcome {
         val thankUrl = "$baseUrl/thank/reply/$replyId".toHttpUrl().newBuilder()
             .addQueryParameter("once", once)
             .build()
@@ -184,10 +214,16 @@ class V2exHtmlService(
             .header("Referer", V2exConstants.TINY_REFERER)
             .header("Origin", baseUrl)
             .build()
-        val (isSuccessful, code, thankBody) = client.newCall(thankReq).awaitStatusAndBody()
-        if (!isSuccessful) return ThankResult(success = false, message = "HTTP $code")
+        val response = client.newCall(thankReq).awaitBodyResult()
+        validateResponse(response, rejectLoginRedirect = true)
         val moneyBody = fetchAjaxMoney()
-        return parseHtml { TopicParser.parseThankResponse(thankBody, balanceHtml = moneyBody) }
+        val result = parseHtml {
+            TopicParser.parseThankResponse(response.body, balanceHtml = moneyBody)
+        }
+        return ThankOutcome(
+            result = result,
+            nextOnce = TopicParser.extractOnceFromJson(response.body),
+        )
     }
 
     private suspend fun fetchAjaxMoney(): String {
@@ -301,7 +337,10 @@ class V2exHtmlService(
     // --- Auth & Daily Check-In ---
 
     suspend fun fetchLoginParam(): LoginParam {
-        val (html, _) = getHtml("$loginBaseUrl/signin?next=/mission/daily")
+        val (html, _) = getHtml(
+            "$loginBaseUrl/signin?next=/mission/daily",
+            rejectLoginRedirect = false,
+        )
         return parseHtml { AuthParser.parseLoginParam(html) }
     }
 
@@ -326,6 +365,7 @@ class V2exHtmlService(
             form = formBuilder.build(),
             referer = "$loginBaseUrl/signin",
             origin = loginBaseUrl,
+            rejectLoginRedirect = false,
         )
         return parseHtml { AuthParser.parseLoginResponse(html, finalUrl = finalUrl) }
     }
@@ -340,6 +380,7 @@ class V2exHtmlService(
             form = form,
             referer = "$loginBaseUrl/signin",
             origin = loginBaseUrl,
+            rejectLoginRedirect = false,
         )
         return parseHtml { AuthParser.parseTwoFactorResponse(html) }
     }
@@ -416,6 +457,7 @@ class V2exHtmlService(
         url: String,
         desktopUa: Boolean = false,
         referer: String? = null,
+        rejectLoginRedirect: Boolean = true,
     ): Pair<String, String> {
         val builder = Request.Builder().url(url).get()
         if (desktopUa) {
@@ -424,7 +466,9 @@ class V2exHtmlService(
         if (!referer.isNullOrBlank()) {
             builder.header("Referer", referer)
         }
-        return client.newCall(builder.build()).awaitBodyString()
+        val response = client.newCall(builder.build()).awaitBodyResult()
+        validateResponse(response, rejectLoginRedirect)
+        return response.body to response.finalUrl
     }
 
     private suspend fun postForm(
@@ -432,6 +476,7 @@ class V2exHtmlService(
         form: FormBody,
         referer: String? = null,
         origin: String? = null,
+        rejectLoginRedirect: Boolean = true,
     ): Pair<String, String> {
         val builder = Request.Builder().url(url).post(form)
         if (!referer.isNullOrBlank()) {
@@ -440,7 +485,64 @@ class V2exHtmlService(
         if (!origin.isNullOrBlank()) {
             builder.header("Origin", origin)
         }
-        return client.newCall(builder.build()).awaitBodyString()
+        val response = client.newCall(builder.build()).awaitBodyResult()
+        validateResponse(response, rejectLoginRedirect)
+        return response.body to response.finalUrl
+    }
+
+    private fun validateResponse(
+        response: HttpBodyResult,
+        rejectLoginRedirect: Boolean,
+    ) {
+        if (isCfMitigated(response)) {
+            throw HttpStatusException(
+                code = response.code,
+                url = response.finalUrl,
+                headers = response.headers,
+                body = response.body,
+            )
+        }
+        if (rejectLoginRedirect &&
+            (isLoginRedirectPath(response.finalUrl) || looksLikeLoginPage(response))
+        ) {
+            throw V2exAuthRequiredException(response.finalUrl)
+        }
+    }
+
+    private fun isCfMitigated(response: HttpBodyResult): Boolean {
+        val mitigated = response.headers.entries
+            .firstOrNull { (key, _) -> key.equals("cf-mitigated", ignoreCase = true) }
+            ?.value
+            .orEmpty()
+        return mitigated.contains("challenge", ignoreCase = true)
+    }
+
+    private fun isLoginRedirectPath(url: String): Boolean {
+        val path = url.toHttpUrlOrNull()?.encodedPath?.trimEnd('/').orEmpty()
+        return path == "/signin" ||
+            path.endsWith("/signin") ||
+            path == "/2fa" ||
+            path.endsWith("/2fa")
+    }
+
+    private fun looksLikeLoginPage(response: HttpBodyResult): Boolean {
+        val contentType = response.headers.entries
+            .firstOrNull { (key, _) -> key.equals("content-type", ignoreCase = true) }
+            ?.value
+            .orEmpty()
+            .lowercase(Locale.ROOT)
+        if (!contentType.contains("text/html")) return false
+        val lowerBody = response.body.lowercase(Locale.ROOT)
+        return LOGIN_FORM_MARKERS.any { lowerBody.contains(it) }
+    }
+
+    private companion object {
+        val LOGIN_FORM_MARKERS = listOf(
+            "action=\"/signin\"",
+            "action='/signin'",
+            "action=\"/2fa\"",
+            "action='/2fa'",
+        )
     }
 
     private fun resolveRelativeUrl(pathOrUrl: String): String {

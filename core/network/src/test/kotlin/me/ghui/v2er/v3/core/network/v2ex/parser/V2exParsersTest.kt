@@ -324,7 +324,7 @@ class V2exParsersTest {
         assertEquals("不错！", profile.replies[0].contentHtml)
 
         val dailyHtml = """
-            <a href="/member/ghui">ghui</a>
+            <div id="Top"><a href="/member/ghui">ghui</a></div>
             <img src="//cdn.v2ex.com/avatar/1_normal.png" />
             <h1>每日登录奖励</h1>
             <div class="cell">已连续登录 42 天</div>
@@ -335,6 +335,90 @@ class V2exParsersTest {
         assertEquals(42, daily.consecutiveDays)
         assertFalse(daily.hasCheckedIn)
         assertEquals("84830", daily.once)
+    }
+
+    @Test
+    fun topicParser_extractsRefreshedOnceFromThankJson() {
+        assertEquals(
+            "new-once",
+            TopicParser.extractOnceFromJson("""{"success":true,"once":"new-once"}"""),
+        )
+        assertNull(TopicParser.extractOnceFromJson("""{"success":true}"""))
+        assertNull(TopicParser.extractOnceFromJson("""{"once":""}"""))
+        assertNull(TopicParser.extractOnceFromJson("<html><input name=once value=x></html>"))
+    }
+
+    @Test
+    fun paginationHasMore_usesServerTotalWhenKnownAndFallbackOtherwise() {
+        val itemHtml = (1..20).joinToString("\n") { idx ->
+            """
+            <div class="cell item">
+              <span class="item_title"><a href="/t/$idx">Topic $idx</a></span>
+              <strong><a href="/member/alice">alice</a></strong>
+              <a class="node" href="/go/tech">技术</a>
+              <a class="count_livid" href="/t/$idx">1</a>
+              <span class="small fade">1 小时前</span>
+            </div>
+            """.trimIndent()
+        }
+        val starredWithSmallTotal = """
+            <div id="Wrapper">
+              <div class="fr f12"><strong class="gray">5</strong></div>
+              $itemHtml
+            </div>
+        """.trimIndent()
+        assertFalse(FeedParser.parseStarredTopics(starredWithSmallTotal, page = 1).hasMore)
+
+        val followingWithSmallTotal = starredWithSmallTotal
+        assertFalse(FeedParser.parseFollowingTopics(followingWithSmallTotal, page = 1).hasMore)
+
+        val nodeItems = (1..20).joinToString("\n") { idx ->
+            """
+            <div class="cell">
+              <table><tr><td>
+                <span class="item_title"><a href="/t/$idx">Topic $idx</a></span>
+              </td></tr></table>
+            </div>
+            """.trimIndent()
+        }
+        val nodeHtml = """
+            <div id="Wrapper">
+              <span class="topic-count"><strong>12</strong></span>
+              <div class="box">$nodeItems</div>
+            </div>
+        """.trimIndent()
+        assertFalse(NodeParser.parseNodeTopicPage(nodeHtml, nodeName = "tech", page = 1).hasMore)
+
+        val notifItems = (1..20).joinToString("\n") { idx ->
+            """<div class="cell" id="n_$idx"><a href="/member/bob"><strong>bob</strong></a></div>"""
+        }
+        val notifHtml = """
+            <div id="Main"><div class="box">
+              <div class="header"><div class="fr f12"><strong>12</strong></div></div>
+              $notifItems
+            </div></div>
+        """.trimIndent()
+        assertFalse(NotificationParser.parseNotificationPage(notifHtml, page = 1).hasMore)
+
+        val unknownTotalHtml = """
+            <div id="Wrapper">
+              $itemHtml
+            </div>
+        """.trimIndent()
+        assertTrue(FeedParser.parseStarredTopics(unknownTotalHtml, page = 1).hasMore)
+        assertTrue(FeedParser.parseFollowingTopics(unknownTotalHtml, page = 1).hasMore)
+    }
+
+    @Test
+    fun userParser_dailyCheckInRestrictsUsernameToTopBarOrHeader() {
+        val html = """
+            <div id="Wrapper">
+              <div class="cell"><a href="/member/other">other</a></div>
+              <div id="Top"><a href="/member/alice">alice</a></div>
+              <h1>每日登录奖励</h1>
+            </div>
+        """.trimIndent()
+        assertEquals("alice", UserParser.parseDailyCheckIn(html).username)
     }
 
     @Test

@@ -44,7 +44,7 @@ private val FAQ_ITEMS = listOf(
     ),
     FaqItem(
         question = "发帖或回复上传图片失败怎么办？",
-        answer = "图片通过 Imgur 匿名接口上传，单张图片大小需不超过 10MB。若默认通道触发限流，可在「设置 -> 自定义 Imgur Client-ID」中填入自己的 Imgur 应用 Client-ID。",
+        answer = "图片通过 Imgur 匿名接口上传，单张图片大小需不超过 10MB。若默认通道触发限流，请稍后重试。",
         linkLabel = "注册 Imgur 应用",
         linkUrl = "https://api.imgur.com/oauth2/addclient",
     ),
@@ -56,7 +56,7 @@ private val FAQ_ITEMS = listOf(
     ),
     FaqItem(
         question = "保存图片需要存储权限吗？",
-        answer = "V2er v3 基于 Android 14+ Scoped MediaStore 保存图片到 Pictures/V2er，无需申请任何存储权限。",
+        answer = "V2er v4 基于 Android 14+ Scoped MediaStore 保存图片到 Pictures/V2er，无需申请任何存储权限。",
     ),
     FaqItem(
         question = "如何反馈问题或查看帮助文档？",

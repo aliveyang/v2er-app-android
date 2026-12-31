@@ -20,12 +20,14 @@ class SoV2exService(
         keyword: String,
         from: Int = 0,
         sort: String = "sumup",
+        node: String? = null,
     ): SoV2exSearchResult {
-        val url = endpointUrl.toHttpUrl().newBuilder()
+        val urlBuilder = endpointUrl.toHttpUrl().newBuilder()
             .addQueryParameter("q", keyword)
             .addQueryParameter("from", from.coerceAtLeast(0).toString())
             .addQueryParameter("sort", sort)
-            .build()
+        node?.trim()?.takeIf { it.isNotEmpty() }?.let { urlBuilder.addQueryParameter("node", it) }
+        val url = urlBuilder.build()
         val request = Request.Builder()
             .url(url)
             .get()

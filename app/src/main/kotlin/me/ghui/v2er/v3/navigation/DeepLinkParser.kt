@@ -11,7 +11,10 @@ data class ParsedDeepLink(
 
 object DeepLinkParser {
     const val SHORTCUT_SCHEME = "v2er"
-    const val SHORTCUT_HOST = "me.ghui.v2er.v3"
+    const val SHORTCUT_HOST = "me.ghui.v2er.v4"
+    const val LEGACY_SHORTCUT_HOST = "me.ghui.v2er.v3"
+
+    private val SHORTCUT_HOSTS = setOf(SHORTCUT_HOST, LEGACY_SHORTCUT_HOST)
 
     const val SHORTCUT_ID_DAILY_HOT = "dailyHot"
     const val SHORTCUT_ID_MY_STAR = "myStar"
@@ -37,7 +40,7 @@ object DeepLinkParser {
         val scheme = uri.scheme?.lowercase() ?: return null
         val host = uri.host?.lowercase() ?: return null
 
-        if (scheme == SHORTCUT_SCHEME && host == SHORTCUT_HOST) {
+        if (scheme == SHORTCUT_SCHEME && host in SHORTCUT_HOSTS) {
             return parseShortcut(uri.path.orEmpty())
         }
 

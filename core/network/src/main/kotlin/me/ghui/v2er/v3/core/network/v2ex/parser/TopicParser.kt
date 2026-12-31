@@ -1,5 +1,9 @@
 package me.ghui.v2er.v3.core.network.v2ex.parser
 
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
 import me.ghui.v2er.v3.core.model.ThankResult
 import me.ghui.v2er.v3.core.model.TopicActionState
 import me.ghui.v2er.v3.core.model.TopicAppendix
@@ -204,6 +208,25 @@ object TopicParser {
             balanceHtml = balanceHtml,
             message = if (success) "" else trimmed.take(200),
         )
+    }
+
+    /**
+     * Extracts the refreshed single-use `once` token from a V2EX thank/reply JSON response, if any.
+     */
+    fun extractOnceFromJson(body: String): String? {
+        val trimmed = body.trim()
+        if (trimmed.isEmpty() || !trimmed.startsWith("{")) return null
+        val root = runCatching { json.parseToJsonElement(trimmed).jsonObject }.getOrNull()
+            ?: return null
+        return (root["once"] as? JsonPrimitive)
+            ?.contentOrNull
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+    }
+
+    private val json: Json = Json {
+        ignoreUnknownKeys = true
+        isLenient = true
     }
 
     private fun parseCreatedTime(rawMeta: String): String {

@@ -4,6 +4,7 @@ import android.content.Intent
 import android.content.pm.ShortcutManager
 import android.graphics.Color
 import android.os.Bundle
+import android.webkit.WebSettings
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -26,7 +27,12 @@ import me.ghui.v2er.v3.core.model.AppSettings
 import me.ghui.v2er.v3.core.ui.theme.LocalV2erDarkTheme
 import me.ghui.v2er.v3.core.ui.theme.V2erTheme
 import me.ghui.v2er.v3.navigation.DeepLinkParser
-import me.ghui.v2er.v3.navigation.V2erNavHost
+import me.ghui.v2er.v4.core.forum.SiteRegistry
+import me.ghui.v2er.v4.core.network.ChallengeBridge
+import me.ghui.v2er.v4.core.network.SiteCookieStore
+import me.ghui.v2er.v4.core.network.SiteUserAgentProvider
+import me.ghui.v2er.v4.navigation.V4NavHost
+import me.ghui.v2er.v4.navigation.resolveV4IntentRoute
 import javax.inject.Inject
 
 @AndroidEntryPoint
@@ -35,12 +41,34 @@ class MainActivity : ComponentActivity() {
     @Inject
     lateinit var settingsRepository: SettingsRepository
 
+    @Inject
+    lateinit var siteRegistry: SiteRegistry
+
+    @Inject
+    lateinit var challengeBridge: ChallengeBridge
+
+    @Inject
+    lateinit var siteCookieStore: SiteCookieStore
+
+    @Inject
+    lateinit var siteUserAgentProvider: SiteUserAgentProvider
+
     private val pendingIntent = MutableStateFlow<Intent?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+
+        // 保持 OkHttp 与系统 WebView 使用一致的 User-Agent，避免过盾时被识别为不同客户端。
+        runCatching {
+            siteUserAgentProvider.setDefaultUserAgent(WebSettings.getDefaultUserAgent(this))
+        }
+        siteRegistry.sites.forEach { site ->
+            runCatching {
+                siteCookieStore.registerSiteHost(site.descriptor.id, site.descriptor.baseUrl)
+            }
+        }
 
         if (savedInstanceState == null) {
             pendingIntent.value = intent
@@ -76,26 +104,30 @@ class MainActivity : ComponentActivity() {
 
                 val navController = rememberNavController()
 
-                LaunchedEffect(incomingIntent, navController) {
+                LaunchedEffect(incomingIntent, navController, siteRegistry) {
                     val intentToHandle = incomingIntent ?: return@LaunchedEffect
-                    pendingIntent.value = null
-                    val resolvedMirrorOrigin = runCatching {
-                        settingsRepository.settings.first().networkExitConfig.mirrorOrigin
-                    }.getOrDefault(settings.networkExitConfig.mirrorOrigin)
-                    val parsed = DeepLinkParser.parse(
-                        rawUrl = intentToHandle.dataString,
-                        mirrorOrigin = resolvedMirrorOrigin,
-                    ) ?: return@LaunchedEffect
+                    try {
+                        val resolvedMirrorOrigin = runCatching {
+                            settingsRepository.settings.first().networkExitConfig.mirrorOrigin
+                        }.getOrDefault(settings.networkExitConfig.mirrorOrigin)
+                        val rawUrl = intentToHandle.dataString
 
-                    parsed.shortcutId?.let { shortcutId ->
                         runCatching {
-                            getSystemService(ShortcutManager::class.java)
-                                ?.reportShortcutUsed(shortcutId)
+                            DeepLinkParser.parse(rawUrl, resolvedMirrorOrigin)?.shortcutId?.let { shortcutId ->
+                                getSystemService(ShortcutManager::class.java)?.reportShortcutUsed(shortcutId)
+                            }
                         }
-                    }
 
-                    navController.navigate(parsed.route) {
-                        launchSingleTop = true
+                        val route = resolveV4IntentRoute(
+                            siteRegistry = siteRegistry,
+                            rawUrl = rawUrl,
+                            mirrorOrigin = resolvedMirrorOrigin,
+                        ) ?: return@LaunchedEffect
+                        navController.navigate(route) {
+                            launchSingleTop = true
+                        }
+                    } finally {
+                        pendingIntent.value = null
                     }
                 }
 
@@ -103,8 +135,10 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background,
                 ) {
-                    V2erNavHost(
+                    V4NavHost(
                         navController = navController,
+                        siteRegistry = siteRegistry,
+                        challengeBridge = challengeBridge,
                         settings = settings,
                         modifier = Modifier.fillMaxSize(),
                     )

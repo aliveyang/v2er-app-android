@@ -10,6 +10,29 @@ import androidx.browser.customtabs.CustomTabsIntent
 
 object ExternalLinkOpener {
 
+    private val ALLOWED_SCHEMES = setOf("http", "https", "mailto", "v2er")
+    private val SCHEME_REGEX = Regex("^[A-Za-z][A-Za-z0-9+.-]*:")
+
+    /**
+     * 纯函数：校验 URL 是否属于允许的安全 scheme 白名单。
+     * 无 scheme 的地址按 `https://` 规范化后再校验；`javascript:` 等危险 scheme 直接拒绝。
+     */
+    fun isAllowedUrl(url: String): Boolean = normalizeUrl(url) != null
+
+    internal fun normalizeUrl(url: String): String? {
+        val trimmed = url.trim()
+        if (trimmed.isEmpty()) return null
+        if (trimmed.any { it.isISOControl() }) return null
+        val candidate = when {
+            trimmed.startsWith("//") -> "https:$trimmed"
+            SCHEME_REGEX.containsMatchIn(trimmed) -> trimmed
+            else -> "https://$trimmed"
+        }
+        val scheme = SCHEME_REGEX.find(candidate)?.value?.removeSuffix(":")?.lowercase()
+            ?: return null
+        return candidate.takeIf { scheme in ALLOWED_SCHEMES }
+    }
+
     fun open(
         context: Context,
         url: String,
@@ -17,11 +40,10 @@ object ExternalLinkOpener {
         toolbarColor: Int? = null,
         onOpenBuiltInBrowser: ((String) -> Unit)? = null,
     ): Boolean {
-        val trimmed = url.trim()
-        if (trimmed.isEmpty()) return false
+        val normalizedUrl = normalizeUrl(url) ?: return false
 
-        if (trimmed.startsWith("mailto:", ignoreCase = true)) {
-            val emailIntent = Intent(Intent.ACTION_SENDTO, Uri.parse(trimmed)).apply {
+        if (normalizedUrl.startsWith("mailto:", ignoreCase = true)) {
+            val emailIntent = Intent(Intent.ACTION_SENDTO, Uri.parse(normalizedUrl)).apply {
                 if (context !is Activity) {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
@@ -31,8 +53,6 @@ object ExternalLinkOpener {
                 true
             }.getOrDefault(false)
         }
-
-        val normalizedUrl = if (trimmed.startsWith("//")) "https:$trimmed" else trimmed
 
         if (useBuiltInBrowser && onOpenBuiltInBrowser != null) {
             onOpenBuiltInBrowser(normalizedUrl)

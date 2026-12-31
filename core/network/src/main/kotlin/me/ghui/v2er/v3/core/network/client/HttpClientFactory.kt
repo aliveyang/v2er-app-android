@@ -81,6 +81,12 @@ class HttpClientFactory(
         resolver?.lookup(hostname) ?: Dns.SYSTEM.lookup(hostname)
     }
 
+    val sharedProxySelector: ProxySelector
+        get() = dynamicProxySelector
+
+    val sharedDns: Dns
+        get() = dynamicDns
+
     private val defaultUaInterceptor = Interceptor { chain ->
         val req = chain.request()
         val withUa = if (req.header(V2exConstants.HEADER_USER_AGENT).isNullOrBlank()) {

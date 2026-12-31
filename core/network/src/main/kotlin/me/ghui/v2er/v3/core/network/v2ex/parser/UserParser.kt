@@ -91,7 +91,10 @@ object UserParser {
 
     fun parseDailyCheckIn(html: String): DailyCheckInInfo {
         val doc = Jsoup.parse(html)
-        val userLink = doc.selectFirst("a[href^=/member/]")?.attr("href")
+        val userLink = doc.selectFirst("div#Top a[href^=/member/]")?.attr("href")
+            ?: doc.selectFirst("div#Top a[href*=/member/]")?.attr("href")
+            ?: doc.selectFirst("div.header a[href^=/member/]")?.attr("href")
+            ?: doc.selectFirst("div.user_card a[href^=/member/]")?.attr("href")
         val username = ParserUtils.extractUsernameFromMemberLink(userLink)
         val avatar = ParserUtils.normalizeAvatar(doc.selectFirst("img[src*=avatar/]")?.attr("src"))
         val title = doc.selectFirst("h1")?.text()?.trim().orEmpty()

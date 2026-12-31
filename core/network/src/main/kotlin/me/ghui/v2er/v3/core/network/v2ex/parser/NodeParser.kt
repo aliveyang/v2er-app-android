@@ -49,7 +49,7 @@ object NodeParser {
             )
         }
 
-        val hasMore = totalTopics > page * 20 || items.size >= 20
+        val hasMore = if (totalTopics > 0) totalTopics > page * 20 else items.size >= 20
         return NodeTopicPage(
             nodeName = nodeName,
             totalTopics = totalTopics,

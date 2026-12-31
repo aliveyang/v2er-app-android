@@ -1,0 +1,1117 @@
+package me.ghui.v2er.v4.engine.discourse
+
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
+import me.ghui.v2er.v4.core.content.HtmlContentParser
+import me.ghui.v2er.v4.core.forum.ActionFeedback
+import me.ghui.v2er.v4.core.forum.AuthorSummary
+import me.ghui.v2er.v4.core.forum.BoardGroup
+import me.ghui.v2er.v4.core.forum.BoardRef
+import me.ghui.v2er.v4.core.forum.BoardSource
+import me.ghui.v2er.v4.core.forum.ContentBlock
+import me.ghui.v2er.v4.core.forum.FeedSource
+import me.ghui.v2er.v4.core.forum.FeedTab
+import me.ghui.v2er.v4.core.forum.ForumError
+import me.ghui.v2er.v4.core.forum.ForumSite
+import me.ghui.v2er.v4.core.forum.InlineSpan
+import me.ghui.v2er.v4.core.forum.MemberProfile
+import me.ghui.v2er.v4.core.forum.MemberSource
+import me.ghui.v2er.v4.core.forum.NotificationItem
+import me.ghui.v2er.v4.core.forum.NotificationSource
+import me.ghui.v2er.v4.core.forum.PageCursor
+import me.ghui.v2er.v4.core.forum.PagedResult
+import me.ghui.v2er.v4.core.forum.PostItem
+import me.ghui.v2er.v4.core.forum.ProfileStat
+import me.ghui.v2er.v4.core.forum.ReactionSummary
+import me.ghui.v2er.v4.core.forum.ReplyDraft
+import me.ghui.v2er.v4.core.forum.ResolvedSiteLink
+import me.ghui.v2er.v4.core.forum.SearchQuery
+import me.ghui.v2er.v4.core.forum.SearchSort
+import me.ghui.v2er.v4.core.forum.SearchSource
+import me.ghui.v2er.v4.core.forum.SiteDescriptor
+import me.ghui.v2er.v4.core.forum.TopicCard
+import me.ghui.v2er.v4.core.forum.TopicDetail
+import me.ghui.v2er.v4.core.forum.TopicDetailPage
+import me.ghui.v2er.v4.core.forum.TopicInteractionState
+import me.ghui.v2er.v4.core.forum.TopicSource
+import me.ghui.v2er.v4.core.forum.UserAccount
+import me.ghui.v2er.v4.core.forum.AuthSource
+import me.ghui.v2er.v4.core.network.ChallengeDetector
+import me.ghui.v2er.v4.core.network.SiteCookieStore
+import me.ghui.v2er.v4.core.network.SiteHttpClientFactory
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import java.net.URLEncoder
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicReference
+
+/**
+ * Fully generic Discourse protocol engine. Implements every [ForumSite] sub-source purely on top
+ * of the public Discourse JSON API so any Discourse instance can be plugged in via
+ * [DiscourseSiteConfig].
+ */
+class DiscourseForumSite(
+    val config: DiscourseSiteConfig,
+    private val http: DiscourseHttpClient,
+    private val cookieStore: SiteCookieStore,
+) : ForumSite {
+
+    constructor(
+        config: DiscourseSiteConfig,
+        httpClientFactory: SiteHttpClientFactory,
+        challengeDetector: ChallengeDetector,
+        cookieStore: SiteCookieStore,
+    ) : this(
+        config = config,
+        http = DiscourseHttpClient(
+            siteId = config.siteId,
+            baseUrl = config.normalizedBaseUrl,
+            httpClientFactory = httpClientFactory,
+            challengeDetector = challengeDetector,
+        ),
+        cookieStore = cookieStore,
+    )
+
+    private val baseUrl: String = config.normalizedBaseUrl
+    private val siteId = config.siteId
+
+    override val descriptor: SiteDescriptor = config.toSiteDescriptor()
+
+    override val feed: FeedSource = DiscourseFeedSource()
+    override val topic: TopicSource = DiscourseTopicSource()
+    override val boards: BoardSource = DiscourseBoardSource()
+    override val search: SearchSource = DiscourseSearchSource()
+    override val members: MemberSource = DiscourseMemberSource()
+    override val notifications: NotificationSource = DiscourseNotificationSource()
+    override val auth: AuthSource = DiscourseAuthSource()
+
+    override fun resolveUrl(url: String): ResolvedSiteLink? =
+        DiscourseLinkResolver.resolve(url, siteId, baseUrl)
+
+    // ---------------------------------------------------------------------
+    // Shared caches
+    // ---------------------------------------------------------------------
+
+    private val categoryCache = ConcurrentHashMap<Int, BoardRef>()
+    private val boardGroupsCache = AtomicReference<List<BoardGroup>?>(null)
+    private val categoryLoadMutex = Mutex()
+    private val categoryLoadAttempted = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val topicStreamIds = TopicCache<List<String>>()
+    private val topicOpPostIds = TopicCache<String>()
+    private val topicOpUsernames = TopicCache<String>()
+    private val topicPostAuthors = TopicCache<ConcurrentHashMap<Int, String>>()
+    private val topicPostFloors = TopicCache<ConcurrentHashMap<String, Int>>()
+    private val bookmarkIds = TopicCache<String>()
+
+    // ---------------------------------------------------------------------
+    // FeedSource
+    // ---------------------------------------------------------------------
+
+    private inner class DiscourseFeedSource : FeedSource {
+        override suspend fun getTabs(): List<FeedTab> = config.defaultTabs
+
+        override suspend fun getFeed(
+            tabId: String,
+            cursor: PageCursor,
+            forceRefresh: Boolean,
+        ): PagedResult<TopicCard> {
+            val path = when (cursor) {
+                PageCursor.Initial -> "/$tabId.json"
+                is PageCursor.PageNumber -> "/$tabId.json?page=${cursor.page}"
+                is PageCursor.Token -> jsonPathForToken(cursor.value)
+                is PageCursor.PostIds -> throw ForumError.UnsupportedCapability(
+                    siteId,
+                    "feed cursor PostIds",
+                )
+            }
+            val body = http.get(path)
+            return parseTopicList(body)
+        }
+    }
+
+    // ---------------------------------------------------------------------
+    // TopicSource
+    // ---------------------------------------------------------------------
+
+    private inner class DiscourseTopicSource : TopicSource {
+
+        override suspend fun getTopicDetail(topicId: String, initialFloor: Int?): TopicDetailPage {
+            val path = if (initialFloor != null) {
+                "/t/$topicId/$initialFloor.json"
+            } else {
+                "/t/$topicId.json"
+            }
+            val payload = decode<DiscourseTopicPayload>(http.get(path))
+            val posts = payload.post_stream.posts
+
+            // A floor-targeted request (/t/{id}/{floor}.json) usually returns only a window around
+            // the requested floor. Fetch the canonical topic payload to recover the OP body.
+            var opPost = posts.firstOrNull { it.post_number == 1 }
+            var opPayload: DiscourseTopicPayload? = null
+            if (opPost == null && initialFloor != null) {
+                opPayload = decode<DiscourseTopicPayload>(http.get("/t/$topicId.json"))
+                opPost = opPayload.post_stream.posts.firstOrNull { it.post_number == 1 }
+            }
+            val createdBy = payload.details?.created_by ?: opPayload?.details?.created_by
+            val topicTitle = payload.title?.takeIf { it.isNotBlank() }
+                ?: payload.fancy_title?.takeIf { it.isNotBlank() }
+                ?: opPayload?.title?.takeIf { it.isNotBlank() }
+                ?: opPayload?.fancy_title.orEmpty()
+            val streamIds = (if (payload.post_stream.stream.isNotEmpty()) {
+                payload.post_stream.stream
+            } else {
+                opPayload?.post_stream?.stream.orEmpty()
+            }).map { it.toString() }
+
+            val authorsMap = topicPostAuthors.computeIfAbsent(topicId) { ConcurrentHashMap() }
+            val floorsMap = topicPostFloors.computeIfAbsent(topicId) { ConcurrentHashMap() }
+            for (post in posts + listOfNotNull(opPost)) {
+                val floor = post.post_number ?: continue
+                post.username?.takeIf { it.isNotBlank() }?.let { authorsMap[floor] = it }
+                post.id?.toString()?.let { floorsMap[it] = floor }
+            }
+
+            val opAuthor = opPost?.let { authorFromPost(it) }
+                ?: authorFromUser(createdBy)
+            if (opAuthor.username != UNKNOWN_USERNAME) {
+                topicOpUsernames[topicId] = opAuthor.username
+            }
+            val opPostId = opPost?.id?.toString() ?: streamIds.firstOrNull()
+            if (opPostId != null) {
+                topicOpPostIds[topicId] = opPostId
+            }
+            if (streamIds.isNotEmpty()) {
+                topicStreamIds[topicId] = streamIds
+            }
+            val bookmarked = payload.bookmarked == true || opPayload?.bookmarked == true
+            val bookmarkId = extractBookmarkId(
+                payloads = listOfNotNull(payload, opPayload),
+                topicId = topicId,
+                opPostId = opPostId,
+            )
+            if (bookmarkId != null) {
+                bookmarkIds[topicId] = bookmarkId
+            } else if (!bookmarked) {
+                bookmarkIds.remove(topicId)
+            }
+            val isBookmarked = bookmarked || bookmarkId != null
+            val opUsername = opPost?.username?.takeIf { it.isNotBlank() }
+                ?: createdBy?.username?.takeIf { it.isNotBlank() }
+                ?: topicOpUsernames[topicId]
+
+            val loadedIds = posts.mapNotNull { it.id?.toString() }.toSet() +
+                listOfNotNull(opPost?.id?.toString())
+
+            val otherPosts = posts.filter { it.post_number != 1 }
+                .sortedBy { it.post_number ?: Int.MAX_VALUE }
+            val postItems = otherPosts.map { mapPostItem(it, authorsMap, opUsername) }
+
+            val lastLoadedIndex = if (initialFloor != null && otherPosts.isNotEmpty()) {
+                otherPosts.lastOrNull()?.id?.toString()?.let { streamIds.indexOf(it) } ?: -1
+            } else {
+                -1
+            }
+            val remaining = if (lastLoadedIndex >= 0) {
+                // 指定楼层打开时只向下分页，避免把前置楼层排到已加载楼层之后造成乱序。
+                streamIds.drop(lastLoadedIndex + 1)
+            } else {
+                streamIds.filterNot { it in loadedIds }
+            }
+            val chunkSize = config.postsPerChunk
+            val nextChunk = remaining.take(chunkSize)
+            val nextCursor = nextChunk.takeIf { it.isNotEmpty() }?.let { PageCursor.PostIds(it) }
+
+            val (opLikeCount, opIsLiked, _) = extractPostLikesAndReactions(
+                post = opPost,
+                fallbackLikeCount = payload.like_count ?: opPayload?.like_count ?: 0,
+            )
+            val postsCount = payload.posts_count ?: opPayload?.posts_count ?: (postItems.size + 1)
+            val categoryId = payload.category_id ?: opPayload?.category_id
+            ensureCategoriesLoadedFor(listOf(categoryId))
+            val tags = payload.tags.ifEmpty { opPayload?.tags.orEmpty() }
+            val slug = payload.slug?.takeIf { it.isNotBlank() } ?: opPayload?.slug
+            val closed = payload.closed ?: opPayload?.closed
+
+            val detail = TopicDetail(
+                siteId = siteId,
+                id = topicId,
+                title = topicTitle,
+                author = opAuthor,
+                board = boardRefForCategory(categoryId),
+                tags = tags,
+                createdLabel = formatTimeLabel(payload.created_at ?: opPayload?.created_at),
+                viewCount = payload.views ?: opPayload?.views,
+                replyCount = (postsCount - 1).coerceAtLeast(0),
+                likeCount = opLikeCount,
+                blocks = HtmlContentParser.parse(opPost?.cooked.orEmpty(), baseUrl),
+                interaction = TopicInteractionState(
+                    isBookmarked = isBookmarked,
+                    isLiked = opIsLiked,
+                    canReply = true,
+                    canLike = true,
+                    canBookmark = true,
+                    canOpenInBrowser = true,
+                ),
+                webUrl = topicWebUrl(slug, topicId),
+                noticeMessage = if (closed == true) "话题已关闭" else null,
+            )
+            return TopicDetailPage(
+                detail = detail,
+                posts = PagedResult(
+                    items = postItems,
+                    nextCursor = nextCursor,
+                    totalCount = postsCount,
+                ),
+                totalFloors = postsCount,
+            )
+        }
+
+        override suspend fun getMorePosts(topicId: String, cursor: PageCursor): PagedResult<PostItem> {
+            val ids = when (cursor) {
+                is PageCursor.PostIds -> cursor.ids
+                else -> throw ForumError.UnsupportedCapability(siteId, "getMorePosts cursor")
+            }
+            val lastLoadedId = ids.lastOrNull()
+            val stream = resolveStreamIds(topicId, lastLoadedId)
+            val query = ids.joinToString("&") { id ->
+                "post_ids%5B%5D=${URLEncoder.encode(id, "UTF-8")}"
+            }
+            val payload = decode<DiscoursePostStreamPayload>(
+                http.get("/t/$topicId/posts.json?$query"),
+            )
+            val posts = payload.post_stream.posts
+            val authorsMap = topicPostAuthors.computeIfAbsent(topicId) { ConcurrentHashMap() }
+            val floorsMap = topicPostFloors.computeIfAbsent(topicId) { ConcurrentHashMap() }
+            for (post in posts) {
+                val floor = post.post_number ?: continue
+                post.username?.takeIf { it.isNotBlank() }?.let { authorsMap[floor] = it }
+                post.id?.toString()?.let { floorsMap[it] = floor }
+            }
+            val opUsername = topicOpUsernames[topicId]
+            val items = posts.sortedBy { it.post_number ?: Int.MAX_VALUE }
+                .map { mapPostItem(it, authorsMap, opUsername) }
+
+            val lastLoadedIndex = lastLoadedId?.let { stream.indexOf(it) } ?: -1
+            val nextCursor = if (items.isNotEmpty() && stream.isNotEmpty() && lastLoadedIndex >= 0) {
+                stream.drop(lastLoadedIndex + 1)
+                    .take(config.postsPerChunk)
+                    .takeIf { it.isNotEmpty() }
+                    ?.let { PageCursor.PostIds(it) }
+            } else {
+                null
+            }
+            return PagedResult(items = items, nextCursor = nextCursor, totalCount = null)
+        }
+
+        override suspend fun reply(draft: ReplyDraft): PostItem {
+            val replyToFloor = draft.replyToFloor?.takeIf { it > 0 }
+                ?: draft.replyToPostId?.let { resolvePostFloor(draft.topicId, it) }
+            val payload = buildJsonObject {
+                put("topic_id", idJsonValue(draft.topicId))
+                put("raw", draft.content)
+                replyToFloor?.let { put("reply_to_post_number", it) }
+            }
+            val responseBody = http.postJson("/posts.json", payload)
+            val root = runCatching {
+                DiscourseJson.parseToJsonElement(responseBody).jsonObject
+            }.getOrNull()
+            val action = (root?.get("action") as? JsonPrimitive)?.contentOrNull?.trim()
+            val isEnqueued = action.equals("enqueued", ignoreCase = true)
+            val pendingPost = if (isEnqueued) {
+                root?.get("pending_post")?.let { element ->
+                    runCatching {
+                        DiscourseJson.decodeFromJsonElement<DiscoursePostDto>(element)
+                    }.getOrNull()
+                }
+            } else {
+                null
+            }
+            val post = if (isEnqueued) pendingPost else decode<DiscoursePostDto>(responseBody)
+            val authorsMap = topicPostAuthors.computeIfAbsent(draft.topicId) { ConcurrentHashMap() }
+            val floorsMap = topicPostFloors.computeIfAbsent(draft.topicId) { ConcurrentHashMap() }
+            val postId = post?.id?.toString()?.takeIf { it.isNotBlank() }
+            val postFloor = post?.post_number?.takeIf { it > 0 }
+            if (post != null && postId != null && postFloor != null) {
+                post.username?.takeIf { it.isNotBlank() }?.let { authorsMap[postFloor] = it }
+                floorsMap[postId] = postFloor
+                val mapped = mapPostItem(post, authorsMap, topicOpUsernames[draft.topicId])
+                val effectiveReplyFloor = mapped.replyToFloor ?: replyToFloor
+                return mapped.copy(
+                    replyToFloor = effectiveReplyFloor,
+                    replyToAuthor = mapped.replyToAuthor
+                        ?: effectiveReplyFloor?.let { authorsMap[it] },
+                )
+            }
+            if (isEnqueued) {
+                val nextFloor = maxOf(
+                    1,
+                    (maxOf(floorsMap.values.maxOrNull() ?: 0, replyToFloor ?: 0)) + 1,
+                )
+                val floor = postFloor ?: nextFloor
+                val pendingCooked = post?.cooked?.takeIf { it.isNotBlank() }
+                val blocks = if (pendingCooked != null) {
+                    HtmlContentParser.parse(pendingCooked, baseUrl)
+                } else {
+                    listOf(ContentBlock.Paragraph(listOf(InlineSpan.Text(draft.content))))
+                }
+                val author = if (post != null && !post.username.isNullOrBlank()) {
+                    authorFromPost(post)
+                } else {
+                    AuthorSummary(
+                        id = "0",
+                        username = UNKNOWN_USERNAME,
+                        displayName = UNKNOWN_USERNAME,
+                        avatarUrl = "",
+                    )
+                }
+                return PostItem(
+                    id = postId ?: "pending_${draft.topicId}",
+                    floor = floor,
+                    author = author,
+                    createdLabel = formatTimeLabel(post?.created_at),
+                    blocks = blocks,
+                    replyToFloor = replyToFloor,
+                    replyToAuthor = replyToFloor?.let { authorsMap[it] },
+                )
+            }
+            val decoded = post ?: throw ForumError.NetworkFailure(siteId, "回复响应解析失败")
+            val floor = postFloor
+                ?: maxOf(1, (floorsMap.values.maxOrNull() ?: 0) + 1)
+            if (postId != null) {
+                decoded.username?.takeIf { it.isNotBlank() }?.let { authorsMap[floor] = it }
+                floorsMap[postId] = floor
+            }
+            return mapPostItem(decoded.copy(post_number = floor), authorsMap, topicOpUsernames[draft.topicId])
+        }
+
+        override suspend fun likeTopic(topicId: String): ActionFeedback {
+            val opPostId = topicOpPostIds[topicId] ?: fetchOpPostId(topicId)
+            return likePost(topicId, opPostId)
+        }
+
+        override suspend fun likePost(topicId: String, postId: String): ActionFeedback {
+            val payload = buildJsonObject {
+                put("id", idJsonValue(postId))
+                put("post_action_type_id", ACTION_LIKE)
+            }
+            http.postJson("/post_actions.json", payload)
+            return ActionFeedback(success = true, message = "已点赞")
+        }
+
+        override suspend fun setBookmarked(topicId: String, bookmarked: Boolean): ActionFeedback {
+            if (bookmarked) {
+                val payload = buildJsonObject {
+                    put("bookmarkable_id", idJsonValue(topicId))
+                    put("bookmarkable_type", BOOKMARKABLE_TOPIC)
+                }
+                val response = http.postJson("/bookmarks.json", payload)
+                val bookmarkId = runCatching {
+                    DiscourseJson.parseToJsonElement(response)
+                        .jsonObject["id"]
+                        ?.let { it as? JsonPrimitive }
+                        ?.contentOrNull
+                }.getOrNull()
+                if (!bookmarkId.isNullOrBlank()) {
+                    bookmarkIds[topicId] = bookmarkId
+                }
+                return ActionFeedback(success = true, message = "已收藏")
+            }
+            val bookmarkId = bookmarkIds[topicId] ?: run {
+                val payload = decode<DiscourseTopicPayload>(http.get("/t/$topicId.json"))
+                val opPostId = topicOpPostIds[topicId]
+                    ?: payload.post_stream.posts.firstOrNull { it.post_number == 1 }?.id?.toString()
+                    ?: payload.post_stream.stream.firstOrNull()?.toString()
+                extractBookmarkId(listOf(payload), topicId, opPostId)
+            } ?: return ActionFeedback(success = false, message = "尚未收藏该话题")
+            http.delete("/bookmarks/$bookmarkId.json")
+            bookmarkIds.remove(topicId)
+            return ActionFeedback(success = true, message = "已取消收藏")
+        }
+
+        private suspend fun fetchOpPostId(topicId: String): String {
+            val payload = decode<DiscourseTopicPayload>(http.get("/t/$topicId.json"))
+            val opId = payload.post_stream.posts.firstOrNull { it.post_number == 1 }?.id?.toString()
+                ?: payload.post_stream.stream.firstOrNull()?.toString()
+                ?: throw ForumError.NotFound(siteId, "/t/$topicId")
+            topicOpPostIds[topicId] = opId
+            return opId
+        }
+    }
+
+    // ---------------------------------------------------------------------
+    // BoardSource
+    // ---------------------------------------------------------------------
+
+    private inner class DiscourseBoardSource : BoardSource {
+
+        override suspend fun getBoardGroups(forceRefresh: Boolean): List<BoardGroup> {
+            if (!forceRefresh) {
+                boardGroupsCache.get()?.let { return it }
+            }
+            return categoryLoadMutex.withLock {
+                if (!forceRefresh) {
+                    boardGroupsCache.get()?.let { return@withLock it }
+                }
+                loadBoardGroups()
+            }
+        }
+
+        override suspend fun getBoardTopics(
+            boardId: String,
+            cursor: PageCursor,
+            forceRefresh: Boolean,
+        ): PagedResult<TopicCard> {
+            val path = when (cursor) {
+                PageCursor.Initial -> "/c/$boardId.json"
+                is PageCursor.PageNumber -> "/c/$boardId.json?page=${cursor.page}"
+                is PageCursor.Token -> jsonPathForToken(cursor.value)
+                is PageCursor.PostIds -> throw ForumError.UnsupportedCapability(
+                    siteId,
+                    "board cursor PostIds",
+                )
+            }
+            return parseTopicList(http.get(path))
+        }
+
+    }
+
+    // ---------------------------------------------------------------------
+    // SearchSource
+    // ---------------------------------------------------------------------
+
+    private inner class DiscourseSearchSource : SearchSource {
+        override suspend fun search(query: SearchQuery, cursor: PageCursor): PagedResult<TopicCard> {
+            val keyword = query.keyword.trim()
+            if (keyword.isEmpty()) {
+                return PagedResult(items = emptyList(), nextCursor = null, totalCount = null)
+            }
+            val queryParts = buildList {
+                add(keyword)
+                query.boardId?.trim()?.takeIf { it.isNotEmpty() }?.let { add("category:$it") }
+                if (query.sort == SearchSort.LATEST) {
+                    add("order:latest")
+                }
+            }
+            val rawQuery = queryParts.joinToString(" ")
+            val path = when (cursor) {
+                PageCursor.Initial -> "/search.json?q=${URLEncoder.encode(rawQuery, "UTF-8")}"
+                is PageCursor.Token -> jsonPathForToken(cursor.value)
+                is PageCursor.PageNumber ->
+                    "/search.json?q=${URLEncoder.encode(rawQuery, "UTF-8")}&page=${cursor.page}"
+                is PageCursor.PostIds -> throw ForumError.UnsupportedCapability(
+                    siteId,
+                    "search cursor PostIds",
+                )
+            }
+            val payload = decode<DiscourseSearchPayload>(http.get(path))
+            ensureCategoriesLoadedFor(payload.topics.map { it.category_id })
+            val users = payload.users.associateBy { it.id }
+            val excerptByTopic = payload.posts
+                .filter { it.topic_id != null && !it.blurb.isNullOrBlank() }
+                .associate { (it.topic_id!!) to it.blurb.orEmpty() }
+            val firstPostAuthorByTopic = payload.posts
+                .filter { it.topic_id != null && !it.username.isNullOrBlank() }
+                .associate { (it.topic_id!!) to it.username.orEmpty() }
+            val cards = payload.topics.mapNotNull { topic ->
+                val id = topic.id?.toString() ?: return@mapNotNull null
+                val authorName = firstPostAuthorByTopic[topic.id]
+                appAuthoredTopicCard(
+                    topic = topic,
+                    authorNameFallback = authorName,
+                    users = users,
+                    excerpt = topic.excerpt ?: excerptByTopic[topic.id],
+                )
+            }
+            val currentPage = when (cursor) {
+                PageCursor.Initial -> 1
+                is PageCursor.PageNumber -> cursor.page
+                is PageCursor.Token -> pageFromToken(cursor.value)
+                is PageCursor.PostIds -> 1
+            }
+            val grouped = payload.grouped_search_result
+            val morePostsPrim = grouped?.more_posts as? JsonPrimitive
+            val morePostsToken = morePostsPrim
+                ?.takeIf { it.isString }
+                ?.contentOrNull
+                ?.takeIf { it.isNotBlank() && !it.equals("true", ignoreCase = true) && !it.equals("false", ignoreCase = true) }
+            val hasMoreBool = grouped?.more_full_page_results == true ||
+                morePostsPrim?.contentOrNull?.equals("true", ignoreCase = true) == true
+            val nextCursor = when {
+                cards.isEmpty() -> null
+                morePostsToken != null -> PageCursor.Token(morePostsToken)
+                hasMoreBool -> PageCursor.PageNumber(currentPage + 1)
+                else -> null
+            }
+            return PagedResult(items = cards, nextCursor = nextCursor, totalCount = null)
+        }
+    }
+
+    // ---------------------------------------------------------------------
+    // MemberSource
+    // ---------------------------------------------------------------------
+
+    private inner class DiscourseMemberSource : MemberSource {
+        override suspend fun getMemberProfile(usernameOrId: String): MemberProfile {
+            val encoded = URLEncoder.encode(usernameOrId, "UTF-8")
+            val payload = decode<DiscourseMemberPayload>(http.get("/u/$encoded.json"))
+            val user = payload.user ?: throw ForumError.NotFound(siteId, "/u/$usernameOrId")
+            val author = AuthorSummary(
+                id = user.id?.toString() ?: usernameOrId,
+                username = user.username.ifBlank { usernameOrId },
+                displayName = user.name?.takeIf { it.isNotBlank() } ?: user.username.ifBlank { usernameOrId },
+                avatarUrl = avatarUrl(user.avatar_template),
+            )
+            val stats = buildList {
+                user.topic_count?.let { add(ProfileStat(label = "主题", value = it.toString())) }
+                user.post_count?.let { add(ProfileStat(label = "回复", value = it.toString())) }
+                user.likes_received?.let { add(ProfileStat(label = "获赞", value = it.toString())) }
+                user.likes_given?.let { add(ProfileStat(label = "点赞", value = it.toString())) }
+                user.trust_level?.let { add(ProfileStat(label = "信任等级", value = it.toString())) }
+            }
+            return MemberProfile(
+                siteId = siteId,
+                author = author,
+                bio = user.bio_raw?.takeIf { it.isNotBlank() }
+                    ?: user.bio_excerpt.orEmpty(),
+                joinedLabel = formatTimeLabel(user.created_at),
+                stats = stats,
+                recentTopics = emptyList(),
+                webUrl = "$baseUrl/u/${author.username}",
+            )
+        }
+    }
+
+    // ---------------------------------------------------------------------
+    // NotificationSource
+    // ---------------------------------------------------------------------
+
+    private inner class DiscourseNotificationSource : NotificationSource {
+
+        override suspend fun getNotifications(cursor: PageCursor): PagedResult<NotificationItem> {
+            val path = when (cursor) {
+                PageCursor.Initial -> "/notifications.json"
+                is PageCursor.Token -> jsonPathForToken(cursor.value)
+                else -> throw ForumError.UnsupportedCapability(siteId, "notifications cursor")
+            }
+            val payload = decode<DiscourseNotificationsPayload>(http.get(path))
+            val items = payload.notifications.map { notification ->
+                val data = notification.data
+                val topicId = notification.topic_id ?: data.topic_id
+                val floor = notification.post_number
+                val actorName = data.display_username?.takeIf { it.isNotBlank() }
+                    ?: data.original_username?.takeIf { it.isNotBlank() }
+                    ?: data.username.orEmpty()
+                val slug = notification.slug?.takeIf { it.isNotBlank() }
+                    ?: data.slug?.takeIf { it.isNotBlank() }
+                    ?: "topic"
+                val title = notification.fancy_title?.takeIf { it.isNotBlank() }
+                    ?: data.topic_title?.takeIf { it.isNotBlank() }
+                    ?: "通知"
+                val webUrl = topicId?.let { id ->
+                    val suffix = if (floor != null && floor > 1) "/$floor" else ""
+                    "$baseUrl/t/$slug/$id$suffix"
+                }.orEmpty()
+                NotificationItem(
+                    id = notification.id?.toString().orEmpty(),
+                    title = title,
+                    excerpt = data.excerpt.orEmpty(),
+                    actorName = actorName,
+                    actorAvatarUrl = avatarUrl(data.avatar_template),
+                    createdLabel = formatTimeLabel(notification.created_at),
+                    isRead = notification.read,
+                    targetTopicId = topicId?.toString(),
+                    targetFloor = floor,
+                    webUrl = webUrl,
+                )
+            }
+            val nextCursor = if (items.isNotEmpty()) {
+                payload.load_more_notifications
+                    ?.takeIf { it.isNotBlank() }
+                    ?.let { PageCursor.Token(it) }
+            } else {
+                null
+            }
+            return PagedResult(items = items, nextCursor = nextCursor, totalCount = null)
+        }
+
+        override suspend fun getUnreadCount(): Int =
+            getNotifications(PageCursor.Initial).items.count { !it.isRead }
+    }
+
+    // ---------------------------------------------------------------------
+    // AuthSource
+    // ---------------------------------------------------------------------
+
+    private inner class DiscourseAuthSource : AuthSource {
+        override val loginWebUrl: String = "$baseUrl${config.loginPath}"
+
+        override suspend fun fetchCurrentAccount(): UserAccount? {
+            val body = try {
+                http.get("/session/current.json")
+            } catch (_: ForumError.NotFound) {
+                return null
+            } catch (_: ForumError.AuthRequired) {
+                return null
+            }
+            val payload = decode<DiscourseCurrentSessionPayload>(body)
+            http.seedCsrfToken(payload.csrf)
+            val user = payload.current_user ?: return null
+            return UserAccount(
+                siteId = siteId,
+                userId = user.id?.toString().orEmpty(),
+                username = user.username,
+                displayName = user.name?.takeIf { it.isNotBlank() } ?: user.username,
+                avatarUrl = avatarUrl(user.avatar_template),
+                unreadNotifications = user.unread_notifications ?: 0,
+            )
+        }
+
+        override suspend fun logout() {
+            http.clearCsrfToken()
+            cookieStore.clearSite(siteId)
+            topicStreamIds.clear()
+            topicOpPostIds.clear()
+            topicOpUsernames.clear()
+            topicPostAuthors.clear()
+            topicPostFloors.clear()
+            bookmarkIds.clear()
+        }
+    }
+
+    // ---------------------------------------------------------------------
+    // Mapping helpers
+    // ---------------------------------------------------------------------
+
+    private suspend fun parseTopicList(body: String): PagedResult<TopicCard> {
+        val payload = decode<DiscourseTopicListPayload>(body)
+        ensureCategoriesLoadedFor(payload.topic_list.topics.map { it.category_id })
+        val users = payload.users.associateBy { it.id }
+        val cards = payload.topic_list.topics.mapNotNull { topic ->
+            val id = topic.id?.toString() ?: return@mapNotNull null
+            appAuthoredTopicCard(topic = topic, authorNameFallback = null, users = users)
+        }
+        val nextCursor = if (cards.isNotEmpty()) {
+            payload.topic_list.more_topics_url
+                ?.takeIf { it.isNotBlank() }
+                ?.let { PageCursor.Token(it) }
+        } else {
+            null
+        }
+        return PagedResult(items = cards, nextCursor = nextCursor, totalCount = null)
+    }
+
+    private fun appAuthoredTopicCard(
+        topic: DiscourseTopicDto,
+        authorNameFallback: String?,
+        users: Map<Int?, DiscourseUserDto>,
+        excerpt: String? = topic.excerpt,
+    ): TopicCard {
+        val id = topic.id?.toString().orEmpty()
+        val opPoster = topic.posters.firstOrNull {
+            it.description?.contains("Original Poster", ignoreCase = true) == true
+        } ?: topic.posters.firstOrNull()
+        val opUser = opPoster?.user_id?.let { users[it] }
+        val author = if (opUser != null) {
+            authorFromUser(opUser)
+        } else {
+            val name = authorNameFallback?.takeIf { it.isNotBlank() } ?: UNKNOWN_USERNAME
+            AuthorSummary(id = "0", username = name, displayName = name, avatarUrl = "")
+        }
+        val lastPoster = topic.posters.firstOrNull {
+            it.description?.contains("Most Recent", ignoreCase = true) == true
+        } ?: topic.posters.lastOrNull()
+        val lastReplyAuthor = lastPoster?.user_id?.let { users[it] }?.username
+            ?.takeIf { it.isNotBlank() }
+        val replyCount = topic.reply_count
+            ?: ((topic.posts_count ?: 1) - 1).coerceAtLeast(0)
+        return TopicCard(
+            siteId = siteId,
+            id = id,
+            title = topic.title?.takeIf { it.isNotBlank() }
+                ?: topic.fancy_title.orEmpty(),
+            author = author,
+            board = boardRefForCategory(topic.category_id),
+            tags = topic.tags,
+            replyCount = replyCount,
+            viewCount = topic.views,
+            likeCount = topic.like_count,
+            lastActivityLabel = formatTimeLabel(
+                topic.last_posted_at ?: topic.bumped_at ?: topic.created_at,
+            ),
+            lastReplyAuthor = lastReplyAuthor,
+            excerpt = excerpt?.takeIf { it.isNotBlank() },
+            isPinned = topic.pinned || topic.pinned_globally,
+            isClosed = topic.closed,
+            webUrl = topicWebUrl(topic.slug, id),
+        )
+    }
+
+    private fun mapPostItem(
+        post: DiscoursePostDto,
+        authorsByFloor: Map<Int, String>,
+        opUsername: String?,
+    ): PostItem {
+        val floor = post.post_number ?: 0
+        val replyToFloor = post.reply_to_post_number
+        val (likeCount, isLiked, reactions) = extractPostLikesAndReactions(post, fallbackLikeCount = 0)
+        return PostItem(
+            id = post.id?.toString().orEmpty(),
+            floor = floor,
+            author = authorFromPost(post),
+            createdLabel = formatTimeLabel(post.created_at),
+            blocks = HtmlContentParser.parse(post.cooked.orEmpty(), baseUrl),
+            replyToFloor = replyToFloor,
+            replyToAuthor = replyToFloor?.let { authorsByFloor[it] },
+            isOp = opUsername != null &&
+                post.username?.equals(opUsername, ignoreCase = true) == true,
+            likeCount = likeCount,
+            isLiked = isLiked,
+            reactions = reactions,
+        )
+    }
+
+    private fun authorFromUser(user: DiscourseUserDto?): AuthorSummary {
+        val username = user?.username?.takeIf { it.isNotBlank() } ?: UNKNOWN_USERNAME
+        return AuthorSummary(
+            id = user?.id?.toString() ?: "0",
+            username = username,
+            displayName = user?.name?.takeIf { it.isNotBlank() } ?: username,
+            avatarUrl = avatarUrl(user?.avatar_template),
+        )
+    }
+
+    private fun authorFromPost(post: DiscoursePostDto): AuthorSummary {
+        val username = post.username?.takeIf { it.isNotBlank() } ?: UNKNOWN_USERNAME
+        return AuthorSummary(
+            id = post.user_id?.toString() ?: "0",
+            username = username,
+            displayName = post.name?.takeIf { it.isNotBlank() } ?: username,
+            avatarUrl = avatarUrl(post.avatar_template),
+        )
+    }
+
+    private fun extractPostLikesAndReactions(
+        post: DiscoursePostDto?,
+        fallbackLikeCount: Int,
+    ): Triple<Int, Boolean, List<ReactionSummary>> {
+        if (post == null) return Triple(fallbackLikeCount, false, emptyList())
+        val likeAction = post.actions_summary.firstOrNull { it.id == ACTION_LIKE }
+        val currentReactionId = post.current_user_reaction?.id?.takeIf { it.isNotBlank() }
+        val reactions = post.reactions.map { reaction ->
+            val reacted = reaction.acted == true ||
+                (currentReactionId != null && reaction.id.equals(currentReactionId, ignoreCase = true))
+            ReactionSummary(
+                key = reaction.id,
+                label = reaction.id,
+                count = reaction.count,
+                reactedByMe = reacted,
+            )
+        }
+        val likeCount = likeAction?.count
+            ?: post.reaction_users_count
+            ?: reactions.firstOrNull { it.key.equals("heart", ignoreCase = true) || it.key == "+1" }?.count
+            ?: reactions.sumOf { it.count }.takeIf { it > 0 }
+            ?: fallbackLikeCount
+        val isLiked = likeAction?.acted == true ||
+            post.current_user_used_main_reaction == true ||
+            currentReactionId != null ||
+            reactions.any { it.reactedByMe }
+        return Triple(likeCount, isLiked, reactions)
+    }
+
+    private fun avatarUrl(template: String?): String {
+        if (template.isNullOrBlank()) return ""
+        val replaced = template.replace("{size}", AVATAR_SIZE).trim()
+        return when {
+            replaced.startsWith("http://") || replaced.startsWith("https://") -> replaced
+            replaced.startsWith("//") -> "https:$replaced"
+            replaced.startsWith("/") -> "$baseUrl$replaced"
+            else -> "$baseUrl/$replaced"
+        }
+    }
+
+    private fun toBoardRef(category: DiscourseCategoryDto, parentId: Int?): BoardRef {
+        val id = category.id?.toString().orEmpty()
+        return BoardRef(
+            id = id,
+            name = category.name.orEmpty(),
+            iconUrl = null,
+            description = category.description_text.orEmpty(),
+            topicCount = category.topic_count,
+            parentId = parentId?.toString(),
+            colorHex = parseColorHex(category.color),
+        )
+    }
+
+    private fun parseColorHex(raw: String?): Long? {
+        val cleaned = raw?.trim()?.removePrefix("#")?.takeIf { it.isNotEmpty() } ?: return null
+        val hex = when (cleaned.length) {
+            3 -> cleaned.map { "$it$it" }.joinToString("")
+            6 -> cleaned
+            else -> return null
+        }
+        val rgb = hex.toLongOrNull(16) ?: return null
+        return 0xFF000000L or rgb
+    }
+
+    private fun topicWebUrl(slug: String?, topicId: String): String {
+        val resolvedSlug = slug?.takeIf { it.isNotBlank() } ?: "topic"
+        return "$baseUrl/t/$resolvedSlug/$topicId"
+    }
+
+    private fun extractBookmarkId(
+        payloads: List<DiscourseTopicPayload>,
+        topicId: String,
+        opPostId: String? = null,
+    ): String? {
+        payloads.forEach { payload ->
+            payload.bookmark_id?.let { return it.toString() }
+        }
+        val topicIdLong = topicId.toLongOrNull()
+        val bookmarks = payloads.flatMap { it.bookmarks }
+        val topicMatch = bookmarks.firstOrNull { bookmark ->
+            bookmark.bookmarkable_type.equals(BOOKMARKABLE_TOPIC, ignoreCase = true) &&
+                matchesBookmarkOwner(bookmark, topicIdLong)
+        } ?: bookmarks.firstOrNull { bookmark ->
+            bookmark.bookmarkable_type == null && matchesBookmarkOwner(bookmark, topicIdLong)
+        }
+        if (topicMatch?.id != null) return topicMatch.id.toString()
+        val opIdLong = opPostId?.toLongOrNull() ?: return null
+        val postMatch = bookmarks.firstOrNull { bookmark ->
+            (bookmark.bookmarkable_type == null ||
+                bookmark.bookmarkable_type.equals(BOOKMARKABLE_POST, ignoreCase = true)) &&
+                bookmark.bookmarkable_id == opIdLong
+        }
+        return postMatch?.id?.toString()
+    }
+
+    private fun matchesBookmarkOwner(bookmark: DiscourseBookmarkDto, ownerId: Long?): Boolean =
+        ownerId == null || bookmark.bookmarkable_id == null || bookmark.bookmarkable_id == ownerId
+
+    private suspend fun loadBoardGroups(): List<BoardGroup> {
+        val payload = decode<DiscourseCategoriesPayload>(http.get("/categories.json"))
+        val flat = LinkedHashMap<Int, Pair<DiscourseCategoryDto, Int?>>()
+        for (category in payload.category_list.categories) {
+            flattenCategory(category, category.parent_category_id, flat)
+        }
+        for ((id, entry) in flat) {
+            categoryCache[id] = toBoardRef(entry.first, entry.second)
+        }
+        val topLevel = flat.entries.filter { (id, entry) ->
+            val parentId = entry.second
+            parentId == null || !flat.containsKey(parentId) || parentId == id
+        }.map { it.value.first }
+        val childrenByParent = flat.values
+            .filter { entry ->
+                val parentId = entry.second
+                parentId != null && flat.containsKey(parentId) && parentId != entry.first.id
+            }
+            .groupBy({ it.second!! }, { it.first })
+
+        val groups = topLevel.map { parent ->
+            val parentId = parent.id
+            val children = parentId?.let { childrenByParent[it] }.orEmpty()
+            val parentBoard = toBoardRef(parent, parent.parent_category_id)
+            val boards = if (children.isNotEmpty()) {
+                listOf(parentBoard.copy(name = "${parentBoard.name} (全部)")) +
+                    children.map { toBoardRef(it, parentId) }
+            } else {
+                listOf(parentBoard)
+            }
+            BoardGroup(title = parent.name.orEmpty(), boards = boards)
+        }
+        boardGroupsCache.set(groups)
+        return groups
+    }
+
+    private fun flattenCategory(
+        category: DiscourseCategoryDto,
+        parentId: Int?,
+        out: MutableMap<Int, Pair<DiscourseCategoryDto, Int?>>,
+    ) {
+        val id = category.id ?: return
+        if (id !in out) {
+            out[id] = category to parentId
+        }
+        for (child in category.subcategory_list) {
+            flattenCategory(child, id, out)
+        }
+    }
+
+    private suspend fun ensureCategoriesLoaded() {
+        if (categoryCache.isNotEmpty() || categoryLoadAttempted.get()) return
+        categoryLoadMutex.withLock {
+            if (categoryCache.isNotEmpty() || categoryLoadAttempted.get()) return
+            categoryLoadAttempted.set(true)
+            try {
+                loadBoardGroups()
+            } catch (e: CancellationException) {
+                categoryLoadAttempted.set(false)
+                throw e
+            } catch (_: Exception) {
+                // 懒加载失败时继续使用 [boardRefForCategory] 的占位 BoardRef。
+            }
+        }
+    }
+
+    private suspend fun ensureCategoriesLoadedFor(categoryIds: Collection<Int?>) {
+        if (categoryCache.isEmpty() && categoryIds.any { it != null }) {
+            ensureCategoriesLoaded()
+        }
+    }
+
+    private fun boardRefForCategory(categoryId: Int?): BoardRef? {
+        if (categoryId == null) return null
+        return categoryCache[categoryId] ?: BoardRef(
+            id = categoryId.toString(),
+            name = categoryId.toString(),
+        )
+    }
+
+    private suspend fun resolveStreamIds(topicId: String, lastLoadedId: String?): List<String> {
+        val cached = topicStreamIds[topicId]
+        if (cached != null && (lastLoadedId == null || cached.contains(lastLoadedId))) {
+            return cached
+        }
+        val payload = decode<DiscourseTopicPayload>(http.get("/t/$topicId.json"))
+        val fetched = payload.post_stream.stream.map { it.toString() }
+        if (fetched.isNotEmpty()) {
+            topicStreamIds[topicId] = fetched
+            return fetched
+        }
+        return cached.orEmpty()
+    }
+
+    private suspend fun resolvePostFloor(topicId: String, postId: String): Int? {
+        topicPostFloors[topicId]?.get(postId)?.let { return it }
+        val payload = decode<DiscourseTopicPayload>(http.get("/t/$topicId.json"))
+        val authorsMap = topicPostAuthors.computeIfAbsent(topicId) { ConcurrentHashMap() }
+        val floorsMap = topicPostFloors.computeIfAbsent(topicId) { ConcurrentHashMap() }
+        for (post in payload.post_stream.posts) {
+            val number = post.post_number ?: continue
+            post.username?.takeIf { it.isNotBlank() }?.let { authorsMap[number] = it }
+            post.id?.toString()?.let { floorsMap[it] = number }
+        }
+        val directFloor = payload.post_stream.posts
+            .firstOrNull { it.id?.toString() == postId }
+            ?.post_number
+            ?.takeIf { it > 0 }
+        val stream = payload.post_stream.stream.map { it.toString() }
+        val floor = directFloor ?: stream.indexOf(postId).takeIf { it >= 0 }?.plus(1)
+        if (floor != null) {
+            floorsMap[postId] = floor
+        }
+        if (stream.isNotEmpty() && topicStreamIds[topicId] == null) {
+            topicStreamIds[topicId] = stream
+        }
+        return floor
+    }
+
+    private fun pageFromToken(token: String): Int {
+        val trimmed = token.trim()
+        val parsed = trimmed.toHttpUrlOrNull()
+        val queryPage = parsed?.queryParameter("page")
+            ?: PAGE_QUERY_REGEX.find(trimmed.substringAfter('?', "").substringBefore('#'))
+                ?.groupValues
+                ?.getOrNull(1)
+        return queryPage?.toIntOrNull()?.takeIf { it >= 1 } ?: 1
+    }
+
+    private fun formatTimeLabel(raw: String?): String {
+        val value = raw?.trim().orEmpty()
+        if (value.isEmpty()) return ""
+        val normalized = value.replace('T', ' ')
+        return if (normalized.length >= 16) normalized.substring(0, 16) else normalized
+    }
+
+    private fun idJsonValue(raw: String): JsonPrimitive =
+        raw.trim().toLongOrNull()?.let { JsonPrimitive(it) } ?: JsonPrimitive(raw)
+
+    private fun jsonPathForToken(token: String): String {
+        val trimmed = token.trim()
+        val parsed = trimmed.toHttpUrlOrNull()
+        if (parsed != null) {
+            val encodedPath = parsed.encodedPath.trimEnd('/')
+            val jsonPath = when {
+                encodedPath.isEmpty() -> "/latest.json"
+                encodedPath.endsWith(".json") -> encodedPath
+                else -> "$encodedPath.json"
+            }
+            val query = parsed.encodedQuery?.takeIf { it.isNotEmpty() }?.let { "?$it" }.orEmpty()
+            return jsonPath + query
+        }
+        val full = if (trimmed.startsWith("/")) trimmed else "/$trimmed"
+        val withoutFragment = full.substringBefore('#')
+        val path = withoutFragment.substringBefore('?')
+        val query = withoutFragment.substringAfter('?', missingDelimiterValue = "")
+            .let { if (it.isEmpty()) "" else "?$it" }
+        val trimmedPath = path.trimEnd('/')
+        val jsonPath = when {
+            trimmedPath.isEmpty() -> "/latest.json"
+            trimmedPath.endsWith(".json") -> trimmedPath
+            else -> "$trimmedPath.json"
+        }
+        return jsonPath + query
+    }
+
+    private inline fun <reified T> decode(body: String): T = try {
+        DiscourseJson.decodeFromString<T>(body)
+    } catch (e: Exception) {
+        throw ForumError.NetworkFailure(siteId, "数据解析失败: ${e.message}", e)
+    }
+
+    private companion object {
+        const val UNKNOWN_USERNAME = "unknown"
+        const val ACTION_LIKE = 2
+        const val AVATAR_SIZE = "120"
+        const val BOOKMARKABLE_TOPIC = "Topic"
+        const val BOOKMARKABLE_POST = "Post"
+        val PAGE_QUERY_REGEX = Regex("(?:^|&)page=(\\d+)")
+    }
+}
+
+/**
+ * 按话题键有界缓存（默认最多 128 个话题，超出时按最旧插入顺序淘汰）。
+ */
+private class TopicCache<V>(private val maxEntries: Int = 128) {
+    private val entries = LinkedHashMap<String, V>()
+
+    operator fun get(key: String): V? = synchronized(this) { entries[key] }
+
+    operator fun set(key: String, value: V) {
+        synchronized(this) {
+            entries[key] = value
+            trim()
+        }
+    }
+
+    fun remove(key: String): V? = synchronized(this) { entries.remove(key) }
+
+    fun clear() {
+        synchronized(this) { entries.clear() }
+    }
+
+    fun computeIfAbsent(key: String, factory: () -> V): V = synchronized(this) {
+        entries[key] ?: factory().also { created ->
+            entries[key] = created
+            trim()
+        }
+    }
+
+    fun <R> locked(block: () -> R): R = synchronized(this) { block() }
+
+    private fun trim() {
+        while (entries.size > maxEntries) {
+            val iterator = entries.entries.iterator()
+            if (!iterator.hasNext()) break
+            iterator.next()
+            iterator.remove()
+        }
+    }
+}

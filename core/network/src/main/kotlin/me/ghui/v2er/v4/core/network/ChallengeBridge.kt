@@ -1,0 +1,101 @@
+package me.ghui.v2er.v4.core.network
+
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import me.ghui.v2er.v4.core.forum.ForumError
+import me.ghui.v2er.v4.core.forum.SiteId
+import java.util.UUID
+import javax.inject.Singleton
+
+/**
+ * Coordinates network requests blocked by a Cloudflare challenge with the UI-owned WebView
+ * challenge screen.
+ *
+ * Concurrent requests for the same [SiteId] share a single pending challenge and all resume with
+ * the same outcome. Requests for different sites queue behind the currently exposed challenge.
+ */
+@Singleton
+class ChallengeBridge {
+
+    data class ChallengeRequest(
+        val id: String,
+        val siteId: SiteId,
+        val url: String,
+        val reason: String,
+    )
+
+    private val lock = Any()
+    private val activeBySite = LinkedHashMap<String, CompletableDeferred<Boolean>>()
+    private val activeRequests = LinkedHashMap<String, ChallengeRequest>()
+    private val waiterCounts = LinkedHashMap<String, Int>()
+
+    private val _pendingChallenge = MutableStateFlow<ChallengeRequest?>(null)
+    val pendingChallenge: StateFlow<ChallengeRequest?> = _pendingChallenge.asStateFlow()
+
+    /**
+     * Suspends until the UI calls [completeChallenge] for this site's challenge, returning
+     * whether the challenge succeeded.
+     */
+    suspend fun requestChallenge(siteId: SiteId, url: String, reason: String): Boolean {
+        val deferred: CompletableDeferred<Boolean>
+        val requestId: String
+        synchronized(lock) {
+            val existing = activeBySite[siteId.value]
+            if (existing != null) {
+                deferred = existing
+                requestId = activeRequests[siteId.value]?.id.orEmpty()
+                waiterCounts[siteId.value] = (waiterCounts[siteId.value] ?: 0) + 1
+            } else {
+                val created = CompletableDeferred<Boolean>()
+                val request = ChallengeRequest(
+                    id = UUID.randomUUID().toString(),
+                    siteId = siteId,
+                    url = url,
+                    reason = reason,
+                )
+                activeBySite[siteId.value] = created
+                activeRequests[siteId.value] = request
+                waiterCounts[siteId.value] = 1
+                _pendingChallenge.value = activeRequests.values.firstOrNull()
+                deferred = created
+                requestId = request.id
+            }
+        }
+        return try {
+            deferred.await()
+        } catch (cancel: kotlinx.coroutines.CancellationException) {
+            synchronized(lock) {
+                if (activeRequests[siteId.value]?.id == requestId) {
+                    val remaining = (waiterCounts[siteId.value] ?: 1) - 1
+                    if (remaining <= 0) {
+                        waiterCounts.remove(siteId.value)
+                        activeRequests.remove(siteId.value)
+                        activeBySite.remove(siteId.value)?.complete(false)
+                        _pendingChallenge.value = activeRequests.values.firstOrNull()
+                    } else {
+                        waiterCounts[siteId.value] = remaining
+                    }
+                }
+            }
+            throw cancel
+        }
+    }
+
+    suspend fun requestChallenge(error: ForumError.ChallengeRequired): Boolean =
+        requestChallenge(error.siteId, error.challengeUrl, error.reason)
+
+    fun completeChallenge(requestId: String, succeeded: Boolean) {
+        val deferred: CompletableDeferred<Boolean>?
+        synchronized(lock) {
+            val siteEntry = activeRequests.entries.firstOrNull { it.value.id == requestId }
+                ?: return
+            activeRequests.remove(siteEntry.key)
+            waiterCounts.remove(siteEntry.key)
+            deferred = activeBySite.remove(siteEntry.key)
+            _pendingChallenge.value = activeRequests.values.firstOrNull()
+        }
+        deferred?.complete(succeeded)
+    }
+}

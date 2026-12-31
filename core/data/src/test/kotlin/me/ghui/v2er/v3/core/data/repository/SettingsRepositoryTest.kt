@@ -17,8 +17,15 @@ import me.ghui.v2er.v3.core.network.client.HttpClientFactory
 import me.ghui.v2er.v3.core.network.client.V2erCookieJar
 import me.ghui.v2er.v3.core.network.client.V2exConstants
 import me.ghui.v2er.v3.core.network.client.WebViewCookieBridge
+import me.ghui.v2er.v4.core.forum.SiteId
+import me.ghui.v2er.v4.core.network.SiteCookieStore
+import me.ghui.v2er.v4.core.network.SiteHttpClientFactory
+import me.ghui.v2er.v4.core.network.SiteUserAgentProvider
 import okhttp3.Cookie
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.Request
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -55,6 +62,10 @@ class SettingsRepositoryTest {
         val cookieBridge = FakeWebViewCookieBridge()
         val cookieJar = V2erCookieJar(snapshotProvider, cookieBridge)
         val httpClientFactory = HttpClientFactory(snapshotProvider, cookieJar)
+        val siteHttpClientFactory = SiteHttpClientFactory(
+            SiteCookieStore(),
+            SiteUserAgentProvider(),
+        )
 
         val repository = DefaultSettingsRepository(
             settingsDataStore = settingsDataStore,
@@ -64,6 +75,7 @@ class SettingsRepositoryTest {
             topicMemoryCache = topicCache,
             cookieJar = cookieJar,
             httpClientFactory = httpClientFactory,
+            siteHttpClientFactory = siteHttpClientFactory,
         )
 
         // Seed official login cookies
@@ -111,5 +123,54 @@ class SettingsRepositoryTest {
         // New mirror B has A2 cookie
         val mirrorBCookies = cookieJar.loadForRequest("$mirrorB/".toHttpUrl())
         assertTrue(mirrorBCookies.any { it.name == "A2" && it.value == "secret-a2-token" })
+    }
+
+    @Test
+    fun updateNetworkExitConfig_evictsV4SiteHttpClientConnections() = runTest {
+        val server = MockWebServer()
+        server.start()
+        try {
+            val settingsDataStore = SettingsDataStore(InMemoryPreferencesDataStore())
+            val snapshotProvider = NetworkConfigSnapshotProvider(settingsDataStore)
+            val epochManager = CacheEpochManager()
+            val cookieBridge = FakeWebViewCookieBridge()
+            val cookieJar = V2erCookieJar(snapshotProvider, cookieBridge)
+            val httpClientFactory = HttpClientFactory(snapshotProvider, cookieJar)
+            val siteHttpClientFactory = SiteHttpClientFactory(
+                SiteCookieStore(),
+                SiteUserAgentProvider(),
+            )
+            val repository = DefaultSettingsRepository(
+                settingsDataStore = settingsDataStore,
+                networkConfigSnapshotProvider = snapshotProvider,
+                cacheEpochManager = epochManager,
+                feedMemoryCache = FeedMemoryCache(epochManager),
+                topicMemoryCache = TopicMemoryCache(epochManager),
+                cookieJar = cookieJar,
+                httpClientFactory = httpClientFactory,
+                siteHttpClientFactory = siteHttpClientFactory,
+            )
+
+            val siteClient = siteHttpClientFactory.clientFor(
+                SiteId.V2EX,
+                server.url("/").toString(),
+            )
+            server.enqueue(MockResponse().setResponseCode(200).setBody("ok"))
+            siteClient.newCall(
+                Request.Builder().url(server.url("/topic")).build(),
+            ).execute().use { response ->
+                assertEquals(200, response.code)
+                response.body?.string()
+            }
+            assertEquals(1, siteClient.connectionPool.connectionCount())
+
+            repository.updateNetworkExitConfig(
+                NetworkExitConfig(mirrorOrigin = "https://mirror-evict.example.com"),
+            )
+
+            assertEquals(0, siteClient.connectionPool.connectionCount())
+        } finally {
+            server.shutdown()
+        }
     }
 }

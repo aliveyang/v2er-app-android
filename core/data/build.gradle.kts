@@ -10,6 +10,7 @@ android {
 
 dependencies {
     api(projects.core.model)
+    api(projects.core.forumApi)
     implementation(projects.core.network)
 
     implementation(libs.androidx.datastore.preferences)

@@ -6,14 +6,18 @@ import androidx.lifecycle.viewModelScope
 import coil3.SingletonImageLoader
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import me.ghui.v2er.v3.core.data.repository.AuthRepository
 import me.ghui.v2er.v3.core.data.repository.FeedRepository
 import me.ghui.v2er.v3.core.data.repository.SettingsRepository
 import me.ghui.v2er.v3.core.model.AppSettings
@@ -21,42 +25,76 @@ import me.ghui.v2er.v3.core.model.FontScale
 import me.ghui.v2er.v3.core.model.NetworkExitConfig
 import me.ghui.v2er.v3.core.model.ProxyType
 import me.ghui.v2er.v3.core.model.ThemeStyle
-import me.ghui.v2er.v3.core.model.UserSession
+import me.ghui.v2er.v4.core.data.MultiSitePreferencesStore
+import me.ghui.v2er.v4.core.data.SiteSessionCoordinator
+import me.ghui.v2er.v4.core.forum.SiteId
+import me.ghui.v2er.v4.core.forum.SiteRegistry
+import me.ghui.v2er.v4.core.forum.UserAccount
 import java.io.File
 import javax.inject.Inject
 
 data class SettingsUiState(
     val settings: AppSettings = AppSettings(),
-    val session: UserSession? = null,
+    val activeSiteId: SiteId = SiteId.V2EX,
+    val activeSiteName: String = "",
+    val account: UserAccount? = null,
     val cacheSizeBytes: Long = 0L,
     val isClearingCache: Boolean = false,
 ) {
     val isLoggedIn: Boolean
-        get() = session?.isLoggedIn == true && session.username.isNotBlank()
+        get() = account != null && account.username.isNotBlank()
+
+    val accountName: String
+        get() = account?.displayName?.takeIf { it.isNotBlank() }
+            ?: account?.username.orEmpty()
 
     val networkExitSummary: String
         get() = formatNetworkExitSummary(settings.networkExitConfig)
 }
 
+@OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
     private val settingsRepository: SettingsRepository,
-    private val authRepository: AuthRepository,
     private val feedRepository: FeedRepository,
+    private val siteRegistry: SiteRegistry,
+    private val preferencesStore: MultiSitePreferencesStore,
+    private val siteSessionCoordinator: SiteSessionCoordinator,
 ) : ViewModel() {
+
+    private data class ActiveSiteState(
+        val siteId: SiteId,
+        val siteName: String,
+        val account: UserAccount?,
+    )
 
     private val cacheSizeBytes = MutableStateFlow(0L)
     private val isClearingCache = MutableStateFlow(false)
 
+    private val activeSiteState: Flow<ActiveSiteState> = preferencesStore.activeSiteId
+        .map { requested ->
+            siteRegistry.find(requested)?.descriptor?.id
+                ?: siteRegistry.sites.firstOrNull()?.descriptor?.id
+                ?: SiteId.V2EX
+        }
+        .flatMapLatest { siteId ->
+            val siteName = siteRegistry.find(siteId)?.descriptor?.displayName.orEmpty()
+            preferencesStore.observeAccount(siteId).map { account ->
+                ActiveSiteState(siteId = siteId, siteName = siteName, account = account)
+            }
+        }
+
     val uiState: StateFlow<SettingsUiState> = combine(
         settingsRepository.settings,
-        authRepository.session,
+        activeSiteState,
         cacheSizeBytes,
         isClearingCache,
-    ) { settings, session, cacheBytes, clearing ->
+    ) { settings, activeSite, cacheBytes, clearing ->
         SettingsUiState(
             settings = settings,
-            session = session,
+            activeSiteId = activeSite.siteId,
+            activeSiteName = activeSite.siteName,
+            account = activeSite.account,
             cacheSizeBytes = cacheBytes,
             isClearingCache = clearing,
         )
@@ -93,6 +131,11 @@ class SettingsViewModel @Inject constructor(
                 runCatching {
                     File(appContext.cacheDir, "shared_images").deleteRecursively()
                 }
+                runCatching {
+                    siteRegistry.sites.forEach { site ->
+                        preferencesStore.clearReadHistory(site.descriptor.id)
+                    }
+                }
             }
             cacheSizeBytes.value = withContext(Dispatchers.IO) {
                 computeCacheBytes(appContext)
@@ -110,53 +153,18 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch { settingsRepository.updateFontScale(scale) }
     }
 
-    fun updateLongPressToThank(enabled: Boolean) {
-        viewModelScope.launch { settingsRepository.updateLongPressToThank(enabled) }
-    }
-
-    fun updateAutoCheckIn(enabled: Boolean) {
-        viewModelScope.launch { settingsRepository.updateAutoCheckIn(enabled) }
-    }
-
-    fun updateReverseReplyOrder(enabled: Boolean) {
-        viewModelScope.launch { settingsRepository.updateReverseReplyOrder(enabled) }
-    }
-
     fun updateUseBuiltInBrowser(enabled: Boolean) {
         viewModelScope.launch { settingsRepository.updateUseBuiltInBrowser(enabled) }
     }
 
-    fun updateScrollToCollapseTopBar(enabled: Boolean) {
-        viewModelScope.launch { settingsRepository.updateScrollToCollapseTopBar(enabled) }
-    }
-
-    fun updateTitleOverviewTwoLines(enabled: Boolean) {
-        viewModelScope.launch { settingsRepository.updateTitleOverviewTwoLines(enabled) }
-    }
-
-    fun updateHideReplyButton(enabled: Boolean) {
-        viewModelScope.launch { settingsRepository.updateHideReplyButton(enabled) }
-    }
-
-    fun updateHighlightCommentCount(enabled: Boolean) {
-        viewModelScope.launch { settingsRepository.updateHighlightCommentCount(enabled) }
-    }
-
-    fun updateHighlightOpReply(enabled: Boolean) {
-        viewModelScope.launch { settingsRepository.updateHighlightOpReply(enabled) }
-    }
-
-    fun updateDisableListAnimation(enabled: Boolean) {
-        viewModelScope.launch { settingsRepository.updateDisableListAnimation(enabled) }
-    }
-
-    fun updateImgurClientId(clientId: String) {
-        viewModelScope.launch { settingsRepository.updateImgurClientId(clientId.trim()) }
-    }
-
     fun logout(onComplete: () -> Unit = {}) {
         viewModelScope.launch {
-            authRepository.logout()
+            val requested = runCatching { preferencesStore.activeSiteId.first() }
+                .getOrDefault(SiteId.V2EX)
+            val activeSiteId = siteRegistry.find(requested)?.descriptor?.id
+                ?: siteRegistry.sites.firstOrNull()?.descriptor?.id
+                ?: SiteId.V2EX
+            siteSessionCoordinator.logout(activeSiteId)
             onComplete()
         }
     }

@@ -1,0 +1,125 @@
+package me.ghui.v2er.v4.core.data
+
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.stringPreferencesKey
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.map
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import me.ghui.v2er.v4.core.forum.SiteId
+import me.ghui.v2er.v4.core.forum.UserAccount
+import java.io.IOException
+
+/**
+ * DataStore-backed multi-site preferences. Every per-site key is namespaced with
+ * `${siteId.value}:` so accounts and read history never leak across sites.
+ */
+class MultiSitePreferencesStore(
+    private val dataStore: DataStore<Preferences>,
+    private val json: Json = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+    },
+) {
+
+    private val safeData: Flow<Preferences> = dataStore.data.catch { throwable ->
+        if (throwable is IOException) {
+            emit(emptyPreferences())
+        } else {
+            throw throwable
+        }
+    }
+
+    val activeSiteId: Flow<SiteId> = safeData.map { prefs ->
+        val raw = prefs[KEY_ACTIVE_SITE_ID]
+        if (raw.isNullOrBlank()) {
+            SiteId.V2EX
+        } else {
+            runCatching { SiteId(raw) }.getOrDefault(SiteId.V2EX)
+        }
+    }
+
+    suspend fun setActiveSiteId(siteId: SiteId) {
+        dataStore.edit { prefs ->
+            prefs[KEY_ACTIVE_SITE_ID] = siteId.value
+        }
+    }
+
+    fun observeAccount(siteId: SiteId): Flow<UserAccount?> = safeData.map { prefs ->
+        val raw = prefs[accountKey(siteId)]
+        if (raw.isNullOrBlank()) {
+            null
+        } else {
+            runCatching { json.decodeFromString<UserAccount>(raw) }
+                .getOrNull()
+                ?.takeIf { it.siteId == siteId }
+        }
+    }
+
+    suspend fun saveAccount(account: UserAccount) {
+        val encoded = json.encodeToString(account)
+        val key = accountKey(account.siteId)
+        dataStore.edit { prefs ->
+            prefs[key] = encoded
+        }
+    }
+
+    suspend fun clearAccount(siteId: SiteId) {
+        val key = accountKey(siteId)
+        dataStore.edit { prefs ->
+            prefs.remove(key)
+        }
+    }
+
+    fun observeReadTopicIds(siteId: SiteId): Flow<Set<String>> = safeData.map { prefs ->
+        decodeReadIds(prefs[readKey(siteId)]).toSet()
+    }
+
+    /**
+     * Marks [topicId] as read for [siteId], moving it to the front and keeping the most recent
+     * [MAX_READ_TOPICS] entries for that site only.
+     */
+    suspend fun markTopicRead(siteId: SiteId, topicId: String) {
+        val normalized = topicId.trim()
+        if (normalized.isEmpty()) return
+        val key = readKey(siteId)
+        dataStore.edit { prefs ->
+            val current = decodeReadIds(prefs[key])
+            val updated = buildList {
+                add(normalized)
+                for (id in current) {
+                    if (id != normalized) add(id)
+                }
+            }.take(MAX_READ_TOPICS)
+            prefs[key] = json.encodeToString(updated)
+        }
+    }
+
+    suspend fun clearReadHistory(siteId: SiteId) {
+        val key = readKey(siteId)
+        dataStore.edit { prefs ->
+            prefs.remove(key)
+        }
+    }
+
+    private fun decodeReadIds(raw: String?): List<String> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching { json.decodeFromString<List<String>>(raw) }.getOrDefault(emptyList())
+    }
+
+    private fun accountKey(siteId: SiteId) = stringPreferencesKey("${siteId.value}:account")
+
+    private fun readKey(siteId: SiteId) = stringPreferencesKey("${siteId.value}:read_topic_ids")
+
+    companion object {
+        const val MAX_READ_TOPICS = 500
+
+        // Global (non site-scoped) key: the active site selector itself is not owned by a site.
+        private val KEY_ACTIVE_SITE_ID = stringPreferencesKey("global:active_site_id")
+    }
+}

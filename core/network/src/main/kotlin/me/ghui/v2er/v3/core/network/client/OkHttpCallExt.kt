@@ -33,16 +33,47 @@ internal suspend fun Call.awaitResponse(): Response = suspendCancellableCoroutin
     )
 }
 
-internal suspend fun Call.awaitBodyString(): Pair<String, String> {
+/**
+ * Thrown for non-2xx (and detected 2xx Cloudflare mitigation) responses while preserving the
+ * status code, final URL, headers and body so upper layers can inspect challenges/auth redirects.
+ */
+class HttpStatusException(
+    val code: Int,
+    val url: String,
+    val headers: Map<String, String>,
+    val body: String,
+) : IOException("HTTP $code: $url")
+
+data class HttpBodyResult(
+    val code: Int,
+    val finalUrl: String,
+    val headers: Map<String, String>,
+    val body: String,
+)
+
+internal suspend fun Call.awaitBodyResult(): HttpBodyResult {
     return awaitResponse().use { res ->
         withContext(Dispatchers.IO) {
             val body = res.body.string()
+            val headers = res.headers.toMultimap()
+                .mapValues { (_, values) -> values.firstOrNull().orEmpty() }
+            val url = res.request.url.toString()
             if (!res.isSuccessful) {
-                throw IOException("HTTP ${res.code} ${res.message} for ${res.request.url}")
+                throw HttpStatusException(res.code, url, headers, body)
             }
-            body to res.request.url.toString()
+            HttpBodyResult(
+                code = res.code,
+                finalUrl = url,
+                headers = headers,
+                body = body,
+            )
         }
     }
+}
+
+internal suspend fun Call.awaitBodyString(): Pair<String, String> {
+    val result = awaitBodyResult()
+    return result.body to result.finalUrl
 }
 
 internal suspend fun Call.awaitStatusAndBody(): Triple<Boolean, Int, String> {

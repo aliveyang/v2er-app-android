@@ -43,6 +43,32 @@ class DeepLinkParserTest {
     }
 
     @Test
+    fun `parses shortcuts with v4 application host`() {
+        assertEquals(
+            ParsedDeepLink(
+                route = V2erRoute.DailyHot,
+                shortcutId = DeepLinkParser.SHORTCUT_ID_DAILY_HOT,
+            ),
+            DeepLinkParser.parse("v2er://me.ghui.v2er.v4/daily_hot"),
+        )
+        assertEquals(
+            ParsedDeepLink(
+                route = V2erRoute.Star(initialTab = 0),
+                shortcutId = DeepLinkParser.SHORTCUT_ID_MY_STAR,
+            ),
+            DeepLinkParser.parse("v2er://me.ghui.v2er.v4/my_star"),
+        )
+        assertEquals(
+            ParsedDeepLink(
+                route = V2erRoute.CreateTopic(initialNodeName = null),
+                shortcutId = DeepLinkParser.SHORTCUT_ID_NEW_POST,
+            ),
+            DeepLinkParser.parse("v2er://me.ghui.v2er.v4/create_topic"),
+        )
+        assertNull(DeepLinkParser.parse("v2er://me.ghui.v2er.v4/unknown"))
+    }
+
+    @Test
     fun `ignores unknown shortcut path`() {
         assertNull(DeepLinkParser.parse("v2er://me.ghui.v2er.v3/unknown"))
         assertNull(DeepLinkParser.parse("v2er://other.host/daily_hot"))

@@ -1,0 +1,984 @@
+package me.ghui.v2er.v4.site.v2ex
+
+import kotlinx.coroutines.CancellationException
+import kotlinx.serialization.json.Json
+import me.ghui.v2er.v3.core.model.HomeTab
+import me.ghui.v2er.v3.core.model.ThankResult
+import me.ghui.v2er.v3.core.model.TopicActionState
+import me.ghui.v2er.v3.core.model.TopicPage
+import me.ghui.v2er.v3.core.model.TopicReply
+import me.ghui.v2er.v3.core.model.TopicSummary
+import me.ghui.v2er.v3.core.network.client.HttpStatusException
+import me.ghui.v2er.v3.core.network.thirdparty.SoV2exService
+import me.ghui.v2er.v3.core.network.v2ex.ThankOutcome
+import me.ghui.v2er.v3.core.network.v2ex.V2exAuthRequiredException
+import me.ghui.v2er.v3.core.network.v2ex.V2exHtmlService
+import me.ghui.v2er.v4.core.content.HtmlContentParser
+import me.ghui.v2er.v4.core.forum.ActionFeedback
+import me.ghui.v2er.v4.core.forum.AuthSource
+import me.ghui.v2er.v4.core.forum.AuthorSummary
+import me.ghui.v2er.v4.core.forum.BoardGroup
+import me.ghui.v2er.v4.core.forum.BoardRef
+import me.ghui.v2er.v4.core.forum.BoardSource
+import me.ghui.v2er.v4.core.forum.ContentBlock
+import me.ghui.v2er.v4.core.forum.FeedSource
+import me.ghui.v2er.v4.core.forum.FeedTab
+import me.ghui.v2er.v4.core.forum.ForumError
+import me.ghui.v2er.v4.core.forum.ForumSite
+import me.ghui.v2er.v4.core.forum.InlineSpan
+import me.ghui.v2er.v4.core.forum.MemberProfile
+import me.ghui.v2er.v4.core.forum.MemberSource
+import me.ghui.v2er.v4.core.forum.NotificationItem
+import me.ghui.v2er.v4.core.forum.NotificationSource
+import me.ghui.v2er.v4.core.forum.PageCursor
+import me.ghui.v2er.v4.core.forum.PagedResult
+import me.ghui.v2er.v4.core.forum.PostItem
+import me.ghui.v2er.v4.core.forum.ProfileStat
+import me.ghui.v2er.v4.core.forum.ReactionSummary
+import me.ghui.v2er.v4.core.forum.ReplyDraft
+import me.ghui.v2er.v4.core.forum.ResolvedSiteLink
+import me.ghui.v2er.v4.core.forum.SearchQuery
+import me.ghui.v2er.v4.core.forum.SearchSort
+import me.ghui.v2er.v4.core.forum.SearchSource
+import me.ghui.v2er.v4.core.forum.SiteDescriptor
+import me.ghui.v2er.v4.core.forum.SiteId
+import me.ghui.v2er.v4.core.forum.TopicAppendixBlock
+import me.ghui.v2er.v4.core.forum.TopicCard
+import me.ghui.v2er.v4.core.forum.TopicDetail
+import me.ghui.v2er.v4.core.forum.TopicDetailPage
+import me.ghui.v2er.v4.core.forum.TopicInteractionState
+import me.ghui.v2er.v4.core.forum.TopicSource
+import me.ghui.v2er.v4.core.forum.UserAccount
+import me.ghui.v2er.v4.core.network.ChallengeDetector
+import me.ghui.v2er.v4.core.network.SiteCookieStore
+import me.ghui.v2er.v4.core.network.SiteHttpClientFactory
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.OkHttpClient
+import java.io.IOException
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+
+/**
+ * V2EX 站点适配器：复用既有 HTML 解析服务（[V2exHtmlService]）与搜索服务（[SoV2exService]），
+ * 将 V2EX 协议细节（页码、`once`、`tParam`、`starUrl` 等）封装在内部，向上仅暴露
+ * `:core:forum-api` 的统一契约模型。
+ */
+class V2exForumSite(
+    httpClientFactory: SiteHttpClientFactory,
+    private val cookieStore: SiteCookieStore,
+    baseUrl: String = V2exSiteConfig.BASE_URL,
+    soV2exEndpointUrl: String = SoV2exService.DEFAULT_ENDPOINT,
+    private val challengeDetector: ChallengeDetector = ChallengeDetector(),
+) : ForumSite {
+
+    private val siteId: SiteId = SiteId.V2EX
+    private val baseUrl: String = baseUrl.trimEnd('/')
+    private val client: OkHttpClient = httpClientFactory.clientFor(siteId, this.baseUrl)
+    private val htmlService: V2exHtmlService = V2exHtmlService(client, this.baseUrl)
+    private val soV2exService: SoV2exService = SoV2exService(
+        client = client,
+        json = Json { ignoreUnknownKeys = true },
+        endpointUrl = soV2exEndpointUrl,
+    )
+
+    /** 站点私有写操作状态缓存（`once`、`tParam`、收藏状态等），不暴露到契约层。 */
+    private val actionStates = BoundedTopicCache<TopicActionState>()
+    private val opAuthors = BoundedTopicCache<String>()
+    private val replyIndexes = BoundedTopicCache<ReplyIndex>()
+
+    override val descriptor: SiteDescriptor = V2exSiteConfig.descriptor
+    override val feed: FeedSource = V2exFeedSource()
+    override val topic: TopicSource = V2exTopicSource()
+    override val boards: BoardSource = V2exBoardSource()
+    override val search: SearchSource = V2exSearchSource()
+    override val members: MemberSource = V2exMemberSource()
+    override val notifications: NotificationSource = V2exNotificationSource()
+    override val auth: AuthSource = V2exAuthSource()
+
+    // ---------------------------------------------------------------------
+    // FeedSource
+    // ---------------------------------------------------------------------
+
+    private inner class V2exFeedSource : FeedSource {
+        override suspend fun getTabs(): List<FeedTab> = V2exSiteConfig.tabs
+
+        override suspend fun getFeed(
+            tabId: String,
+            cursor: PageCursor,
+            forceRefresh: Boolean,
+        ): PagedResult<TopicCard> {
+            val page = pageFromCursor(cursor, "feed cursor")
+            val isRecent = tabId.equals("recent", ignoreCase = true)
+            val isFollowing = tabId.equals("members", ignoreCase = true)
+            val newsPage = perform {
+                when {
+                    isRecent -> htmlService.fetchRecentNews(page)
+                    isFollowing -> htmlService.fetchFollowingTopics(page)
+                    else -> htmlService.fetchHomeNews(HomeTab.fromKey(tabId))
+                }
+            }
+            val supportsPagination = isRecent || isFollowing
+            return PagedResult(
+                items = newsPage.items.map { it.toTopicCard() },
+                nextCursor = if (supportsPagination && newsPage.hasMore && newsPage.items.isNotEmpty()) {
+                    PageCursor.PageNumber(page + 1)
+                } else {
+                    null
+                },
+                totalCount = newsPage.totalCount.takeIf { it > 0 },
+            )
+        }
+    }
+
+    // ---------------------------------------------------------------------
+    // TopicSource
+    // ---------------------------------------------------------------------
+
+    private inner class V2exTopicSource : TopicSource {
+
+        override suspend fun getTopicDetail(topicId: String, initialFloor: Int?): TopicDetailPage {
+            val page = perform { htmlService.fetchTopic(topicId, 1) }
+            if (page.isLoginRedirect()) {
+                throw ForumError.AuthRequired(siteId)
+            }
+            val raw = page.detail
+            actionStates[topicId] = page.actionState
+            if (raw.authorName.isNotBlank()) {
+                opAuthors[topicId] = raw.authorName
+            }
+            rememberReplyIndex(topicId, page, raw.authorName)
+
+            val appendices = raw.appendices.mapIndexed { idx, appendix ->
+                TopicAppendixBlock(
+                    index = appendix.index.takeIf { it > 0 } ?: (idx + 1),
+                    metaLabel = appendix.meta,
+                    blocks = HtmlContentParser.parse(appendix.contentHtml, baseUrl),
+                )
+            }
+            val noticeMessage = raw.problemTitle.takeIf { it.isNotBlank() }
+                ?: raw.problemTips.joinToString("；").takeIf { it.isNotBlank() }
+            val detail = TopicDetail(
+                siteId = siteId,
+                id = raw.id.ifBlank { topicId },
+                title = raw.title,
+                author = authorFromName(raw.authorName, raw.authorAvatar),
+                board = boardRef(raw.nodeName, raw.nodeTitle),
+                createdLabel = raw.createdTime,
+                viewCount = raw.viewCount.takeIf { it > 0 },
+                replyCount = raw.replyCount,
+                likeCount = 0,
+                blocks = HtmlContentParser.parse(raw.contentHtml, baseUrl),
+                appendices = appendices,
+                interaction = TopicInteractionState(
+                    isBookmarked = page.actionState.isStarred,
+                    isLiked = page.actionState.isThanked,
+                    canReply = true,
+                    canLike = page.actionState.canSendThanks || page.actionState.once.isNotBlank(),
+                    canBookmark = true,
+                    canOpenInBrowser = true,
+                ),
+                webUrl = raw.topicUrl.ifBlank {
+                    "$baseUrl/t/${raw.id.ifBlank { topicId }}"
+                },
+                noticeMessage = noticeMessage,
+            )
+            val posts = page.replies.map { it.toPostItem(raw.authorName) }
+            val nextCursor = if (page.totalPages > 1) PageCursor.PageNumber(2) else null
+            val totalFloors = raw.replyCount.takeIf { it > 0 } ?: page.replies.size
+            return TopicDetailPage(
+                detail = detail,
+                posts = PagedResult(
+                    items = posts,
+                    nextCursor = nextCursor,
+                    totalCount = totalFloors,
+                ),
+                totalFloors = totalFloors,
+            )
+        }
+
+        override suspend fun getMorePosts(topicId: String, cursor: PageCursor): PagedResult<PostItem> {
+            val pageNumber = (cursor as? PageCursor.PageNumber)?.page
+                ?: throw ForumError.UnsupportedCapability(siteId, "getMorePosts cursor")
+            val page = perform { htmlService.fetchTopic(topicId, pageNumber) }
+            if (page.isLoginRedirect()) {
+                throw ForumError.AuthRequired(siteId)
+            }
+            mergeActionState(topicId, page, actionStates[topicId])
+            val opAuthor = page.detail.authorName.ifBlank { opAuthors[topicId].orEmpty() }
+            if (opAuthor.isNotBlank()) {
+                opAuthors[topicId] = opAuthor
+            }
+            rememberReplyIndex(topicId, page, opAuthor)
+            val nextCursor = if (pageNumber < page.totalPages) {
+                PageCursor.PageNumber(pageNumber + 1)
+            } else {
+                null
+            }
+            return PagedResult(
+                items = page.replies.map { it.toPostItem(opAuthor) },
+                nextCursor = nextCursor,
+                totalCount = page.detail.replyCount.takeIf { it > 0 },
+            )
+        }
+
+        override suspend fun reply(draft: ReplyDraft): PostItem {
+            val content = buildReplyContent(draft)
+            return performWithOnceRetry(draft.topicId) { state ->
+                val page = htmlService.replyTopic(draft.topicId, content, state.once)
+                if (page.isLoginRedirect()) {
+                    throw ForumError.AuthRequired(siteId)
+                }
+                val problem = page.detail.problemTitle.trim()
+                if (problem.isNotEmpty() || page.detail.problemTips.isNotEmpty()) {
+                    val message = problem.ifEmpty { page.detail.problemTips.joinToString("；") }
+                    if (isOnceInvalidMessage(message)) throw OnceInvalidMessageException(message)
+                    throw ForumError.NetworkFailure(siteId, message)
+                }
+                mergeActionState(draft.topicId, page, state)
+                val opAuthor = page.detail.authorName.ifBlank { opAuthors[draft.topicId].orEmpty() }
+                if (opAuthor.isNotBlank()) {
+                    opAuthors[draft.topicId] = opAuthor
+                }
+                rememberReplyIndex(draft.topicId, page, opAuthor)
+                page.replies.lastOrNull()?.let { return@performWithOnceRetry it.toPostItem(opAuthor) }
+                val nextFloor = (page.replies.maxOfOrNull { it.floor } ?: 0) + 1
+                PostItem(
+                    id = "posted_${draft.topicId}",
+                    floor = nextFloor,
+                    author = authorFromName(UNKNOWN_USERNAME),
+                    blocks = listOf(
+                        ContentBlock.Paragraph(listOf(InlineSpan.Text(content))),
+                    ),
+                )
+            }
+        }
+
+        override suspend fun setBookmarked(topicId: String, bookmarked: Boolean): ActionFeedback =
+            performWithOnceRetry(topicId) { state ->
+                val page = if (bookmarked) {
+                    htmlService.starTopic(topicId, state.once)
+                } else {
+                    htmlService.unstarTopic(topicId, state.once)
+                }
+                if (page.isLoginRedirect()) {
+                    throw ForumError.AuthRequired(siteId)
+                }
+                val problem = page.detail.problemTitle.trim()
+                if (problem.isNotEmpty() || page.detail.problemTips.isNotEmpty()) {
+                    val message = problem.ifEmpty { page.detail.problemTips.joinToString("；") }
+                    if (isOnceInvalidMessage(message)) throw OnceInvalidMessageException(message)
+                    return@performWithOnceRetry ActionFeedback(
+                        success = false,
+                        message = message,
+                    )
+                }
+                mergeActionState(topicId, page, state)
+                ActionFeedback(
+                    success = true,
+                    message = if (bookmarked) "已收藏" else "已取消收藏",
+                )
+            }
+
+        override suspend fun likeTopic(topicId: String): ActionFeedback =
+            performWithOnceRetry(topicId) { state ->
+                val outcome = htmlService.thankTopicOutcome(topicId, state.once)
+                if (outcome.result.success) {
+                    applyThankOutcome(topicId, outcome, markThanked = true)
+                    return@performWithOnceRetry ActionFeedback(success = true, message = "已感谢")
+                }
+                if (isOnceInvalidMessage(outcome.result.message)) {
+                    throw OnceInvalidMessageException(outcome.result.message)
+                }
+                toFeedback(outcome.result, "已感谢")
+            }
+
+        override suspend fun likePost(topicId: String, postId: String): ActionFeedback =
+            performWithOnceRetry(topicId) { state ->
+                val outcome = htmlService.thankReplyOutcome(postId, state.once)
+                if (outcome.result.success) {
+                    applyThankOutcome(topicId, outcome, markThanked = false)
+                    return@performWithOnceRetry ActionFeedback(success = true, message = "已感谢")
+                }
+                if (isOnceInvalidMessage(outcome.result.message)) {
+                    throw OnceInvalidMessageException(outcome.result.message)
+                }
+                toFeedback(outcome.result, "已感谢")
+            }
+    }
+
+    // ---------------------------------------------------------------------
+    // BoardSource
+    // ---------------------------------------------------------------------
+
+    private inner class V2exBoardSource : BoardSource {
+        override suspend fun getBoardGroups(forceRefresh: Boolean): List<BoardGroup> {
+            val groups = perform { htmlService.fetchNodeNav() }
+            return groups.map { group ->
+                BoardGroup(
+                    title = group.category,
+                    boards = group.nodes.map { node ->
+                        BoardRef(id = node.name, name = node.title)
+                    },
+                )
+            }
+        }
+
+        override suspend fun getBoardTopics(
+            boardId: String,
+            cursor: PageCursor,
+            forceRefresh: Boolean,
+        ): PagedResult<TopicCard> {
+            val pageNumber = pageFromCursor(cursor, "board cursor")
+            val nodePage = perform { htmlService.fetchNodeTopics(boardId, pageNumber) }
+            return PagedResult(
+                items = nodePage.items.map { it.toTopicCard(fallbackBoardId = boardId) },
+                nextCursor = if (nodePage.hasMore) PageCursor.PageNumber(pageNumber + 1) else null,
+                totalCount = nodePage.totalTopics.takeIf { it > 0 },
+            )
+        }
+    }
+
+    // ---------------------------------------------------------------------
+    // SearchSource
+    // ---------------------------------------------------------------------
+
+    private inner class V2exSearchSource : SearchSource {
+        override suspend fun search(query: SearchQuery, cursor: PageCursor): PagedResult<TopicCard> {
+            val pageNumber = pageFromCursor(cursor, "search cursor")
+            val keyword = query.keyword.trim()
+            if (keyword.isEmpty()) {
+                return PagedResult(items = emptyList(), nextCursor = null, totalCount = 0)
+            }
+            val from = (pageNumber - 1) * SEARCH_PAGE_SIZE
+            val sort = if (query.sort == SearchSort.LATEST) "created" else "sumup"
+            val result = perform {
+                soV2exService.search(
+                    keyword = keyword,
+                    from = from,
+                    sort = sort,
+                    node = query.boardId,
+                )
+            }
+            val items = result.hits.map { hit ->
+                TopicCard(
+                    siteId = siteId,
+                    id = hit.id,
+                    title = hit.title,
+                    author = authorFromName(hit.member),
+                    board = hit.nodeId.takeIf { it.isNotBlank() }?.let {
+                        BoardRef(id = it, name = it)
+                    },
+                    replyCount = hit.replies.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt(),
+                    lastActivityLabel = hit.created,
+                    excerpt = hit.content.takeIf { it.isNotBlank() },
+                    webUrl = "$baseUrl/t/${hit.id}",
+                )
+            }
+            val nextCursor = if (result.total > pageNumber * SEARCH_PAGE_SIZE && items.isNotEmpty()) {
+                PageCursor.PageNumber(pageNumber + 1)
+            } else {
+                null
+            }
+            return PagedResult(
+                items = items,
+                nextCursor = nextCursor,
+                totalCount = result.total.takeIf { it > 0 },
+            )
+        }
+    }
+
+    // ---------------------------------------------------------------------
+    // MemberSource
+    // ---------------------------------------------------------------------
+
+    private inner class V2exMemberSource : MemberSource {
+        override suspend fun getMemberProfile(usernameOrId: String): MemberProfile {
+            val profile = perform { htmlService.fetchUserProfile(usernameOrId) }
+            val username = profile.username.ifBlank { usernameOrId }
+            val author = AuthorSummary(
+                id = profile.userId.ifBlank { username },
+                username = username,
+                displayName = username,
+                avatarUrl = profile.avatar,
+            )
+            val bio = profile.bio.ifBlank { profile.tagline }.ifBlank { profile.description }
+            val stats = buildList {
+                if (profile.isOnline) {
+                    add(ProfileStat(label = "状态", value = "在线"))
+                }
+                profile.location.takeIf { it.isNotBlank() }?.let {
+                    add(ProfileStat(label = "城市", value = it))
+                }
+                profile.website.takeIf { it.isNotBlank() }?.let {
+                    add(ProfileStat(label = "网站", value = it))
+                }
+                add(ProfileStat(label = "主题", value = profile.topics.size.toString()))
+                add(ProfileStat(label = "回复", value = profile.replies.size.toString()))
+            }
+            val recentTopics = profile.topics.map { item ->
+                TopicCard(
+                    siteId = siteId,
+                    id = item.id,
+                    title = item.title,
+                    author = authorFromName(
+                        item.authorName.ifBlank { username },
+                        profile.avatar,
+                    ),
+                    board = boardRef(item.nodeName, item.nodeTitle),
+                    replyCount = item.replyCount,
+                    lastActivityLabel = item.time,
+                    webUrl = normalizeSiteUrl(item.link, "$baseUrl/t/${item.id}"),
+                )
+            }
+            return MemberProfile(
+                siteId = siteId,
+                author = author,
+                bio = bio,
+                joinedLabel = formatJoined(profile.createdEpochSeconds),
+                stats = stats,
+                recentTopics = recentTopics,
+                webUrl = "$baseUrl/member/$username",
+            )
+        }
+    }
+
+    // ---------------------------------------------------------------------
+    // NotificationSource
+    // ---------------------------------------------------------------------
+
+    private inner class V2exNotificationSource : NotificationSource {
+        override suspend fun getNotifications(cursor: PageCursor): PagedResult<NotificationItem> {
+            val pageNumber = pageFromCursor(cursor, "notifications cursor")
+            val page = perform { htmlService.fetchNotifications(pageNumber) }
+            val items = page.items.map { item ->
+                val targetFloor = parseReplyFloor(item.topicLink.substringAfter('#', ""))
+                    ?.takeIf { it > 0 }
+                NotificationItem(
+                    id = item.id,
+                    title = item.title.ifBlank { "通知" },
+                    excerpt = stripHtml(item.contentHtml),
+                    actorName = item.senderName,
+                    actorAvatarUrl = item.senderAvatar,
+                    createdLabel = item.time,
+                    isRead = false,
+                    targetTopicId = item.topicId.takeIf { it.isNotBlank() },
+                    targetFloor = targetFloor,
+                    webUrl = item.topicLink,
+                )
+            }
+            return PagedResult(
+                items = items,
+                nextCursor = if (page.hasMore) PageCursor.PageNumber(pageNumber + 1) else null,
+                totalCount = page.totalCount.takeIf { it > 0 },
+            )
+        }
+
+        override suspend fun getUnreadCount(): Int =
+            perform { htmlService.fetchHomeNews(HomeTab.ALL) }.unreadCount
+    }
+
+    // ---------------------------------------------------------------------
+    // AuthSource
+    // ---------------------------------------------------------------------
+
+    private inner class V2exAuthSource : AuthSource {
+        override val loginWebUrl: String = "$baseUrl/signin"
+
+        override suspend fun fetchCurrentAccount(): UserAccount? {
+            val info = try {
+                perform { htmlService.fetchDailyCheckInInfo() }
+            } catch (_: ForumError.AuthRequired) {
+                return null
+            } catch (_: ForumError.NotFound) {
+                return null
+            }
+            val username = info.username.trim()
+            if (username.isEmpty()) return null
+            return UserAccount(
+                siteId = siteId,
+                userId = username,
+                username = username,
+                displayName = username,
+                avatarUrl = info.avatar,
+                unreadNotifications = 0,
+            )
+        }
+
+        override suspend fun logout() {
+            actionStates.clear()
+            opAuthors.clear()
+            replyIndexes.clear()
+            cookieStore.clearSite(siteId)
+        }
+    }
+
+    // ---------------------------------------------------------------------
+    // Link resolution
+    // ---------------------------------------------------------------------
+
+    override fun resolveUrl(url: String): ResolvedSiteLink? {
+        val parsed = url.trim().toHttpUrlOrNull() ?: return null
+        val host = parsed.host.lowercase(Locale.ROOT)
+        if (!isSupportedLinkHost(host)) return null
+        val segments = parsed.pathSegments.filter { it.isNotBlank() }
+        if (segments.isEmpty()) return null
+        return when (segments[0].lowercase(Locale.ROOT)) {
+            "t" -> {
+                val topicId = segments.getOrNull(1)
+                    ?.takeIf { it.isNotBlank() && it.all { ch -> ch.isDigit() } && it.toLongOrNull() != null }
+                    ?: return null
+                val floor = (parseReplyFloor(parsed.fragment) ?: segments.getOrNull(2)?.toIntOrNull())
+                    ?.takeIf { it > 0 }
+                ResolvedSiteLink.Topic(siteId = siteId, topicId = topicId, floor = floor)
+            }
+            "go" -> {
+                val node = segments.getOrNull(1)?.takeIf { it.isNotBlank() } ?: return null
+                ResolvedSiteLink.Board(siteId = siteId, boardId = node)
+            }
+            "member" -> {
+                val username = segments.getOrNull(1)?.takeIf { it.isNotBlank() } ?: return null
+                ResolvedSiteLink.Member(siteId = siteId, usernameOrId = username)
+            }
+            else -> null
+        }
+    }
+
+    // ---------------------------------------------------------------------
+    // Internal state helpers
+    // ---------------------------------------------------------------------
+
+    private suspend fun requireActionState(topicId: String): TopicActionState {
+        actionStates[topicId]?.takeIf { it.once.isNotBlank() }?.let { return it }
+        val page = perform { htmlService.fetchTopic(topicId, 1) }
+        if (page.isLoginRedirect()) {
+            throw ForumError.AuthRequired(siteId)
+        }
+        actionStates[topicId] = page.actionState
+        if (page.detail.authorName.isNotBlank()) {
+            opAuthors[topicId] = page.detail.authorName
+        }
+        rememberReplyIndex(topicId, page, page.detail.authorName)
+        val state = page.actionState
+        if (state.once.isBlank()) {
+            throw ForumError.AuthRequired(siteId)
+        }
+        return state
+    }
+
+    private fun rememberReplyIndex(topicId: String, page: TopicPage, opAuthorFallback: String) {
+        val index = replyIndexes.computeIfAbsent(topicId) { ReplyIndex() }
+        for (reply in page.replies) {
+            if (reply.authorName.isNotBlank()) {
+                index.authors[reply.floor] = reply.authorName
+            }
+            if (reply.id.isNotBlank()) {
+                index.floorsByPostId[reply.id] = reply.floor
+            }
+        }
+    }
+
+    private fun buildReplyContent(draft: ReplyDraft): String {
+        if (draft.content.trimStart().startsWith("@")) return draft.content
+        val index = replyIndexes[draft.topicId]
+        val floor = draft.replyToFloor
+            ?: draft.replyToPostId?.let { postId -> index?.floorsByPostId?.get(postId) }
+            ?: return draft.content
+        val author = index?.authors?.get(floor)?.takeIf { it.isNotBlank() }
+        val prefix = if (author != null) "@$author #$floor " else "#$floor "
+        return prefix + draft.content
+    }
+
+    private fun mergeActionState(
+        topicId: String,
+        page: TopicPage,
+        previous: TopicActionState?,
+    ) {
+        val incoming = page.actionState
+        val merged = if (previous == null) {
+            incoming
+        } else {
+            incoming.copy(
+                once = incoming.once,
+                tParam = incoming.tParam.ifBlank { previous.tParam },
+            )
+        }
+        actionStates[topicId] = merged
+    }
+
+    /**
+     * 登录页（如会话过期后跟随 302 到 `/signin`）也可能带有 `input[name=once]` 与 `h1`，
+     * 因此不能用 `once` 是否为空判断；这里以「既无作者/创建时间、也无回复与收藏操作链接，
+     * 且页面呈现登录表单特征」作为登录跳转特征，避免把登录表单的 `once` 写入话题缓存，
+     * 也避免把稀疏话题页误判为未登录。
+     */
+    private fun TopicPage.isLoginRedirect(): Boolean {
+        if (detail.problemTitle.isNotBlank() || detail.problemTips.isNotEmpty()) return false
+        if (detail.authorName.isNotBlank() || detail.createdTime.isNotBlank()) return false
+        if (replies.isNotEmpty()) return false
+        if (!actionState.starUrl.isNullOrBlank() || !actionState.unstarUrl.isNullOrBlank()) return false
+        val title = detail.title.lowercase(Locale.ROOT)
+        val content = detail.contentHtml.lowercase(Locale.ROOT)
+        return title.contains("sign in") ||
+            title.contains("log in") ||
+            title.contains("登录") ||
+            content.contains("/signin") ||
+            content.contains("/2fa")
+    }
+
+    private fun toFeedback(result: ThankResult, successMessage: String): ActionFeedback {
+        if (result.success) {
+            return ActionFeedback(success = true, message = successMessage)
+        }
+        val code = HTTP_CODE_REGEX.find(result.message)?.groupValues?.getOrNull(1)?.toIntOrNull()
+        if (code == 401 || code == 403) {
+            throw ForumError.AuthRequired(siteId)
+        }
+        return ActionFeedback(success = false, message = sanitizeServerMessage(result.message))
+    }
+
+    /**
+     * 只透出受控的服务端错误信息，禁止把原始 HTML / 响应体（可能含 `once` 等私有令牌）
+     * 带入公开的 [ActionFeedback] 模型。
+     */
+    private fun sanitizeServerMessage(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return ACTION_FAILED_MESSAGE
+        if (trimmed.startsWith("{")) {
+            val extracted = JSON_MESSAGE_REGEX.find(trimmed)?.groupValues?.getOrNull(1)?.trim()
+            return extracted?.takeIf { it.isNotEmpty() }?.take(MAX_SERVER_MESSAGE_LENGTH)
+                ?: ACTION_FAILED_MESSAGE
+        }
+        if (trimmed.any { it == '<' || it == '>' }) return ACTION_FAILED_MESSAGE
+        if (trimmed.contains("once=", ignoreCase = true)) return ACTION_FAILED_MESSAGE
+        return trimmed.take(MAX_SERVER_MESSAGE_LENGTH)
+    }
+
+    // ---------------------------------------------------------------------
+    // Mapping helpers
+    // ---------------------------------------------------------------------
+
+    private fun TopicReply.toPostItem(opAuthor: String): PostItem {
+        val name = authorName.ifBlank { UNKNOWN_USERNAME }
+        return PostItem(
+            id = id,
+            floor = floor,
+            author = AuthorSummary(
+                id = name,
+                username = name,
+                displayName = name,
+                avatarUrl = authorAvatar,
+            ),
+            createdLabel = time,
+            blocks = HtmlContentParser.parse(contentHtml, baseUrl),
+            isOp = authorName.isNotBlank() &&
+                opAuthor.isNotBlank() &&
+                authorName.equals(opAuthor, ignoreCase = true),
+            likeCount = thanksCount,
+            isLiked = isThanked,
+            reactions = if (thanksCount > 0 || isThanked) {
+                listOf(
+                    ReactionSummary(
+                        key = "thanks",
+                        label = "感谢",
+                        count = thanksCount,
+                        reactedByMe = isThanked,
+                    ),
+                )
+            } else {
+                emptyList()
+            },
+        )
+    }
+
+    private fun TopicSummary.toTopicCard(fallbackBoardId: String? = null): TopicCard {
+        val board = boardRef(nodeName, nodeTitle)
+            ?: fallbackBoardId?.takeIf { it.isNotBlank() }?.let { BoardRef(id = it, name = it) }
+        return TopicCard(
+            siteId = siteId,
+            id = id,
+            title = title,
+            author = authorFromName(authorName, authorAvatar),
+            board = board,
+            replyCount = replyCount,
+            lastActivityLabel = lastReplyTime,
+            lastReplyAuthor = lastReplyAuthor.takeIf { it.isNotBlank() },
+            webUrl = topicUrl.ifBlank { "$baseUrl/t/$id" },
+        )
+    }
+
+    private fun authorFromName(username: String, avatarUrl: String = ""): AuthorSummary {
+        val name = username.ifBlank { UNKNOWN_USERNAME }
+        return AuthorSummary(
+            id = name,
+            username = name,
+            displayName = name,
+            avatarUrl = avatarUrl,
+        )
+    }
+
+    private fun boardRef(nodeName: String, nodeTitle: String): BoardRef? {
+        if (nodeName.isBlank() && nodeTitle.isBlank()) return null
+        val id = nodeName.ifBlank { nodeTitle }
+        return BoardRef(id = id, name = nodeTitle.ifBlank { nodeName })
+    }
+
+    private fun pageFromCursor(cursor: PageCursor, capability: String): Int = when (cursor) {
+        PageCursor.Initial -> 1
+        is PageCursor.PageNumber -> cursor.page
+        else -> throw ForumError.UnsupportedCapability(siteId, capability)
+    }
+
+    private fun parseReplyFloor(fragment: String?): Int? {
+        if (fragment.isNullOrBlank()) return null
+        val match = REPLY_FRAGMENT_REGEX.matchEntire(fragment.trim()) ?: return null
+        return match.groupValues[1].toIntOrNull()
+    }
+
+    private fun normalizeSiteUrl(raw: String, fallback: String): String {
+        val trimmed = raw.trim()
+        return when {
+            trimmed.isEmpty() -> fallback
+            trimmed.startsWith("http://") || trimmed.startsWith("https://") -> trimmed
+            trimmed.startsWith("/") -> "$baseUrl$trimmed"
+            else -> "$baseUrl/$trimmed"
+        }
+    }
+
+    private fun formatJoined(epochSeconds: Long): String {
+        if (epochSeconds <= 0L) return ""
+        return runCatching {
+            java.time.Instant.ofEpochSecond(epochSeconds)
+                .atZone(java.time.ZoneId.systemDefault())
+                .toLocalDate()
+                .toString()
+        }.getOrDefault("")
+    }
+
+    private fun stripHtml(raw: String): String {
+        if (raw.isBlank()) return ""
+        return raw.replace(HTML_TAG_REGEX, " ")
+            .replace("&nbsp;", " ")
+            .replace("&amp;", "&")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&quot;", "\"")
+            .replace(WHITESPACE_REGEX, " ")
+            .trim()
+    }
+
+    private suspend fun <T> performWithOnceRetry(
+        topicId: String,
+        block: suspend (TopicActionState) -> T,
+    ): T {
+        var attempt = 0
+        while (true) {
+            val state = if (attempt == 0) {
+                requireActionState(topicId)
+            } else {
+                actionStates.remove(topicId)
+                requireActionState(topicId)
+            }
+            try {
+                return block(state)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: ForumError) {
+                throw e
+            } catch (e: OnceInvalidMessageException) {
+                if (attempt == 0) {
+                    attempt++
+                    continue
+                }
+                throw ForumError.NetworkFailure(siteId, e.message ?: ACTION_FAILED_MESSAGE, e)
+            } catch (e: IOException) {
+                if (attempt == 0 && isOnceRetryableIoFailure(e)) {
+                    attempt++
+                    continue
+                }
+                throw mapIoFailure(e)
+            } catch (e: Exception) {
+                throw ForumError.NetworkFailure(
+                    siteId,
+                    e.message ?: "请求失败",
+                    e,
+                )
+            }
+        }
+    }
+
+    private fun applyThankOutcome(
+        topicId: String,
+        outcome: ThankOutcome,
+        markThanked: Boolean,
+    ) {
+        val nextOnce = outcome.nextOnce?.takeIf { it.isNotBlank() }.orEmpty()
+        actionStates.computeIfPresent(topicId) { _, cached ->
+            cached.copy(
+                once = nextOnce,
+                isThanked = cached.isThanked || markThanked,
+            )
+        }
+    }
+
+    private fun isOnceRetryableIoFailure(e: IOException): Boolean {
+        if (e is V2exAuthRequiredException) return false
+        if (e !is HttpStatusException) return false
+        if (challengeDetector.isCloudflareChallenge(e.code, e.headers, e.body)) return false
+        return e.code == 403 || isOnceInvalidMessage(e.body)
+    }
+
+    private fun isOnceInvalidMessage(message: String): Boolean {
+        val trimmed = message.trim()
+        if (trimmed.isEmpty()) return false
+        if (trimmed.any { it == '<' || it == '>' }) return false
+        val lower = trimmed.lowercase(Locale.ROOT)
+        if (lower.contains("http 403") || lower.contains("http 401")) return true
+        if (trimmed.startsWith("{")) {
+            val extracted = JSON_MESSAGE_REGEX.find(trimmed)
+                ?.groupValues
+                ?.getOrNull(1)
+                ?.lowercase(Locale.ROOT)
+                ?: lower
+            if (extracted.contains("once") || ONCE_INVALID_MARKERS.any { extracted.contains(it) }) {
+                return true
+            }
+        }
+        return lower.contains("once") || ONCE_INVALID_MARKERS.any { lower.contains(it) }
+    }
+
+    private fun isSupportedLinkHost(host: String): Boolean =
+        SUPPORTED_LINK_HOSTS.any { domain -> host == domain || host.endsWith(".$domain") }
+
+    private suspend inline fun <T> perform(crossinline block: suspend () -> T): T {
+        try {
+            return block()
+        } catch (e: ForumError) {
+            throw e
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: IOException) {
+            throw mapIoFailure(e)
+        } catch (e: Exception) {
+            throw ForumError.NetworkFailure(
+                siteId,
+                e.message ?: "请求失败",
+                e,
+            )
+        }
+    }
+
+    private fun mapIoFailure(e: IOException): ForumError {
+        if (e is V2exAuthRequiredException) {
+            return ForumError.AuthRequired(siteId)
+        }
+        if (e is HttpStatusException) {
+            if (challengeDetector.isCloudflareChallenge(e.code, e.headers, e.body)) {
+                return ForumError.ChallengeRequired(
+                    siteId = siteId,
+                    challengeUrl = e.url,
+                    reason = "需要 Cloudflare 安全验证",
+                )
+            }
+            return when (e.code) {
+                401, 403 -> ForumError.AuthRequired(siteId)
+                404 -> ForumError.NotFound(siteId, e.url)
+                429 -> ForumError.RateLimited(siteId)
+                else -> ForumError.NetworkFailure(
+                    siteId,
+                    "网络请求失败: HTTP ${e.code}",
+                    e,
+                )
+            }
+        }
+        val message = e.message.orEmpty()
+        val code = HTTP_CODE_REGEX.find(message)?.groupValues?.getOrNull(1)?.toIntOrNull()
+        return when (code) {
+            401, 403 -> ForumError.AuthRequired(siteId)
+            404 -> ForumError.NotFound(siteId, message)
+            429 -> ForumError.RateLimited(siteId)
+            else -> ForumError.NetworkFailure(
+                siteId,
+                "网络请求失败: ${message.ifBlank { e.javaClass.simpleName }}",
+                e,
+            )
+        }
+    }
+
+    private class OnceInvalidMessageException(message: String) : Exception(message)
+
+    private companion object {
+        const val UNKNOWN_USERNAME = "unknown"
+        const val SEARCH_PAGE_SIZE = 10
+        const val ACTION_FAILED_MESSAGE = "操作失败"
+        const val MAX_SERVER_MESSAGE_LENGTH = 120
+
+        val SUPPORTED_LINK_HOSTS = setOf(
+            "v2ex.com",
+            "v2ex.co",
+        )
+        val HTTP_CODE_REGEX = Regex("HTTP\\s+(\\d{3})")
+        val REPLY_FRAGMENT_REGEX = Regex("reply(\\d+)")
+        val HTML_TAG_REGEX = Regex("<[^>]+>")
+        val WHITESPACE_REGEX = Regex("\\s+")
+        val JSON_MESSAGE_REGEX = Regex("\"message\"\\s*:\\s*\"([^\"]+)\"")
+        val ONCE_INVALID_MARKERS = listOf(
+            "invalid request",
+            "invalid once",
+            "bad once",
+            "once invalid",
+            "无效的请求",
+            "页面已过期",
+            "请刷新",
+        )
+    }
+}
+
+private class ReplyIndex {
+    val authors = ConcurrentHashMap<Int, String>()
+    val floorsByPostId = ConcurrentHashMap<String, Int>()
+}
+
+/**
+ * 按话题键有界缓存（默认最多 128 个话题，超出时按最旧插入顺序淘汰）。
+ */
+private class BoundedTopicCache<V>(private val maxEntries: Int = 128) {
+    private val entries = LinkedHashMap<String, V>()
+
+    operator fun get(key: String): V? = synchronized(this) { entries[key] }
+
+    operator fun set(key: String, value: V) {
+        synchronized(this) {
+            entries[key] = value
+            trim()
+        }
+    }
+
+    fun remove(key: String): V? = synchronized(this) { entries.remove(key) }
+
+    fun clear() {
+        synchronized(this) { entries.clear() }
+    }
+
+    fun computeIfAbsent(key: String, factory: () -> V): V = synchronized(this) {
+        entries[key] ?: factory().also { created ->
+            entries[key] = created
+            trim()
+        }
+    }
+
+    fun computeIfPresent(key: String, remapping: (String, V) -> V): V? = synchronized(this) {
+        val existing = entries[key] ?: return@synchronized null
+        val updated = remapping(key, existing)
+        entries[key] = updated
+        updated
+    }
+
+    private fun trim() {
+        while (entries.size > maxEntries) {
+            val iterator = entries.entries.iterator()
+            if (!iterator.hasNext()) break
+            iterator.next()
+            iterator.remove()
+        }
+    }
+}

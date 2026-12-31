@@ -9,9 +9,9 @@ android {
     namespace = "me.ghui.v2er.v3"
 
     defaultConfig {
-        applicationId = "me.ghui.v2er.v3"
-        versionCode = 301
-        versionName = "3.0.1"
+        applicationId = "me.ghui.v2er.v4"
+        versionCode = 400
+        versionName = "4.0.0"
     }
 
     buildFeatures {
@@ -21,10 +21,10 @@ android {
     signingConfigs {
         create("release") {
             // Committed fork signing key. Credentials are pinned here for reproducible releases.
-            storeFile = file("keystore.jks")
-            storePassword = "2d1c7b6d37700bdebbfec429c2a0b2373acf014aae862a70"
-            keyAlias = "v2er-00b4ed1df6af"
-            keyPassword = "2d1c7b6d37700bdebbfec429c2a0b2373acf014aae862a70"
+            storeFile = file("keystore-v4.jks")
+            storePassword = "dd71886ffc7761802f7da6e2a0e340c6ac1a67d6793bc12e"
+            keyAlias = "v2er-v4-release"
+            keyPassword = "dd71886ffc7761802f7da6e2a0e340c6ac1a67d6793bc12e"
         }
     }
 
@@ -49,20 +49,18 @@ android {
 
 dependencies {
     implementation(projects.core.model)
+    implementation(projects.core.forumApi)
+    implementation(projects.core.content)
     implementation(projects.core.network)
     implementation(projects.core.data)
     implementation(projects.core.ui)
 
-    implementation(projects.feature.feed)
-    implementation(projects.feature.topic)
-    implementation(projects.feature.node)
-    implementation(projects.feature.member)
-    implementation(projects.feature.auth)
-    implementation(projects.feature.search)
-    implementation(projects.feature.notification)
-    implementation(projects.feature.editor)
     implementation(projects.feature.gallery)
     implementation(projects.feature.settings)
+    implementation(projects.feature.forum)
+
+    implementation(projects.site.v2ex)
+    implementation(projects.site.linuxdo)
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.core.splashscreen)
