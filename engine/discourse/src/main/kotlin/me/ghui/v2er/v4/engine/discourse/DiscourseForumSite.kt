@@ -130,18 +130,6 @@ class DiscourseForumSite(
     private val baseUrl: String = config.normalizedBaseUrl
     private val siteId = config.siteId
 
-    private val authBaseHttpClient: OkHttpClient = baseOkHttpClient
-        ?: OkHttpClient.Builder()
-            .cookieJar(cookieStore.cookieJarFor(config.siteId))
-            .build()
-
-    val userApiKeyAuth: DiscourseUserApiKeyAuthService = DiscourseUserApiKeyAuthService(
-        siteId = config.siteId,
-        baseUrl = baseUrl,
-        http = http,
-        baseOkHttpClient = authBaseHttpClient,
-    )
-
     override val descriptor: SiteDescriptor = config.toSiteDescriptor()
 
     override val feed: FeedSource = DiscourseFeedSource()
@@ -868,7 +856,6 @@ class DiscourseForumSite(
         }
 
         override suspend fun logout() {
-            userApiKeyAuth.cancel()
             http.clearCsrfToken()
             cookieStore.clearSite(siteId)
             lastKnownUsername = null

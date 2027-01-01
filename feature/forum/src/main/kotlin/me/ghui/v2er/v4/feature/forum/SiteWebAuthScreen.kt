@@ -653,7 +653,6 @@ fun SiteWebAuthScreen(
     challengeRequestId: String? = null,
     onDone: () -> Unit,
     onCancel: () -> Unit,
-    onBrowserAuthClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     viewModel: SiteWebAuthViewModel = hiltViewModel(),
 ) {
@@ -781,14 +780,6 @@ fun SiteWebAuthScreen(
                     }
                 },
                 actions = {
-                    if (loginMode && onBrowserAuthClick != null) {
-                        TextButton(
-                            onClick = onBrowserAuthClick,
-                            enabled = !isCompleting,
-                        ) {
-                            Text("浏览器授权")
-                        }
-                    }
                     TextButton(
                         onClick = {
                             viewModel.complete(

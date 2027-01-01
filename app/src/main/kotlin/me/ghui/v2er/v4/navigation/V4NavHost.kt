@@ -1,8 +1,5 @@
 package me.ghui.v2er.v4.navigation
 
-import android.content.Context
-import android.content.Intent
-import android.net.Uri
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -17,10 +14,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
@@ -37,9 +31,6 @@ import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.toRoute
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import me.ghui.v2er.v3.core.model.AppSettings
 import me.ghui.v2er.v3.core.ui.browser.ExternalLinkOpener
 import me.ghui.v2er.v3.feature.gallery.GalleryScreen
@@ -49,7 +40,6 @@ import me.ghui.v2er.v3.feature.settings.NetworkSettingsScreen
 import me.ghui.v2er.v3.feature.settings.SettingsScreen
 import me.ghui.v2er.v3.feature.settings.SiteSettingsScreen
 import me.ghui.v2er.v3.feature.settings.WapBrowserScreen
-import me.ghui.v2er.v4.core.forum.ForumSite
 import me.ghui.v2er.v4.core.forum.SiteId
 import me.ghui.v2er.v4.core.forum.SiteRegistry
 import me.ghui.v2er.v4.core.network.ChallengeBridge
@@ -277,48 +267,6 @@ fun V4NavHost(
             composable<V4Route.WebAuth> { backStackEntry ->
                 val route = backStackEntry.toRoute<V4Route.WebAuth>()
                 val siteId = SiteId(route.siteId)
-                val site = siteRegistry.find(siteId)
-                val authScope = rememberCoroutineScope()
-                var authLaunching by remember { mutableStateOf(false) }
-                val browserAuthClick: (() -> Unit)? = if (
-                    site != null && DiscourseUserApiKeyAuthBridge.supports(site)
-                ) {
-                    {
-                        if (!authLaunching) {
-                            authLaunching = true
-                            authScope.launch {
-                                try {
-                                    val authRedirect = "v2er://${context.packageName}/auth/discourse" +
-                                        "?siteId=${Uri.encode(siteId.value)}"
-                                    val sessionGen = siteSessionGeneration?.currentSessionGen(siteId) ?: 0L
-                                    val authUrl = withContext(Dispatchers.Default) {
-                                        DiscourseUserApiKeyAuthBridge.buildAuthorizeUrl(
-                                            site = site,
-                                            siteId = siteId,
-                                            applicationName = resolveApplicationName(context),
-                                            authRedirect = authRedirect,
-                                            sessionGen = sessionGen,
-                                        )
-                                    }
-                                    if (!authUrl.isNullOrBlank()) {
-                                        val launched = runCatching {
-                                            context.startActivity(
-                                                Intent(Intent.ACTION_VIEW, Uri.parse(authUrl)),
-                                            )
-                                        }.isSuccess
-                                        if (!launched) {
-                                            openInBrowser(authUrl)
-                                        }
-                                    }
-                                } finally {
-                                    authLaunching = false
-                                }
-                            }
-                        }
-                    }
-                } else {
-                    null
-                }
                 SiteWebAuthScreen(
                     siteId = siteId,
                     url = route.url,
@@ -326,7 +274,6 @@ fun V4NavHost(
                     challengeRequestId = null,
                     onDone = onWebAuthExit,
                     onCancel = onWebAuthExit,
-                    onBrowserAuthClick = browserAuthClick,
                 )
             }
 
@@ -435,82 +382,5 @@ private class ScopedChallengeViewModelStoreOwner(
 
     fun clear() {
         viewModelStore.clear()
-    }
-}
-
-private fun resolveApplicationName(context: Context): String {
-    val label = runCatching {
-        context.applicationInfo.loadLabel(context.packageManager).toString()
-    }.getOrNull()
-    return label?.takeIf { it.isNotBlank() } ?: "v2er"
-}
-
-/**
- * `:app` 不直接依赖 `:engine:discourse`，通过反射桥接 Discourse 站点的 User API Key 授权能力。
- * 引擎侧相关类已标注 `@Serializable(with = ...)`，以复用 `app/proguard-rules.pro` 的 keep 规则。
- */
-object DiscourseUserApiKeyAuthBridge {
-
-    data class RedirectResult(
-        val success: Boolean,
-        val message: String,
-    )
-
-    fun supports(site: ForumSite?): Boolean = authService(site) != null
-
-    fun buildAuthorizeUrl(
-        site: ForumSite,
-        siteId: SiteId,
-        applicationName: String,
-        authRedirect: String,
-        sessionGen: Long,
-    ): String? = runCatching {
-        val service = authService(site) ?: return@runCatching null
-        val method = service.javaClass.getMethod(
-            "buildAuthorizeUrl",
-            String::class.java,
-            String::class.java,
-            String::class.java,
-            String::class.java,
-            Long::class.javaPrimitiveType!!,
-        )
-        method.invoke(
-            service,
-            siteId.value,
-            site.descriptor.baseUrl,
-            applicationName,
-            authRedirect,
-            sessionGen,
-        ) as? String
-    }.getOrNull()
-
-    fun handleAuthRedirect(
-        site: ForumSite,
-        redirectUrl: String,
-        sessionGen: Long,
-    ): RedirectResult {
-        return try {
-            val service = authService(site)
-                ?: return RedirectResult(false, "当前站点不支持浏览器授权")
-            val method = service.javaClass.getMethod(
-                "handleAuthRedirect",
-                String::class.java,
-                Long::class.javaPrimitiveType!!,
-            )
-            val result = method.invoke(service, redirectUrl, sessionGen)
-                ?: return RedirectResult(false, "授权回调处理失败")
-            val success = result.javaClass.getMethod("getSuccess").invoke(result) as? Boolean ?: false
-            val message = result.javaClass.getMethod("getMessage").invoke(result) as? String ?: ""
-            RedirectResult(success, message)
-        } catch (_: Throwable) {
-            RedirectResult(false, "授权回调处理失败")
-        }
-    }
-
-    private fun authService(site: ForumSite?): Any? {
-        if (site == null) return null
-        return runCatching {
-            site.javaClass.getMethod("getUserApiKeyAuth").invoke(site)
-        }.getOrNull()
     }
 }

@@ -40,7 +40,7 @@ private val FAQ_ITEMS = listOf(
     ),
     FaqItem(
         question = "如何登录多站点账号或完成 Cloudflare 安全验证？",
-        answer = "V2er v4 通过按站点隔离的网页登录页同步会话凭据；Linux.do 等 Discourse 站点还支持右上角「浏览器授权」完成一键登录。遇到 Cloudflare 安全验证时会自动弹出安全验证页，验证通过后自动重试原请求。",
+        answer = "V2er v4 通过按站点隔离的网页登录页同步会话凭据。遇到 Cloudflare 安全验证时会自动弹出安全验证页，验证通过后自动重试原请求。",
     ),
     FaqItem(
         question = "保存图片需要存储权限吗？",

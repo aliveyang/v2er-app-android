@@ -8,7 +8,6 @@ import me.ghui.v2er.v4.core.network.SiteCookieStore
 import me.ghui.v2er.v4.core.network.SiteHttpClientFactory
 import me.ghui.v2er.v4.core.network.SiteUserAgentProvider
 import me.ghui.v2er.v4.navigation.GallerySessionStore
-import me.ghui.v2er.v4.navigation.DiscourseUserApiKeyAuthBridge
 import me.ghui.v2er.v4.navigation.V4Route
 import me.ghui.v2er.v4.navigation.resolveV4IntentRoute
 import me.ghui.v2er.v4.navigation.resolveV4Route
@@ -162,26 +161,6 @@ class V4LinkRoutingTest {
             ),
         )
         assertNull(resolveV4IntentRoute(registry, "v2er://me.ghui.v2er.v4/auth/discourse"))
-    }
-
-    @Test
-    fun `reflection bridge builds authorize url for discourse site only`() {
-        val linuxDo = registry.find(SiteId.LINUX_DO)
-        val v2ex = registry.find(SiteId.V2EX)
-        assertNotNull(linuxDo)
-        assertTrue(DiscourseUserApiKeyAuthBridge.supports(linuxDo))
-        assertFalse(DiscourseUserApiKeyAuthBridge.supports(v2ex))
-
-        val authUrl = DiscourseUserApiKeyAuthBridge.buildAuthorizeUrl(
-            site = linuxDo!!,
-            siteId = SiteId.LINUX_DO,
-            applicationName = "V2er",
-            authRedirect = "v2er://me.ghui.v2er.v4/auth/discourse?siteId=${SiteId.LINUX_DO.value}",
-            sessionGen = 0L,
-        )
-        assertNotNull(authUrl)
-        assertTrue(authUrl!!.startsWith("https://linux.do/user-api-key/new?"))
-        assertTrue(authUrl.contains("scopes=one_time_password"))
     }
 
     @Test
