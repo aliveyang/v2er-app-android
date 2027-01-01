@@ -76,6 +76,8 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -141,13 +143,14 @@ fun ForumFeedScreen(
     val density = LocalDensity.current
     val hideThresholdPx = with(density) { 28.dp.toPx() }
     val showThresholdPx = with(density) { 12.dp.toPx() }
-    var headerHeightPx by remember { mutableFloatStateOf(0f) }
+    var headerHeightPx by rememberSaveable { mutableFloatStateOf(0f) }
     var headerOffsetPx by remember { mutableFloatStateOf(0f) }
     var snapJob by remember { mutableStateOf<Job?>(null) }
     var bottomBarVisible by remember { mutableStateOf(true) }
     var verticalScrollAccumulator by remember { mutableFloatStateOf(0f) }
     var scrollToTopSignal by remember { mutableIntStateOf(0) }
     var isCurrentListNearTop by remember { mutableStateOf(true) }
+    val paneStateHolder = rememberSaveableStateHolder()
 
     val allowChromeCollapse = when (state.selectedBottomTab) {
         HomeNavTab.PROFILE -> false
@@ -302,9 +305,16 @@ fun ForumFeedScreen(
         val navBarBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         val bottomContentInset = navBarBottomPadding + if (hasBottomBar) CompactBottomBarContentHeight + 12.dp else 10.dp
         val headerHeightDp = with(density) { headerHeightPx.toDp() }
-        val visibleHeaderHeightDp = with(density) {
-            val effectiveOffset = if (allowChromeCollapse) headerOffsetPx.coerceIn(-headerHeightPx, 0f) else 0f
-            (headerHeightPx + effectiveOffset).coerceAtLeast(0f).toDp()
+        // 延迟在 PullToRefresh Indicator 的 graphicsLayer 阶段读取 headerOffsetPx，避免滚动时触发首页整屏逐帧重组。
+        val indicatorOffsetPxProvider = remember(allowChromeCollapse) {
+            {
+                val effectiveOffset = if (allowChromeCollapse) {
+                    headerOffsetPx.coerceIn(-headerHeightPx, 0f)
+                } else {
+                    0f
+                }
+                (headerHeightPx + effectiveOffset).coerceAtLeast(0f)
+            }
         }
 
         Scaffold(
@@ -344,102 +354,107 @@ fun ForumFeedScreen(
                         .weight(1f)
                         .clipToBounds(),
                 ) {
-                    // 内容主区：顶部留出头部初始高度，底部边缘沉浸直达手势条下方
-                    when (state.selectedBottomTab) {
-                        HomeNavTab.FEED -> {
-                            FeedTabContent(
-                                state = state,
-                                scrollToTopSignal = scrollToTopSignal,
-                                topContentPadding = headerHeightDp,
-                                indicatorTopPadding = visibleHeaderHeightDp,
-                                bottomContentPadding = bottomContentInset,
-                                listScrollConnection = listChromeScrollConnection,
-                                headerHeightPx = headerHeightPx,
-                                onNearTopChanged = { isCurrentListNearTop = it },
-                                onRefresh = viewModel::refresh,
-                                onLoadMore = viewModel::loadMore,
-                                onTopicClick = { siteId, topicId ->
-                                    viewModel.markTopicRead(topicId)
-                                    onTopicClick(siteId, topicId)
-                                },
-                                onMemberClick = onMemberClick,
-                                onBoardClick = onBoardClick,
-                            )
-                        }
+                    // 内容主区：通过 SaveableStateProvider 保持底栏与频道切换时的各列表滚动位置
+                    paneStateHolder.SaveableStateProvider(
+                        key = "${state.activeSiteId?.value.orEmpty()}:${state.selectedBottomTab.name}",
+                    ) {
+                        when (state.selectedBottomTab) {
+                            HomeNavTab.FEED -> {
+                                FeedTabContent(
+                                    state = state,
+                                    paneStateHolder = paneStateHolder,
+                                    scrollToTopSignal = scrollToTopSignal,
+                                    topContentPadding = headerHeightDp,
+                                    indicatorOffsetPx = indicatorOffsetPxProvider,
+                                    bottomContentPadding = bottomContentInset,
+                                    listScrollConnection = listChromeScrollConnection,
+                                    headerHeightPx = headerHeightPx,
+                                    onNearTopChanged = { isCurrentListNearTop = it },
+                                    onRefresh = viewModel::refresh,
+                                    onLoadMore = viewModel::loadMore,
+                                    onTopicClick = { siteId, topicId ->
+                                        viewModel.markTopicRead(topicId)
+                                        onTopicClick(siteId, topicId)
+                                    },
+                                    onMemberClick = onMemberClick,
+                                    onBoardClick = onBoardClick,
+                                )
+                            }
 
-                        HomeNavTab.BOARDS -> {
-                            ForumBoardsPane(
-                                site = activeForumSite,
-                                challengeBridge = viewModel.activeChallengeBridge,
-                                scrollToTopSignal = scrollToTopSignal,
-                                topContentPadding = headerHeightDp,
-                                indicatorTopPadding = visibleHeaderHeightDp,
-                                bottomContentPadding = bottomContentInset,
-                                listScrollConnection = listChromeScrollConnection,
-                                headerHeightPx = headerHeightPx,
-                                onNearTopChanged = { isCurrentListNearTop = it },
-                                onBoardClick = { siteId, board ->
-                                    onBoardClick(siteId, board.id, board.name)
-                                },
-                            )
-                        }
+                            HomeNavTab.BOARDS -> {
+                                ForumBoardsPane(
+                                    site = activeForumSite,
+                                    challengeBridge = viewModel.activeChallengeBridge,
+                                    scrollToTopSignal = scrollToTopSignal,
+                                    topContentPadding = headerHeightDp,
+                                    indicatorOffsetPx = indicatorOffsetPxProvider,
+                                    bottomContentPadding = bottomContentInset,
+                                    listScrollConnection = listChromeScrollConnection,
+                                    headerHeightPx = headerHeightPx,
+                                    onNearTopChanged = { isCurrentListNearTop = it },
+                                    onBoardClick = { siteId, board ->
+                                        onBoardClick(siteId, board.id, board.name)
+                                    },
+                                )
+                            }
 
-                        HomeNavTab.NOTIFICATIONS -> {
-                            ForumNotificationsPane(
-                                site = activeForumSite,
-                                account = state.account,
-                                challengeBridge = viewModel.activeChallengeBridge,
-                                scrollToTopSignal = scrollToTopSignal,
-                                topContentPadding = headerHeightDp,
-                                indicatorTopPadding = visibleHeaderHeightDp,
-                                bottomContentPadding = bottomContentInset,
-                                listScrollConnection = listChromeScrollConnection,
-                                headerHeightPx = headerHeightPx,
-                                onNearTopChanged = { isCurrentListNearTop = it },
-                                onUnreadCountChanged = viewModel::updateUnreadCount,
-                                onOpenTopic = onTopicFloorClick,
-                                onOpenUrl = onOpenUrl,
-                                onLoginClick = onLoginClick,
-                            )
-                        }
+                            HomeNavTab.NOTIFICATIONS -> {
+                                ForumNotificationsPane(
+                                    site = activeForumSite,
+                                    account = state.account,
+                                    challengeBridge = viewModel.activeChallengeBridge,
+                                    scrollToTopSignal = scrollToTopSignal,
+                                    topContentPadding = headerHeightDp,
+                                    indicatorOffsetPx = indicatorOffsetPxProvider,
+                                    bottomContentPadding = bottomContentInset,
+                                    listScrollConnection = listChromeScrollConnection,
+                                    headerHeightPx = headerHeightPx,
+                                    onNearTopChanged = { isCurrentListNearTop = it },
+                                    onUnreadCountChanged = viewModel::updateUnreadCount,
+                                    onOpenTopic = onTopicFloorClick,
+                                    onOpenUrl = onOpenUrl,
+                                    onLoginClick = onLoginClick,
+                                )
+                            }
 
-                        HomeNavTab.BOOKMARKS -> {
-                            ForumBookmarksPane(
-                                site = activeForumSite,
-                                account = state.account,
-                                readTopicIds = state.readTopicIds,
-                                challengeBridge = viewModel.activeChallengeBridge,
-                                scrollToTopSignal = scrollToTopSignal,
-                                topContentPadding = headerHeightDp,
-                                indicatorTopPadding = visibleHeaderHeightDp,
-                                bottomContentPadding = bottomContentInset,
-                                listScrollConnection = listChromeScrollConnection,
-                                headerHeightPx = headerHeightPx,
-                                onNearTopChanged = { isCurrentListNearTop = it },
-                                onTopicClick = { siteId, topicId ->
-                                    viewModel.markTopicRead(topicId)
-                                    onTopicClick(siteId, topicId)
-                                },
-                                onAuthorClick = if (state.supportsMembers) onMemberClick else null,
-                                onBoardClick = onBoardClick,
-                                onLoginClick = onLoginClick,
-                            )
-                        }
+                            HomeNavTab.BOOKMARKS -> {
+                                ForumBookmarksPane(
+                                    site = activeForumSite,
+                                    account = state.account,
+                                    readTopicIds = state.readTopicIds,
+                                    challengeBridge = viewModel.activeChallengeBridge,
+                                    scrollToTopSignal = scrollToTopSignal,
+                                    topContentPadding = headerHeightDp,
+                                    indicatorOffsetPx = indicatorOffsetPxProvider,
+                                    bottomContentPadding = bottomContentInset,
+                                    listScrollConnection = listChromeScrollConnection,
+                                    headerHeightPx = headerHeightPx,
+                                    onNearTopChanged = { isCurrentListNearTop = it },
+                                    onTopicClick = { siteId, topicId ->
+                                        viewModel.markTopicRead(topicId)
+                                        onTopicClick(siteId, topicId)
+                                    },
+                                    onAuthorClick = if (state.supportsMembers) onMemberClick else null,
+                                    onBoardClick = onBoardClick,
+                                    onLoginClick = onLoginClick,
+                                )
+                            }
 
-                        HomeNavTab.PROFILE -> {
-                            ForumProfilePane(
-                                site = state.activeSite,
-                                account = state.account,
-                                supportsMembers = state.supportsMembers,
-                                isLoggingOut = state.isLoggingOut,
-                                topContentPadding = headerHeightDp,
-                                bottomContentPadding = bottomContentInset,
-                                onLoginClick = onLoginClick,
-                                onOpenMember = onMemberClick,
-                                onOpenSiteSettings = onSiteSettingsClick,
-                                onOpenSettings = onSettingsClick,
-                                onLogout = viewModel::logoutActiveSite,
-                            )
+                            HomeNavTab.PROFILE -> {
+                                ForumProfilePane(
+                                    site = state.activeSite,
+                                    account = state.account,
+                                    supportsMembers = state.supportsMembers,
+                                    isLoggingOut = state.isLoggingOut,
+                                    topContentPadding = headerHeightDp,
+                                    bottomContentPadding = bottomContentInset,
+                                    onLoginClick = onLoginClick,
+                                    onOpenMember = onMemberClick,
+                                    onOpenSiteSettings = onSiteSettingsClick,
+                                    onOpenSettings = onSettingsClick,
+                                    onLogout = viewModel::logoutActiveSite,
+                                )
+                            }
                         }
                     }
 
@@ -784,9 +799,10 @@ private fun CompactForumBottomBar(
 @Composable
 private fun FeedTabContent(
     state: ForumFeedViewModel.UiState,
+    paneStateHolder: androidx.compose.runtime.saveable.SaveableStateHolder,
     scrollToTopSignal: Int,
     topContentPadding: Dp,
-    indicatorTopPadding: Dp,
+    indicatorOffsetPx: () -> Float,
     bottomContentPadding: Dp,
     listScrollConnection: NestedScrollConnection,
     headerHeightPx: Float,
@@ -808,7 +824,7 @@ private fun FeedTabContent(
                 isRefreshing = state.isRefreshing,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .padding(top = indicatorTopPadding),
+                    .graphicsLayer { translationY = indicatorOffsetPx() },
             )
         },
         modifier = Modifier.fillMaxSize(),
@@ -834,7 +850,8 @@ private fun FeedTabContent(
                 )
             }
             else -> {
-                key(state.activeSiteId, state.selectedTabId) {
+                val feedListKey = "feed:${state.activeSiteId?.value.orEmpty()}:${state.selectedTabId}"
+                paneStateHolder.SaveableStateProvider(key = feedListKey) {
                     val listState = rememberLazyListState()
                     val topicsCount = state.topics.size
                     val nearTop by remember(listState, headerHeightPx) {
@@ -857,9 +874,13 @@ private fun FeedTabContent(
                             onLoadMore()
                         }
                     }
+                    var handledScrollToTop by remember { mutableIntStateOf(scrollToTopSignal) }
                     LaunchedEffect(scrollToTopSignal) {
-                        if (scrollToTopSignal > 0 && topicsCount > 0) {
+                        if (scrollToTopSignal > handledScrollToTop && topicsCount > 0) {
+                            handledScrollToTop = scrollToTopSignal
                             listState.animateScrollToItem(0)
+                        } else {
+                            handledScrollToTop = scrollToTopSignal
                         }
                     }
                     LazyColumn(

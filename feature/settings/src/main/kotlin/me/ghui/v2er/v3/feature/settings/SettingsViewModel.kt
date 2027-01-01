@@ -215,6 +215,10 @@ class SettingsViewModel @Inject constructor(
         if (sharedDir.exists()) {
             total += sharedDir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
         }
+        val snapshotDir = File(context.cacheDir, me.ghui.v2er.v4.core.data.cache.MultiSiteDiskSnapshotCache.SNAPSHOT_DIR)
+        if (snapshotDir.exists()) {
+            total += snapshotDir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+        }
         return total
     }
 }

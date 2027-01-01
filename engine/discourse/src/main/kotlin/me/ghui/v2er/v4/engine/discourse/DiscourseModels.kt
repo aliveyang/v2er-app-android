@@ -184,6 +184,7 @@ internal data class DiscourseTopicPayload(
     val bookmark_id: Long? = null,
     val bookmarks: List<DiscourseBookmarkDto> = emptyList(),
     val closed: Boolean? = null,
+    val archived: Boolean? = null,
     val details: DiscourseTopicDetailsDto? = null,
     val post_stream: DiscoursePostStreamDto = DiscoursePostStreamDto(),
 )
@@ -254,9 +255,23 @@ internal data class DiscourseMemberPayload(
 )
 
 @Serializable
+internal data class DiscourseUserSummaryDto(
+    val topic_count: Int? = null,
+    val post_count: Int? = null,
+    val likes_given: Int? = null,
+    val likes_received: Int? = null,
+)
+
+@Serializable
+internal data class DiscourseMemberSummaryPayload(
+    val user_summary: DiscourseUserSummaryDto? = null,
+)
+
+@Serializable
 internal data class DiscourseUserBookmarkDto(
     val id: Long? = null,
     val topic_id: Long? = null,
+    val slug: String? = null,
     val title: String? = null,
     val fancy_title: String? = null,
     val category_id: Int? = null,

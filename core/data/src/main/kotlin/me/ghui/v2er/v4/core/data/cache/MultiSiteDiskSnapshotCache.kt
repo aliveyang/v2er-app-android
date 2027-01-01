@@ -154,11 +154,13 @@ class MultiSiteDiskSnapshotCache(
             savedAtMs = savedAt,
             data = groups,
         ) ?: return
-        writeSnapshotBytes(
-            file = navigationFile(siteId),
-            bytes = encoded,
-            savedAtMs = savedAt,
-        )
+        siteMutex(siteId).withLock {
+            writeSnapshotBytes(
+                file = navigationFile(siteId),
+                bytes = encoded,
+                savedAtMs = savedAt,
+            )
+        }
     }
 
     suspend fun getTopic(
@@ -278,20 +280,29 @@ class MultiSiteDiskSnapshotCache(
                 return@withContext null
             }
         }
-        runCatching {
-            if (file.length() <= 0L) return@runCatching null
+        val decoded = runCatching {
+            if (file.length() <= 0L) {
+                runCatching { file.delete() }
+                return@runCatching null
+            }
             val envelope = BufferedInputStream(FileInputStream(file), IO_BUFFER_BYTES).use { stream ->
                 snapshotJson.decodeFromStream(
                     SnapshotEnvelope.serializer(dataSerializer),
                     stream,
                 )
             }
-            if (maxAgeMs > 0L && now - envelope.savedAtMs > maxAgeMs) {
+            // 防护系统墙钟大幅回拨导致过期缓存被长期误判为新鲜。
+            val clockSkewedBack = envelope.savedAtMs - now > CLOCK_SKEW_TOLERANCE_MS
+            if (clockSkewedBack || (maxAgeMs > 0L && now - envelope.savedAtMs > maxAgeMs)) {
                 null
             } else {
                 envelope.data
             }
-        }.getOrNull()
+        }
+        if (decoded.exceptionOrNull() is kotlinx.serialization.SerializationException) {
+            runCatching { file.delete() }
+        }
+        decoded.getOrNull()
     }
 
     private suspend fun <T> encodeSnapshotBytes(
@@ -416,8 +427,10 @@ class MultiSiteDiskSnapshotCache(
 
     private fun safeSegment(raw: String): String = raw.replace(SAFE_SEGMENT_REGEX, "_")
 
-    private fun fileSafeKey(raw: String): String =
-        "${safeSegment(raw)}_${Integer.toHexString(raw.hashCode())}"
+    private fun fileSafeKey(raw: String): String {
+        val prefix = safeSegment(raw).take(MAX_FILE_KEY_PREFIX_LENGTH)
+        return "${prefix}_${sha256Prefix16(raw)}"
+    }
 
     private fun sha256Prefix16(raw: String): String {
         val digest = MessageDigest.getInstance("SHA-256").digest(raw.toByteArray(Charsets.UTF_8))
@@ -443,6 +456,8 @@ class MultiSiteDiskSnapshotCache(
         const val NAVIGATION_DISK_MAX_AGE_MS = 24L * 60 * 60 * 1000L
 
         private const val HASH_MARKER = "__h_"
+        private const val MAX_FILE_KEY_PREFIX_LENGTH = 64
+        private const val CLOCK_SKEW_TOLERANCE_MS = 5L * 60 * 1000L
         private const val IO_BUFFER_BYTES = 16 * 1024
         private const val DEFAULT_ENCODE_BUFFER_BYTES = 4 * 1024
         private const val MTIME_FAST_PATH_TOLERANCE_MS = 2_000L

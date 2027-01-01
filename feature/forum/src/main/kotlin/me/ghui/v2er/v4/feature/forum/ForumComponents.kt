@@ -18,7 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -326,7 +326,7 @@ internal fun ForumBoardGroupsContent(
         contentPadding = contentPadding,
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        items(groups, key = { it.title }) { group ->
+        itemsIndexed(groups, key = { index, group -> "${group.title}-$index" }) { _, group ->
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     text = group.title,
@@ -458,6 +458,8 @@ internal fun ForumLoadMoreFooter(
     hasMore: Boolean,
     onLoadMore: () -> Unit,
     modifier: Modifier = Modifier,
+    errorMessage: String? = null,
+    onRetry: (() -> Unit)? = null,
     loadMoreLabel: String = "加载更多",
     noMoreText: String = "已经到底了",
 ) {
@@ -465,9 +467,11 @@ internal fun ForumLoadMoreFooter(
         isLoading = isLoading,
         hasMore = hasMore,
         modifier = modifier,
+        errorMessage = errorMessage,
         noMoreText = noMoreText,
         loadMoreLabel = loadMoreLabel,
         onLoadMore = onLoadMore,
+        onRetry = onRetry ?: onLoadMore,
     )
 }
 

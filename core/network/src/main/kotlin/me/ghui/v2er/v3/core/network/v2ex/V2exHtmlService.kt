@@ -91,67 +91,92 @@ class V2exHtmlService(
     // --- Topic Reads & Writes ---
 
     suspend fun fetchTopic(topicId: String, page: Int = 1): TopicPage {
-        val url = "$baseUrl/t/$topicId".toHttpUrl().newBuilder()
+        val safeTopicId = requireValidPathSegment(topicId, "topicId")
+        val url = "$baseUrl/t".toHttpUrl().newBuilder()
+            .addPathSegment(safeTopicId)
             .addQueryParameter("p", page.coerceAtLeast(1).toString())
             .build()
         val (html, _) = getHtml(url.toString())
-        return parseHtml { TopicParser.parseTopicPage(html, fallbackTopicId = topicId, requestedPage = page) }
+        return parseHtml { TopicParser.parseTopicPage(html, fallbackTopicId = safeTopicId, requestedPage = page) }
     }
 
     suspend fun fetchTopicDom(topicId: String, page: Int = 1): ParsedTopicDom {
-        val url = "$baseUrl/t/$topicId".toHttpUrl().newBuilder()
+        val safeTopicId = requireValidPathSegment(topicId, "topicId")
+        val url = "$baseUrl/t".toHttpUrl().newBuilder()
+            .addPathSegment(safeTopicId)
             .addQueryParameter("p", page.coerceAtLeast(1).toString())
             .build()
         val (html, _) = getHtml(url.toString())
-        return parseHtml { TopicParser.parseTopicDom(html, fallbackTopicId = topicId, requestedPage = page) }
+        return parseHtml { TopicParser.parseTopicDom(html, fallbackTopicId = safeTopicId, requestedPage = page) }
     }
 
     suspend fun replyTopic(topicId: String, content: String, once: String): TopicPage {
+        val safeTopicId = requireValidPathSegment(topicId, "topicId")
+        val topicUrl = "$baseUrl/t".toHttpUrl().newBuilder()
+            .addPathSegment(safeTopicId)
+            .build()
+            .toString()
         val form = FormBody.Builder()
             .add("content", content)
             .add("once", once)
             .build()
         val (html, _) = postForm(
-            url = "$baseUrl/t/$topicId",
+            url = topicUrl,
             form = form,
-            referer = "$baseUrl/t/$topicId",
+            referer = topicUrl,
             origin = baseUrl,
         )
-        return parseHtml { TopicParser.parseTopicPage(html, fallbackTopicId = topicId) }
+        return parseHtml { TopicParser.parseTopicPage(html, fallbackTopicId = safeTopicId) }
     }
 
     suspend fun starTopic(topicId: String, once: String): TopicPage {
-        val url = "$baseUrl/favorite/topic/$topicId".toHttpUrl().newBuilder()
+        val safeTopicId = requireValidPathSegment(topicId, "topicId")
+        val url = "$baseUrl/favorite/topic".toHttpUrl().newBuilder()
+            .addPathSegment(safeTopicId)
             .addQueryParameter("once", once)
             .build()
-        val (html, _) = getHtml(url.toString(), referer = "$baseUrl/t/$topicId")
-        return parseHtml { TopicParser.parseTopicPage(html, fallbackTopicId = topicId) }
+        val referer = "$baseUrl/t".toHttpUrl().newBuilder().addPathSegment(safeTopicId).build().toString()
+        val (html, _) = getHtml(url.toString(), referer = referer)
+        return parseHtml { TopicParser.parseTopicPage(html, fallbackTopicId = safeTopicId) }
     }
 
     suspend fun unstarTopic(topicId: String, once: String): TopicPage {
-        val url = "$baseUrl/unfavorite/topic/$topicId".toHttpUrl().newBuilder()
+        val safeTopicId = requireValidPathSegment(topicId, "topicId")
+        val url = "$baseUrl/unfavorite/topic".toHttpUrl().newBuilder()
+            .addPathSegment(safeTopicId)
             .addQueryParameter("once", once)
             .build()
-        val (html, _) = getHtml(url.toString(), referer = "$baseUrl/t/$topicId")
-        return parseHtml { TopicParser.parseTopicPage(html, fallbackTopicId = topicId) }
+        val referer = "$baseUrl/t".toHttpUrl().newBuilder().addPathSegment(safeTopicId).build().toString()
+        val (html, _) = getHtml(url.toString(), referer = referer)
+        return parseHtml { TopicParser.parseTopicPage(html, fallbackTopicId = safeTopicId) }
     }
 
     /**
      * Chained V2EX thank flow: `POST /thank/topic/{id}?once=` followed by `POST /ajax/money`.
      */
-    suspend fun thankTopicOutcome(topicId: String, once: String): ThankOutcome =
-        thankOutcome(path = "/thank/topic/$topicId", referer = "$baseUrl/t/$topicId", once = once)
+    suspend fun thankTopicOutcome(topicId: String, once: String): ThankOutcome {
+        val safeTopicId = requireValidPathSegment(topicId, "topicId")
+        val thankUrl = "$baseUrl/thank/topic".toHttpUrl().newBuilder()
+            .addPathSegment(safeTopicId)
+            .addQueryParameter("once", once)
+            .build()
+        val referer = "$baseUrl/t".toHttpUrl().newBuilder().addPathSegment(safeTopicId).build().toString()
+        return thankOutcome(thankUrl = thankUrl, referer = referer)
+    }
 
     /**
      * Chained V2EX thank flow: `POST /thank/reply/{id}?once=` followed by `POST /ajax/money`.
      */
-    suspend fun thankReplyOutcome(replyId: String, once: String): ThankOutcome =
-        thankOutcome(path = "/thank/reply/$replyId", referer = V2exConstants.TINY_REFERER, once = once)
-
-    private suspend fun thankOutcome(path: String, referer: String, once: String): ThankOutcome {
-        val thankUrl = "$baseUrl$path".toHttpUrl().newBuilder()
+    suspend fun thankReplyOutcome(replyId: String, once: String): ThankOutcome {
+        val safeReplyId = requireValidPathSegment(replyId, "replyId")
+        val thankUrl = "$baseUrl/thank/reply".toHttpUrl().newBuilder()
+            .addPathSegment(safeReplyId)
             .addQueryParameter("once", once)
             .build()
+        return thankOutcome(thankUrl = thankUrl, referer = "$baseUrl/t")
+    }
+
+    private suspend fun thankOutcome(thankUrl: okhttp3.HttpUrl, referer: String): ThankOutcome {
         val thankReq = Request.Builder()
             .url(thankUrl)
             .post(ByteArray(0).toRequestBody(null))
@@ -208,7 +233,7 @@ class V2exHtmlService(
         val url = "$baseUrl/notifications".toHttpUrl().newBuilder()
             .addQueryParameter("p", page.coerceAtLeast(1).toString())
             .build()
-        val (html, _) = getHtml(url.toString(), desktopUa = true)
+        val (html, _) = getHtml(url.toString())
         return parseHtml { NotificationParser.parseNotificationPage(html, page = page) }
     }
 
@@ -302,10 +327,20 @@ class V2exHtmlService(
             .lowercase(Locale.ROOT)
         if (!contentType.contains("text/html")) return false
         val lowerBody = response.body.lowercase(Locale.ROOT)
+        // 如果页面已包含正常话题/回复/信息流容器，不应因正文引用了 `action="/signin"` 代码片段而误判为登录页。
+        if (NORMAL_CONTENT_MARKERS.any { lowerBody.contains(it) }) return false
         return LOGIN_FORM_MARKERS.any { lowerBody.contains(it) }
     }
 
     private companion object {
+        val NORMAL_CONTENT_MARKERS = listOf(
+            "class=\"topic_content\"",
+            "class='topic_content'",
+            "class=\"reply_content\"",
+            "class='reply_content'",
+            "class=\"cell item\"",
+            "class='cell item'",
+        )
         val LOGIN_FORM_MARKERS = listOf(
             "action=\"/signin\"",
             "action='/signin'",

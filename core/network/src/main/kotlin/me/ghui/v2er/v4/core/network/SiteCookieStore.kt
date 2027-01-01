@@ -29,6 +29,11 @@ interface SiteWebViewBridge {
     fun flush()
 
     /**
+     * Waits for queued [setCookie] calls to finish executing before callers load a WebView URL.
+     */
+    fun awaitPendingWrites(timeoutMs: Long = 1_500L) {}
+
+    /**
      * Optional structured cookie view exposing real Domain/Path/Secure/HttpOnly/Expires attributes.
      * Implementations that cannot provide attributes return an empty list so callers fall back to
      * [getCookie].
@@ -88,6 +93,10 @@ class AndroidSiteWebViewBridge internal constructor(
 
     override fun flush() {
         scheduleDebouncedFlush()
+    }
+
+    override fun awaitPendingWrites(timeoutMs: Long) {
+        runWithTimeout(timeoutMs) { Unit }
     }
 
     private fun scheduleDebouncedFlush() {
@@ -244,6 +253,7 @@ class SiteCookieStore(
 
     private val pendingPersistSnapshots = ConcurrentHashMap<String, List<String>>()
     private val pendingPersistFutures = ConcurrentHashMap<String, ScheduledFuture<*>>()
+    private val pendingPersistRetries = ConcurrentHashMap<String, Int>()
     private val persistExecutor: ScheduledExecutorService by lazy {
         Executors.newSingleThreadScheduledExecutor { runnable ->
             Thread(runnable, "v4-cookie-persist").apply { isDaemon = true }
@@ -431,7 +441,31 @@ class SiteCookieStore(
             val pending = pendingPersistSnapshots.remove(siteId.value) ?: return
             val hydrated = hydratedSitesSet.contains(siteId.value)
             if (hydrated) {
-                persistIfChanged(siteId, pending)
+                val persisted = persistIfChanged(siteId, pending)
+                if (persisted) {
+                    pendingPersistRetries.remove(siteId.value)
+                } else {
+                    val attempt = (pendingPersistRetries[siteId.value] ?: 0) + 1
+                    if (attempt <= MAX_PERSIST_RETRIES &&
+                        pendingPersistSnapshots[siteId.value] == null
+                    ) {
+                        pendingPersistRetries[siteId.value] = attempt
+                        pendingPersistSnapshots[siteId.value] = pending
+                        val retryDelayMs = PERSIST_RETRY_BASE_DELAY_MS * attempt
+                        val future = runCatching {
+                            persistExecutor.schedule(
+                                { flushPersistence(siteId) },
+                                retryDelayMs,
+                                TimeUnit.MILLISECONDS,
+                            )
+                        }.getOrNull()
+                        if (future != null) {
+                            pendingPersistFutures[siteId.value] = future
+                        }
+                    } else {
+                        pendingPersistRetries.remove(siteId.value)
+                    }
+                }
             }
         }
     }
@@ -541,6 +575,7 @@ class SiteCookieStore(
             runCatching { webViewBridge.setCookie(httpUrl.toString(), cookie.toString()) }
         }
         runCatching { webViewBridge.flush() }
+        runCatching { webViewBridge.awaitPendingWrites() }
     }
 
     /**
@@ -549,6 +584,7 @@ class SiteCookieStore(
     fun clearSite(siteId: SiteId) {
         pendingPersistFutures.remove(siteId.value)?.cancel(false)
         pendingPersistSnapshots.remove(siteId.value)
+        pendingPersistRetries.remove(siteId.value)
 
         val cleared = synchronized(lock) {
             val removed = siteCookies.remove(siteId.value)?.values?.toList().orEmpty()
@@ -564,6 +600,7 @@ class SiteCookieStore(
         synchronized(persistenceLock) {
             pendingPersistFutures.remove(siteId.value)?.cancel(false)
             pendingPersistSnapshots.remove(siteId.value)
+            pendingPersistRetries.remove(siteId.value)
             runCatching { persistence.clear(siteId) }
             synchronized(lock) {
                 clearGenerations[siteId.value] = (clearGenerations[siteId.value] ?: 0L) + 1L
@@ -1058,17 +1095,19 @@ class SiteCookieStore(
             .sorted()
             .toList()
 
-    private fun persistIfChanged(siteId: SiteId, snapshot: List<String>) {
+    private fun persistIfChanged(siteId: SiteId, snapshot: List<String>): Boolean {
         val changed = synchronized(lock) {
             lastPersistedSnapshots[siteId.value] != snapshot
         }
-        if (!changed) return
+        if (!changed) return true
         val result = runCatching { persistence.save(siteId, snapshot) }
         if (result.isSuccess) {
             synchronized(lock) {
                 lastPersistedSnapshots[siteId.value] = snapshot
             }
+            return true
         }
+        return result.exceptionOrNull() !is EncryptedStorageUnavailableException
     }
 
     private fun extractRawCookieName(raw: String): String {
@@ -1138,6 +1177,8 @@ class SiteCookieStore(
         const val CF_CLEARANCE_COOKIE = "cf_clearance"
         const val EPOCH_EXPIRES = "Thu, 01 Jan 1970 00:00:00 GMT"
         const val DEFAULT_PERSIST_DEBOUNCE_MS = 300L
+        private const val MAX_PERSIST_RETRIES = 3
+        private const val PERSIST_RETRY_BASE_DELAY_MS = 1_200L
 
         private const val HOST_ONLY_PREFIX = "@host="
         private const val HOST_ONLY_TAB = '\t'

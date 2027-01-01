@@ -41,6 +41,7 @@ class DiscourseUserApiKeyAuthServiceTest {
 
     private data class ServiceFixture(
         val service: DiscourseUserApiKeyAuthService,
+        val http: DiscourseHttpClient,
         val cookieJar: RecordingCookieJar,
         val baseUrl: String,
     )
@@ -67,7 +68,7 @@ class DiscourseUserApiKeyAuthServiceTest {
             baseOkHttpClient = client,
             clock = clock,
         )
-        return ServiceFixture(service = service, cookieJar = cookieJar, baseUrl = baseUrl)
+        return ServiceFixture(service = service, http = http, cookieJar = cookieJar, baseUrl = baseUrl)
     }
 
     @Test
@@ -432,6 +433,76 @@ class DiscourseUserApiKeyAuthServiceTest {
             val result = fixture.service.handleAuthRedirect(callbackUrl, currentSessionGen = 0L)
             assertFalse(result.success)
             assertEquals(0, server.requestCount)
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun otp302RedirectToLogin_isRejected() {
+        val server = MockWebServer()
+        server.start()
+        try {
+            val fixture = newFixture(server)
+            val authUrl = fixture.service.buildAuthorizeUrl(
+                siteId = siteId,
+                baseUrl = server.url("/").toString().trimEnd('/'),
+                applicationName = "V2er",
+                authRedirect = "v2er://me.ghui.v2er.v4/auth/discourse?siteId=${siteId.value}",
+                sessionGen = 0L,
+            )
+            val params = parseQuery(authUrl)
+            val callbackUrl = buildCallbackUrl(
+                publicKeyPem = params.getValue("public_key"),
+                nonce = params.getValue("nonce"),
+                apiKey = "test-api-key",
+                oneTimePassword = "abcdef0123456789",
+                extraQuery = "siteId=${siteId.value}",
+            )
+
+            server.enqueue(MockResponse().setResponseCode(200).setBody("""{"csrf":"anon-csrf"}"""))
+            server.enqueue(MockResponse().setResponseCode(302).setHeader("Location", "/login"))
+            server.enqueue(MockResponse().setResponseCode(200).setBody("{}"))
+
+            val result = fixture.service.handleAuthRedirect(callbackUrl, currentSessionGen = 0L)
+            assertFalse(result.success)
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun otp303SeeOther_succeedsAndClearsAnonymousCsrf() = kotlinx.coroutines.test.runTest {
+        val server = MockWebServer()
+        server.start()
+        try {
+            val fixture = newFixture(server)
+            val authUrl = fixture.service.buildAuthorizeUrl(
+                siteId = siteId,
+                baseUrl = server.url("/").toString().trimEnd('/'),
+                applicationName = "V2er",
+                authRedirect = "v2er://me.ghui.v2er.v4/auth/discourse?siteId=${siteId.value}",
+                sessionGen = 0L,
+            )
+            val params = parseQuery(authUrl)
+            val callbackUrl = buildCallbackUrl(
+                publicKeyPem = params.getValue("public_key"),
+                nonce = params.getValue("nonce"),
+                apiKey = "test-api-key",
+                oneTimePassword = "abcdef0123456789",
+                extraQuery = "siteId=${siteId.value}",
+            )
+
+            server.enqueue(MockResponse().setResponseCode(200).setBody("""{"csrf":"anon-csrf"}"""))
+            server.enqueue(MockResponse().setResponseCode(303).setHeader("Location", "/"))
+            server.enqueue(MockResponse().setResponseCode(200).setBody("{}"))
+
+            val result = fixture.service.handleAuthRedirect(callbackUrl, currentSessionGen = 0L)
+            assertTrue(result.success)
+
+            // 验证登录后已清除匿名 CSRF，后续请求会重新拉取登录后 CSRF。
+            server.enqueue(MockResponse().setResponseCode(200).setBody("""{"csrf":"authed-csrf"}"""))
+            assertEquals("authed-csrf", fixture.http.ensureCsrfToken(forceRefresh = false))
         } finally {
             server.shutdown()
         }

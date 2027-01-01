@@ -40,7 +40,11 @@ object FeedParser {
             val rawTime = cell.selectFirst("span.small.fade:last-child")?.ownText()
                 ?: cell.selectFirst("span.topic_info span")?.ownText()
                 ?: ""
-            val time = rawTime.substringBefore('•').trim()
+            val time = rawTime
+                .trimStart { it == '•' || it == '·' || it.isWhitespace() }
+                .substringBefore('•')
+                .substringBefore('·')
+                .trim()
 
             val lastReplyAuthor = cell.select("span.small.fade strong a[href^=/member/]")
                 .lastOrNull()

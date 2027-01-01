@@ -29,7 +29,11 @@ object SensitiveLogRedactor {
     )
 
     private val authHeaderRegex = Regex(
-        pattern = "(?i)(^|\\n)(Authorization\\s*:\\s*)(Bearer|Client-ID|Basic)?\\s*([^\\r\\n]+)",
+        pattern = "(?i)(^|\\n)((?:Proxy-)?Authorization\\s*:\\s*)(Bearer|Client-ID|Basic)?\\s*([^\\r\\n]+)",
+    )
+
+    private val apiKeyHeaderRegex = Regex(
+        pattern = "(?i)(^|\\n)((?:User-Api-Key|Api-Key|X-Api-Key|X-CSRF-Token)\\s*:\\s*)([^\\r\\n]+)",
     )
 
     private val cookieHeaderRegex = Regex(
@@ -53,6 +57,7 @@ object SensitiveLogRedactor {
             val scheme = m.groupValues[3]
             if (scheme.isNotEmpty()) "$prefix$header$scheme <REDACTED>" else "$prefix$header<REDACTED>"
         }
+        out = apiKeyHeaderRegex.replace(out, "$1$2<REDACTED>")
         out = cookieHeaderRegex.replace(out, "$1$2<REDACTED>")
         out = bearerInlineRegex.replace(out, "$1<REDACTED>")
         out = queryOrFormRegex.replace(out, "$1=<REDACTED>")

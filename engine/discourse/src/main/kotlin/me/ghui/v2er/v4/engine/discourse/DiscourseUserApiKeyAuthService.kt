@@ -194,23 +194,38 @@ class DiscourseUserApiKeyAuthService(
                 return DiscourseUserApiKeyAuthResult(false, "无法获取 CSRF 令牌")
             }
 
-            val responseCode = try {
+            val otpResponse = try {
                 postOneTimePassword(oneTimePassword, csrfToken)
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
                 return DiscourseUserApiKeyAuthResult(false, "一次性登录请求失败")
             }
-            if (responseCode !in OTP_SUCCESS_CODES) {
-                return DiscourseUserApiKeyAuthResult(false, "一次性登录失败（HTTP $responseCode）")
+            if (isCloudflareChallenge(otpResponse)) {
+                return DiscourseUserApiKeyAuthResult(false, "需要 Cloudflare 安全验证")
             }
+            if (otpResponse.code !in OTP_SUCCESS_CODES) {
+                return DiscourseUserApiKeyAuthResult(false, "一次性登录失败（HTTP ${otpResponse.code}）")
+            }
+            if (otpResponse.code in 300..303 && isLoginRedirectLocation(otpResponse.location)) {
+                return DiscourseUserApiKeyAuthResult(false, "一次性登录已失效，请重新授权")
+            }
+            // 建立新登录态后清除登录前缓存的匿名 CSRF，避免后续首次写操作携带旧匿名令牌触发 403。
+            http.clearCsrfToken()
             return DiscourseUserApiKeyAuthResult(true, "登录成功")
         } finally {
             apiKeyToRevoke?.let { revokeApiKeyQuietly(it) }
         }
     }
 
-    private fun postOneTimePassword(oneTimePassword: String, csrfToken: String): Int {
+    private data class OtpHttpResponse(
+        val code: Int,
+        val location: String?,
+        val headers: Map<String, String>,
+        val body: String,
+    )
+
+    private fun postOneTimePassword(oneTimePassword: String, csrfToken: String): OtpHttpResponse {
         val request = Request.Builder()
             .url("$baseUrl/session/otp/$oneTimePassword")
             .post(EMPTY_JSON_BODY.toRequestBody(JSON_MEDIA_TYPE))
@@ -219,7 +234,35 @@ class DiscourseUserApiKeyAuthService(
             .header("Discourse-Present", "true")
             .header("X-CSRF-Token", csrfToken)
             .build()
-        return otpClient.newCall(request).execute().use { response -> response.code }
+        return otpClient.newCall(request).execute().use { response ->
+            val headers = response.headers.toMultimap()
+                .mapValues { (_, values) -> values.firstOrNull().orEmpty() }
+            OtpHttpResponse(
+                code = response.code,
+                location = response.header("Location"),
+                headers = headers,
+                body = response.body?.string().orEmpty(),
+            )
+        }
+    }
+
+    private fun isCloudflareChallenge(response: OtpHttpResponse): Boolean {
+        val mitigated = response.headers.entries
+            .firstOrNull { it.key.equals("cf-mitigated", ignoreCase = true) }
+            ?.value
+            .orEmpty()
+        if (mitigated.contains("challenge", ignoreCase = true)) return true
+        val lowerBody = response.body.lowercase(java.util.Locale.ROOT)
+        return lowerBody.contains("cf-challenge") ||
+            lowerBody.contains("just a moment...") ||
+            lowerBody.contains("/cdn-cgi/challenge-platform")
+    }
+
+    private fun isLoginRedirectLocation(location: String?): Boolean {
+        val raw = location?.trim().orEmpty()
+        if (raw.isEmpty()) return false
+        val path = raw.substringBefore('?').substringBefore('#').trimEnd('/').lowercase(java.util.Locale.ROOT)
+        return path == "/login" || path.endsWith("/login") || path == "/session/new" || path.endsWith("/session/new")
     }
 
     private fun revokeApiKeyQuietly(apiKey: String) {
@@ -284,8 +327,12 @@ class DiscourseUserApiKeyAuthService(
     private fun urlEncode(value: String): String =
         URLEncoder.encode(value, Charsets.UTF_8.name())
 
-    private fun urlDecode(value: String): String =
-        runCatching { URLDecoder.decode(value, Charsets.UTF_8.name()) }.getOrDefault(value)
+    private fun urlDecode(value: String): String {
+        // 保留未转义的 Base64 '+' 号，避免 URLDecoder 将 '+' 误转为空格导致 RSA 密文解密失败。
+        val preservedPlus = value.replace("+", "%2B")
+        return runCatching { URLDecoder.decode(preservedPlus, Charsets.UTF_8.name()) }
+            .getOrDefault(value)
+    }
 
     companion object {
         const val TTL_MS: Long = 5 * 60_000L
@@ -297,7 +344,7 @@ class DiscourseUserApiKeyAuthService(
         private const val CLIENT_ID_BYTES = 16
         private const val EMPTY_JSON_BODY = "{}"
         private val OTP_REGEX = Regex("^[0-9a-fA-F]+$")
-        private val OTP_SUCCESS_CODES = 200..302
+        private val OTP_SUCCESS_CODES = 200..303
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
     }
 }

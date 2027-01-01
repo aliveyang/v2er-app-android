@@ -2,6 +2,13 @@
 
 All notable changes to V2er Android app will be documented in this file.
 
+## v4.0.0 (Build 400)
+1. Architecture: Multi-site forum framework (`me.ghui.v2er.v4`, `minSdk = 34`, `targetSdk = 36`) supporting both **V2EX** and **Linux.do (Discourse)** under a protocol-agnostic `:core:forum-api` contract, `:engine:discourse` reusable engine, and independent `:site:*` adapters.
+2. Native Content Rendering: Replaced topic WebView with pure Compose `ContentBlock` rendering (`:core:content`) featuring single-pass HTML parsing, code copy, collapsible blocks, link cards, tables with bounded rows/columns, and safe URL filtering.
+3. Multi-Site Isolation & Security: Per-site isolated encrypted cookie persistence (fail-closed Keystore guard with retry), dual-generation session/clearance anti-resurrection, per-site proxy/DoH/mirror overrides, WebView challenge bridge, Discourse User API Key browser authorization, and hardened deep-link/browser scheme validation.
+4. Performance & UX: Multi-site SWR memory + disk snapshot caching, traffic gating and in-flight deduplication, high screen-ratio reading typography, zero-recomposition collapsing home header, and preserved scroll positions across bottom tabs, channels, and sites.
+5. Hardening & Fixes: Fixed V2EX path-segment validation, `once` write serialization and verification, SoV2ex numeric JSON decoding and error isolation, Discourse OTP/CSRF/timezone/member-summary edge cases, and global vs per-site network settings isolation.
+
 ## v3.0.1 (Build 301)
 1. Fix: Render small emoji images in topics and replies at their natural size instead of upscaling them to full-width boxes, and support inline emoji mixing with surrounding text.
 2. Improvement: Optimize UX, caching, rich-text rendering, and async concurrency across v3 screens.

@@ -39,20 +39,8 @@ private val FAQ_ITEMS = listOf(
         answer = "可以在「设置 -> 通用网络出口」中配置全局 HTTP / SOCKS5 代理（支持 IPv6）或 HTTPS DoH，也可以在对应站点的「站点配置」中启用独立网络覆盖。V2EX 还可在 V2EX 站点配置中单独设置 HTTPS 镜像源。保存后会自动刷新对应站点的连接池与缓存。",
     ),
     FaqItem(
-        question = "两步验证（2FA）如何快速输入？",
-        answer = "在两步验证页面输入框为空时，点击底部按钮可直接拉起 Google Authenticator。复制 6 位验证码返回 V2er 时会自动检测剪贴板并填充。",
-    ),
-    FaqItem(
-        question = "发帖或回复上传图片失败怎么办？",
-        answer = "图片通过 Imgur 匿名接口上传，单张图片大小需不超过 10MB。若默认通道触发限流，请稍后重试。",
-        linkLabel = "注册 Imgur 应用",
-        linkUrl = "https://api.imgur.com/oauth2/addclient",
-    ),
-    FaqItem(
-        question = "V2EX API v2 Token 是干什么用的？",
-        answer = "在「设置 -> 站点配置 -> V2EX」中填写 Personal Access Token 后，部分只读接口会优先通过官方 API v2 JSON 通道拉取；如果 Token 失效或遇到限流，会自动回退至 HTML 解析通道，不影响正常使用。",
-        linkLabel = "前往 V2EX Token 设置页",
-        linkUrl = "https://www.v2ex.com/settings/tokens",
+        question = "如何登录多站点账号或完成 Cloudflare 安全验证？",
+        answer = "V2er v4 通过按站点隔离的网页登录页同步会话凭据；Linux.do 等 Discourse 站点还支持右上角「浏览器授权」完成一键登录。遇到 Cloudflare 安全验证时会自动弹出安全验证页，验证通过后自动重试原请求。",
     ),
     FaqItem(
         question = "保存图片需要存储权限吗？",

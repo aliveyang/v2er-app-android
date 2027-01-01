@@ -483,7 +483,7 @@ class HtmlContentParserTest {
     }
 
     @Test
-    fun `allowed link schemes and relative urls are preserved`() {
+    fun `allowed link schemes and relative urls are preserved while v2er internal scheme is blocked`() {
         val html = """
             <p><a href="mailto:user@example.com">mail</a></p>
             <p><a href="v2er://topic/1">deep</a></p>
@@ -498,7 +498,6 @@ class HtmlContentParserTest {
         assertEquals(
             listOf(
                 "mailto:user@example.com",
-                "v2er://topic/1",
                 "https://example.com/a",
                 "https://v2ex.com/t/2",
             ),

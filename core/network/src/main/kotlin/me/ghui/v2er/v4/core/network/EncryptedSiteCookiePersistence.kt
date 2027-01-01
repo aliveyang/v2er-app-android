@@ -351,6 +351,7 @@ internal class SiteCryptoGuard(
     var requiresReauth: Boolean = false
         private set
 
+    @Volatile
     var onRequiresReauthChanged: ((Boolean) -> Unit)? = null
 
     fun encrypt(plaintext: String): String {

@@ -35,7 +35,6 @@
 -keep class me.ghui.v2er.v4.core.forum.InlineSpan** { *; }
 
 # Navigation Compose Type-Safe routes
--keep class me.ghui.v2er.v3.navigation.V2erRoute** { *; }
 -keep class me.ghui.v2er.v4.navigation.V4Route** { *; }
 
 # Discourse 引擎反射桥（:app 通过反射调用用户 API Key 授权与读取站点字段）

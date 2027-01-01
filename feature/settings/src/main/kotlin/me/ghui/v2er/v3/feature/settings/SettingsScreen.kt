@@ -189,7 +189,7 @@ fun SettingsScreen(
 
             item {
                 SettingsClickRow(
-                    title = "清理图片缓存",
+                    title = "清理图片与离线缓存",
                     subtitle = if (uiState.isClearingCache) {
                         "正在清理..."
                     } else {

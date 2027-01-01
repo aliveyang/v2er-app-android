@@ -2,7 +2,7 @@ name: CI
 
 on:
   pull_request:
-    branches: [main, v3]
+    branches: [main, v3, v4]
   workflow_dispatch:
 
 permissions:
@@ -30,7 +30,7 @@ jobs:
       run: chmod +x gradlew
       
     - name: Run unit tests
-      run: ./gradlew :core:model:test testDebugUnitTest --stacktrace
+      run: ./gradlew :core:forum-api:test :core:model:test testDebugUnitTest --stacktrace
 
     - name: Generate test report
       uses: dorny/test-reporter@v2
@@ -54,11 +54,12 @@ jobs:
         echo "## Test Results Summary :test_tube:" >> $GITHUB_STEP_SUMMARY
         echo "" >> $GITHUB_STEP_SUMMARY
         
-        # Count test results
-        if [ -d "app/build/test-results/" ]; then
-          TOTAL=$(find app/build/test-results/ -name "TEST-*.xml" -exec grep -h "tests=" {} \; | sed 's/.*tests="\([0-9]*\)".*/\1/' | awk '{sum+=$1} END {print sum}')
-          FAILURES=$(find app/build/test-results/ -name "TEST-*.xml" -exec grep -h "failures=" {} \; | sed 's/.*failures="\([0-9]*\)".*/\1/' | awk '{sum+=$1} END {print sum}')
-          ERRORS=$(find app/build/test-results/ -name "TEST-*.xml" -exec grep -h "errors=" {} \; | sed 's/.*errors="\([0-9]*\)".*/\1/' | awk '{sum+=$1} END {print sum}')
+        # Count test results across all modules
+        XML_COUNT=$(find . -path "*/build/test-results/test*/TEST-*.xml" | wc -l)
+        if [ "$XML_COUNT" -gt 0 ]; then
+          TOTAL=$(find . -path "*/build/test-results/test*/TEST-*.xml" -exec grep -h "tests=" {} \; | sed 's/.*tests="\([0-9]*\)".*/\1/' | awk '{sum+=$1} END {print sum}')
+          FAILURES=$(find . -path "*/build/test-results/test*/TEST-*.xml" -exec grep -h "failures=" {} \; | sed 's/.*failures="\([0-9]*\)".*/\1/' | awk '{sum+=$1} END {print sum}')
+          ERRORS=$(find . -path "*/build/test-results/test*/TEST-*.xml" -exec grep -h "errors=" {} \; | sed 's/.*errors="\([0-9]*\)".*/\1/' | awk '{sum+=$1} END {print sum}')
           
           echo "- Total tests: ${TOTAL:-0}" >> $GITHUB_STEP_SUMMARY
           echo "- Failures: ${FAILURES:-0}" >> $GITHUB_STEP_SUMMARY

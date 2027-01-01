@@ -50,7 +50,7 @@ object HtmlContentParser {
     private const val MAX_DEPTH = 64
     private const val MAX_INLINE_IMAGE_DIMENSION = 48
 
-    private val LINK_ALLOWED_SCHEMES = setOf("http", "https", "mailto", "v2er")
+    private val LINK_ALLOWED_SCHEMES = setOf("http", "https", "mailto")
     private val RESOURCE_ALLOWED_SCHEMES = setOf("http", "https")
 
     private data class TextStyle(

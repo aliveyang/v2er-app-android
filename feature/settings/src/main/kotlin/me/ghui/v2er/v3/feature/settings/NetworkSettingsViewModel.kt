@@ -116,15 +116,14 @@ class NetworkSettingsViewModel @Inject constructor(
     }
 
     fun resetToDefault() {
+        // 仅重置本页管理的全局代理与 DoH 字段，保留已迁移至分站配置的 mirrorOrigin / v2exApiV2Token。
         _uiState.update {
             it.copy(
                 proxyEnabled = false,
                 proxyType = ProxyType.HTTP,
                 proxyHost = "",
                 proxyPortText = "",
-                mirrorOrigin = "",
                 dohUrl = "",
-                v2exApiV2Token = "",
                 proxyHostError = null,
                 proxyPortError = null,
                 mirrorOriginError = null,
@@ -148,16 +147,14 @@ class NetworkSettingsViewModel @Inject constructor(
         } else {
             null
         }
-        val mirrorOriginError = validateMirrorOrigin(state.mirrorOrigin)
         val dohUrlError = validateDohUrl(state.dohUrl)
-        val tokenError = validateApiV2Token(state.v2exApiV2Token)
 
         val validated = state.copy(
             proxyHostError = proxyHostError,
             proxyPortError = proxyPortError,
-            mirrorOriginError = mirrorOriginError,
+            mirrorOriginError = null,
             dohUrlError = dohUrlError,
-            tokenError = tokenError,
+            tokenError = null,
         )
         _uiState.value = validated
         if (validated.hasErrors) return
@@ -167,7 +164,7 @@ class NetworkSettingsViewModel @Inject constructor(
         val newConfig = NetworkExitConfig(
             proxyEnabled = state.proxyEnabled,
             proxyType = state.proxyType,
-            proxyHost = if (state.proxyEnabled) normalizedHost else normalizedHost,
+            proxyHost = normalizedHost,
             proxyPort = if (state.proxyEnabled) parsedPort else parsedPort.coerceIn(0, 65535),
             mirrorOrigin = state.mirrorOrigin.trim().trimEnd('/'),
             dohUrl = state.dohUrl.trim(),

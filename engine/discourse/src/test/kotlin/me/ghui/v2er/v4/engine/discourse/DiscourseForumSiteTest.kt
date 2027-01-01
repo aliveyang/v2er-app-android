@@ -148,7 +148,10 @@ class DiscourseForumSiteTest {
             assertEquals(3, card.replyCount)
             assertEquals(88, card.viewCount)
             assertEquals(9, card.likeCount)
-            assertEquals("2025-01-02 05:06", card.lastActivityLabel)
+            val expectedLocalTime = java.time.format.DateTimeFormatter
+                .ofPattern("yyyy-MM-dd HH:mm", java.util.Locale.ROOT)
+                .format(java.time.Instant.parse("2025-01-02T05:06:07.000Z").atZone(java.time.ZoneId.systemDefault()))
+            assertEquals(expectedLocalTime, card.lastActivityLabel)
             assertEquals("bob", card.lastReplyAuthor)
             assertEquals("A short excerpt", card.excerpt)
             assertEquals("$baseUrl/t/hello-discourse/100", card.webUrl)
@@ -1289,7 +1292,7 @@ class DiscourseForumSiteTest {
 
             server.enqueue(jsonResponse("""{"action":"enqueued","pending_count":1}"""))
             val pending = site.topic.reply(ReplyDraft(topicId = "42", content = "pending"))
-            assertEquals("pending_42", pending.id)
+            assertTrue(pending.id.startsWith("pending_42_"))
             assertTrue(pending.floor > 0)
             assertTrue(pending.id.isNotBlank())
         } finally {

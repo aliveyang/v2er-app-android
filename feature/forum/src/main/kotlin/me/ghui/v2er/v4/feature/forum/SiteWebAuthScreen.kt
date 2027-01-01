@@ -1,6 +1,7 @@
 package me.ghui.v2er.v4.feature.forum
 
 import android.annotation.SuppressLint
+import android.net.Uri
 import android.os.Message
 import android.view.ViewGroup
 import android.webkit.CookieManager
@@ -13,6 +14,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
@@ -667,6 +669,8 @@ fun SiteWebAuthScreen(
                                 isUserGesture: Boolean,
                                 resultMsg: Message?,
                             ): Boolean {
+                                // 拒绝非用户手势触发的自动弹窗，防止恶意页面静默伪造登录窗口钓鱼。
+                                if (!isUserGesture) return false
                                 val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
                                 closePopup()
                                 val child = WebView(context).apply {
@@ -767,10 +771,25 @@ fun SiteWebAuthScreen(
                             topBar = {
                                 TopAppBar(
                                     title = {
-                                        Text(
-                                            text = "安全验证 / 授权窗口",
-                                            style = MaterialTheme.typography.titleSmall,
-                                        )
+                                        val popupHost = remember(popupUrl) {
+                                            popupUrl?.let { raw ->
+                                                runCatching { Uri.parse(raw).host }.getOrNull()
+                                            }?.takeIf { it.isNotBlank() }
+                                        }
+                                        Column {
+                                            Text(
+                                                text = "安全验证 / 授权窗口",
+                                                style = MaterialTheme.typography.titleSmall,
+                                            )
+                                            if (popupHost != null) {
+                                                Text(
+                                                    text = popupHost,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                )
+                                            }
+                                        }
                                     },
                                     navigationIcon = {
                                         IconButton(onClick = { closePopup() }) {

@@ -36,6 +36,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -145,7 +146,15 @@ fun WapBrowserScreen(
                                 text = { Text("在外部浏览器中打开") },
                                 onClick = {
                                     menuExpanded = false
-                                    val externalIntent = Intent(Intent.ACTION_VIEW, Uri.parse(currentUrl))
+                                    val parsed = runCatching { Uri.parse(currentUrl) }.getOrNull()
+                                    val scheme = parsed?.scheme?.lowercase().orEmpty()
+                                    if (parsed == null || (scheme != "http" && scheme != "https")) {
+                                        coroutineScope.launch {
+                                            snackbarHostState.showSnackbar("不支持打开该类型链接")
+                                        }
+                                        return@DropdownMenuItem
+                                    }
+                                    val externalIntent = Intent(Intent.ACTION_VIEW, parsed)
                                     runCatching { context.startActivity(externalIntent) }
                                         .onFailure {
                                             coroutineScope.launch {
@@ -162,6 +171,8 @@ fun WapBrowserScreen(
     ) { innerPadding ->
         val isDarkTheme = me.ghui.v2er.v3.core.ui.theme.LocalV2erDarkTheme.current
         var pageError by remember { mutableStateOf<String?>(null) }
+        var webViewInstanceKey by remember { mutableIntStateOf(0) }
+        var renderProcessCrashed by remember { mutableStateOf(false) }
 
         Column(
             modifier = Modifier
@@ -176,11 +187,12 @@ fun WapBrowserScreen(
             }
 
             androidx.compose.foundation.layout.Box(modifier = Modifier.fillMaxSize()) {
-                AndroidView(
-                    modifier = Modifier.fillMaxSize(),
-                    factory = { ctx ->
-                        WebView(ctx).apply {
-                            webViewRef = this
+                key(webViewInstanceKey) {
+                    AndroidView(
+                        modifier = Modifier.fillMaxSize(),
+                        factory = { ctx ->
+                            WebView(ctx).apply {
+                                webViewRef = this
                             val cookieManager = CookieManager.getInstance()
                             cookieManager.setAcceptCookie(true)
                             cookieManager.setAcceptThirdPartyCookies(this, true)
@@ -263,22 +275,52 @@ fun WapBrowserScreen(
                                             ?: "网页加载失败，请检查网络连接"
                                     }
                                 }
+
+                                override fun onRenderProcessGone(
+                                    view: WebView?,
+                                    detail: android.webkit.RenderProcessGoneDetail?,
+                                ): Boolean {
+                                    view?.let { crashed ->
+                                        runCatching {
+                                            (crashed.parent as? android.view.ViewGroup)?.removeView(crashed)
+                                            crashed.destroy()
+                                        }
+                                    }
+                                    if (webViewRef === view) {
+                                        webViewRef = null
+                                    }
+                                    renderProcessCrashed = true
+                                    pageError = "浏览器渲染进程已重启，请点击重试"
+                                    return true
+                                }
                             }
 
-                            loadUrl(url)
+                            val targetUrl = currentUrl.ifBlank { url }
+                            val initialScheme = runCatching { Uri.parse(targetUrl).scheme?.lowercase() }.getOrNull()
+                            if (initialScheme == "http" || initialScheme == "https") {
+                                loadUrl(targetUrl)
+                            } else {
+                                pageError = "不支持在内置浏览器中打开该链接协议"
+                            }
                         }
                     },
                     update = { webView ->
                         webView.settings.isAlgorithmicDarkeningAllowed = isDarkTheme
                     },
                 )
+                }
 
                 if (pageError != null) {
                     me.ghui.v2er.v3.core.ui.component.ErrorState(
                         message = pageError.orEmpty(),
                         onRetry = {
                             pageError = null
-                            webViewRef?.reload()
+                            if (renderProcessCrashed || webViewRef == null) {
+                                renderProcessCrashed = false
+                                webViewInstanceKey++
+                            } else {
+                                webViewRef?.reload()
+                            }
                         },
                     )
                 }

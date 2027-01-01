@@ -52,6 +52,9 @@ class SiteNetworkConfigSnapshotProvider @Inject constructor(
                     global to storedSites
                 }.collectLatest { (global, storedSites) ->
                     globalSnapshot.set(global)
+                    val activeKeys = storedSites.keys.mapTo(HashSet()) { it.value }
+                    siteSnapshots.keys.retainAll(activeKeys)
+                    savedSiteKeys.retainAll(activeKeys)
                     storedSites.forEach { (siteId, config) ->
                         siteSnapshots[siteId.value] = config
                         savedSiteKeys.add(siteId.value)

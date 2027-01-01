@@ -739,6 +739,86 @@ class V2exForumSiteTest {
         }
     }
 
+    @Test
+    fun search_decodesNumericJsonIdAndNode_andIsolatesThirdPartyErrors() = runTest {
+        val server = MockWebServer()
+        server.start()
+        try {
+            val gate = me.ghui.v2er.v4.core.network.SiteTrafficGate()
+            val site = newSite(server, trafficGate = gate)
+            server.enqueue(
+                jsonResponse(
+                    """
+                    {
+                      "total": 1,
+                      "hits": [
+                        {
+                          "_source": {
+                            "id": 987654,
+                            "title": "Numeric SoV2ex",
+                            "content": "body",
+                            "node": 300,
+                            "replies": 2,
+                            "created": "2025-01-02T03:04:05Z",
+                            "member": "bob"
+                          }
+                        }
+                      ]
+                    }
+                    """.trimIndent(),
+                ),
+            )
+            val result = site.search.search(SearchQuery(keyword = "num"), PageCursor.Initial)
+            val card = result.items.single()
+            assertEquals("987654", card.id)
+            assertNull(card.board)
+
+            // 第三方 SoV2ex 返回 429 时不得把整个 V2EX 站点锁进冷却。
+            server.enqueue(MockResponse().setResponseCode(429).setBody("too many requests"))
+            val failure = runCatching {
+                site.search.search(SearchQuery(keyword = "rate"), PageCursor.Initial)
+            }.exceptionOrNull()
+            assertTrue(failure is ForumError.NetworkFailure)
+            assertEquals(0L, gate.remainingCooldownSeconds(SiteId.V2EX))
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun topic_containingSigninSnippetInBodyIsNotRejectedAsLogin_andRejectsTraversalId() = runTest {
+        val server = MockWebServer()
+        server.start()
+        try {
+            val site = newSite(server)
+            server.enqueue(
+                htmlResponse(
+                    topicHtml(
+                        topicId = "555",
+                        replies = listOf(
+                            ReplyFixture(
+                                id = "901",
+                                floor = 1,
+                                author = "bob",
+                                contentHtml = "<pre>&lt;form action=\"/signin\"&gt;&lt;/form&gt;</pre><p>action=\"/signin\"</p>",
+                            ),
+                        ),
+                    ),
+                ),
+            )
+            val page = site.topic.getTopicDetail("555")
+            assertEquals("555", page.detail.id)
+
+            val traversalError = runCatching {
+                site.topic.getTopicDetail("../unfavorite/topic/1")
+            }.exceptionOrNull()
+            assertTrue(traversalError is ForumError.NetworkFailure)
+            assertEquals(1, server.requestCount)
+        } finally {
+            server.shutdown()
+        }
+    }
+
     // ---------------------------------------------------------------------
     // Member & notifications
     // ---------------------------------------------------------------------

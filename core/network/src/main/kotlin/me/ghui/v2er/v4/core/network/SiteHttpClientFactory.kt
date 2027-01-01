@@ -421,10 +421,15 @@ class SiteHttpClientFactory internal constructor(
         val endpoint = url.toHttpUrlOrNull() ?: return null
         if (!endpoint.isHttps) return null
 
-        val bootstrapAddresses: List<InetAddress> = try {
-            Dns.SYSTEM.lookup(endpoint.host)
-        } catch (_: UnknownHostException) {
-            return null
+        val bootstrapAddresses: List<InetAddress> = if (config.hasValidProxy) {
+            // 配置代理时尽量尝试系统解析作为 bootstrap 加速，解析失败时不直接放弃，交给代理通道连接 DoH。
+            runCatching { Dns.SYSTEM.lookup(endpoint.host) }.getOrDefault(emptyList())
+        } else {
+            try {
+                Dns.SYSTEM.lookup(endpoint.host)
+            } catch (_: UnknownHostException) {
+                return null
+            }
         }
 
         val lock = siteDohLocks.computeIfAbsent(siteId.value) { Any() }
@@ -446,12 +451,14 @@ class SiteHttpClientFactory internal constructor(
                 .readTimeout(5, TimeUnit.SECONDS)
                 .callTimeout(8, TimeUnit.SECONDS)
                 .build()
-            val resolver = DnsOverHttps.Builder()
+            val resolverBuilder = DnsOverHttps.Builder()
                 .client(bootstrap)
                 .url(endpoint)
-                .bootstrapDnsHosts(bootstrapAddresses)
                 .includeIPv6(true)
-                .build()
+            if (bootstrapAddresses.isNotEmpty()) {
+                resolverBuilder.bootstrapDnsHosts(bootstrapAddresses)
+            }
+            val resolver = resolverBuilder.build()
             val next = DohHolder(
                 dohUrl = url,
                 proxyEnabled = config.proxyEnabled,
@@ -521,6 +528,11 @@ class SiteHttpClientFactory internal constructor(
         }.apply {
             level = HttpLoggingInterceptor.Level.HEADERS
             redactHeader("Authorization")
+            redactHeader("Proxy-Authorization")
+            redactHeader("User-Api-Key")
+            redactHeader("Api-Key")
+            redactHeader("X-Api-Key")
+            redactHeader("X-CSRF-Token")
             redactHeader("Cookie")
             redactHeader("Set-Cookie")
         }

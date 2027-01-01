@@ -442,9 +442,14 @@ private fun CodeBlockView(block: ContentBlock.CodeBlock) {
     }
 
     val codeStyle = remember(typography.bodySmall) {
+        val baseLineHeight = typography.bodySmall.lineHeight
         typography.bodySmall.copy(
             fontFamily = FontFamily.Monospace,
-            lineHeight = (typography.bodySmall.lineHeight.value * 1.06f).sp,
+            lineHeight = if (baseLineHeight.isSp) {
+                (baseLineHeight.value * 1.06f).sp
+            } else {
+                baseLineHeight
+            },
         )
     }
 
@@ -569,7 +574,9 @@ private fun CollapsibleBlock(
     val colors = MaterialTheme.colorScheme
     val typography = MaterialTheme.typography
     val shape = RoundedCornerShape(CONTENT_BLOCK_RADIUS)
-    var expanded by rememberSaveable { mutableStateOf(block.initiallyExpanded) }
+    var expanded by rememberSaveable(block.summary, block.initiallyExpanded) {
+        mutableStateOf(block.initiallyExpanded)
+    }
     val arrowRotation by animateFloatAsState(
         targetValue = if (expanded) 180f else 0f,
         label = "collapsible_arrow",
@@ -627,17 +634,21 @@ private fun CollapsibleBlock(
 private fun TableBlock(block: ContentBlock.Table) {
     val colors = MaterialTheme.colorScheme
     val typography = MaterialTheme.typography
-    val columnCount = maxOf(
+    val rawColumnCount = maxOf(
         block.headers.size,
         block.rows.maxOfOrNull { it.size } ?: 0,
     )
-    if (columnCount == 0) return
+    if (rawColumnCount == 0) return
+    val columnCount = rawColumnCount.coerceAtMost(MAX_TABLE_COLUMNS)
+    val visibleRows = remember(block.rows) { block.rows.take(MAX_TABLE_ROWS) }
+    val truncatedRowCount = (block.rows.size - visibleRows.size).coerceAtLeast(0)
+    val truncatedColumnCount = (rawColumnCount - columnCount).coerceAtLeast(0)
 
-    val columnWidths = remember(block) {
+    val columnWidths = remember(block, columnCount, visibleRows) {
         (0 until columnCount).map { column ->
             val maxLength = maxOf(
                 block.headers.getOrNull(column)?.length ?: 0,
-                block.rows.maxOfOrNull { it.getOrNull(column)?.length ?: 0 } ?: 0,
+                visibleRows.maxOfOrNull { it.getOrNull(column)?.length ?: 0 } ?: 0,
             )
             (maxLength.coerceIn(4, 24) * 10 + 24).dp
         }
@@ -673,7 +684,7 @@ private fun TableBlock(block: ContentBlock.Table) {
                     }
                 }
             }
-            block.rows.forEachIndexed { rowIndex, row ->
+            visibleRows.forEachIndexed { rowIndex, row ->
                 if (block.headers.isNotEmpty() || rowIndex > 0) {
                     HorizontalDivider(
                         modifier = Modifier.width(totalWidth),
@@ -694,9 +705,30 @@ private fun TableBlock(block: ContentBlock.Table) {
                     }
                 }
             }
+            if (truncatedRowCount > 0 || truncatedColumnCount > 0) {
+                HorizontalDivider(
+                    modifier = Modifier.width(totalWidth),
+                    thickness = 0.5.dp,
+                    color = colors.outlineVariant.copy(alpha = 0.6f),
+                )
+                val note = buildString {
+                    append("表格过大，已省略")
+                    if (truncatedRowCount > 0) append(" $truncatedRowCount 行")
+                    if (truncatedColumnCount > 0) append(" $truncatedColumnCount 列")
+                }
+                Text(
+                    text = note,
+                    style = typography.labelSmall,
+                    color = colors.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                )
+            }
         }
     }
 }
+
+private const val MAX_TABLE_ROWS = 100
+private const val MAX_TABLE_COLUMNS = 20
 
 @Composable
 private fun LinkCardBlock(

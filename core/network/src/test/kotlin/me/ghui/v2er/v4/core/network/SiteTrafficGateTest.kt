@@ -2,6 +2,7 @@ package me.ghui.v2er.v4.core.network
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -230,5 +231,51 @@ class SiteTrafficGateTest {
         }
         assertEquals("ok", retried)
         assertEquals(2, calls.get())
+    }
+
+    @Test
+    fun parseRetryAfterSeconds_convertsUnixEpochRateLimitResetToDeltaSeconds() {
+        val nowMs = 1_735_700_000_000L
+        val resetEpochSeconds = (nowMs / 1_000L) + 7L
+        val parsed = SiteTrafficGate.parseRetryAfterSeconds(
+            headers = mapOf("X-RateLimit-Reset" to resetEpochSeconds.toString()),
+            nowMs = nowMs,
+        )
+        assertEquals(7L, parsed)
+    }
+
+    @Test
+    fun withWriteAction_leaderTimeoutDoesNotTriggerFollowerDuplicateSubmit() = runTest {
+        val gate = SiteTrafficGate(clock = { 0L })
+        val calls = AtomicInteger(0)
+        val leaderEntered = kotlinx.coroutines.CompletableDeferred<Unit>()
+
+        val leader = async {
+            runCatching {
+                gate.withWriteAction(SiteId.V2EX, "reply:timeout") {
+                    calls.incrementAndGet()
+                    leaderEntered.complete(Unit)
+                    kotlinx.coroutines.withTimeout(10L) {
+                        kotlinx.coroutines.delay(1_000L)
+                    }
+                    "never"
+                }
+            }
+        }
+        leaderEntered.await()
+        val follower = async {
+            runCatching {
+                gate.withWriteAction(SiteId.V2EX, "reply:timeout") {
+                    calls.incrementAndGet()
+                    "duplicate"
+                }
+            }
+        }
+
+        val leaderResult = leader.await()
+        val followerResult = follower.await()
+        assertTrue(leaderResult.exceptionOrNull() is kotlinx.coroutines.TimeoutCancellationException)
+        assertTrue(followerResult.exceptionOrNull() is kotlinx.coroutines.TimeoutCancellationException)
+        assertEquals(1, calls.get())
     }
 }

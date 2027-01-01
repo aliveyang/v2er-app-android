@@ -241,13 +241,18 @@ class MainActivity : ComponentActivity() {
             ).show()
             return true
         }
-        val result = withContext(Dispatchers.IO) {
+        val appContext = applicationContext
+        // 使用 NonCancellable 包裹核心授权换取与账号刷新，避免回调瞬间屏幕旋转导致 LaunchedEffect 取消静默丢登录。
+        val result = withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
             val sessionGen = siteSessionGeneration.currentSessionGen(siteId)
-            DiscourseUserApiKeyAuthBridge.handleAuthRedirect(site, rawUrl.orEmpty(), sessionGen)
+            val authResult = DiscourseUserApiKeyAuthBridge.handleAuthRedirect(site, rawUrl.orEmpty(), sessionGen)
+            if (authResult.success) {
+                siteSessionCoordinator.refreshAccount(siteId)
+            }
+            authResult
         }
         if (result.success) {
-            siteSessionCoordinator.refreshAccount(siteId)
-            Toast.makeText(this, "登录成功", Toast.LENGTH_SHORT).show()
+            Toast.makeText(appContext, "登录成功", Toast.LENGTH_SHORT).show()
             val onWebAuthScreen = runCatching {
                 navController.currentBackStackEntry?.toRoute<V4Route.WebAuth>()
             }.getOrNull() != null
@@ -257,7 +262,7 @@ class MainActivity : ComponentActivity() {
         } else {
             val reason = result.message.ifBlank { "授权失败" }
             Toast.makeText(
-                this,
+                appContext,
                 "浏览器授权失败：$reason。仍可使用应用内网页登录。",
                 Toast.LENGTH_LONG,
             ).show()

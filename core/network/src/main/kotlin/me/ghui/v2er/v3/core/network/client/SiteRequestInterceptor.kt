@@ -82,6 +82,10 @@ class SiteRequestInterceptor(
 
         if (!sameOrigin(logicalFrom, logicalTo)) {
             builder.removeHeader("Authorization")
+            builder.removeHeader("User-Api-Key")
+            builder.removeHeader("Api-Key")
+            builder.removeHeader("X-Api-Key")
+            builder.removeHeader("X-CSRF-Token")
             builder.removeHeader("Origin")
             builder.removeHeader("Referer")
         }

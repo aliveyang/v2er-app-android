@@ -63,6 +63,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -165,6 +166,7 @@ fun ForumTopicScreen(
 
     val targetFloor = viewModel.initialFloor
     var didScrollToFloor by remember { mutableStateOf(false) }
+    var autoJumpPages by remember { mutableIntStateOf(0) }
     LaunchedEffect(
         state.posts,
         targetFloor,
@@ -187,8 +189,9 @@ fun ForumTopicScreen(
                 }
                 didScrollToFloor = true
             }
-            state.nextCursor != null -> {
+            state.nextCursor != null && autoJumpPages < MAX_AUTO_JUMP_PAGES -> {
                 if (!state.isLoadingMore) {
+                    autoJumpPages++
                     viewModel.loadMorePosts()
                 }
             }
@@ -387,6 +390,8 @@ fun ForumTopicScreen(
                                 ForumLoadMoreFooter(
                                     isLoading = state.isLoadingMore,
                                     hasMore = state.nextCursor != null,
+                                    errorMessage = "加载更多楼层失败，点击重试".takeIf { state.loadMoreFailed },
+                                    onRetry = viewModel::loadMorePosts,
                                     loadMoreLabel = "加载更多楼层",
                                     onLoadMore = viewModel::loadMorePosts,
                                 )
@@ -930,3 +935,5 @@ private fun ReplyComposerSheet(
         }
     }
 }
+
+private const val MAX_AUTO_JUMP_PAGES = 6

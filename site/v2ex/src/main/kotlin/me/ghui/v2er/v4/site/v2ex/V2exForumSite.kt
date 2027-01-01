@@ -5,6 +5,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import me.ghui.v2er.v3.core.model.HomeTab
@@ -94,7 +95,10 @@ class V2exForumSite(
     private val soV2exService: SoV2exService = SoV2exService(
         // 第三方搜索服务绝不携带 V2EX 站点 CookieJar 或站点拦截器。
         client = httpClientFactory.publicClient,
-        json = Json { ignoreUnknownKeys = true },
+        json = Json {
+            ignoreUnknownKeys = true
+            isLenient = true
+        },
         endpointUrl = soV2exEndpointUrl,
     )
 
@@ -102,6 +106,9 @@ class V2exForumSite(
     private val actionStates = BoundedMapCache<TopicActionState>()
     private val opAuthors = BoundedMapCache<String>()
     private val replyIndexes = BoundedMapCache<ReplyIndex>()
+    private val writeMutex = kotlinx.coroutines.sync.Mutex()
+    @Volatile
+    private var latestSessionOnce: String = ""
     private val lastKnownUnreadCount = AtomicInteger(0)
     private val lastUnreadUpdatedAtMs = AtomicLong(0L)
 
@@ -185,13 +192,14 @@ class V2exForumSite(
     private inner class V2exTopicSource : TopicSource {
 
         override suspend fun getTopicDetail(topicId: String, initialFloor: Int?): TopicDetailPage {
-            val dom = perform { htmlService.fetchTopicDom(topicId, 1) }
+            val targetPage = initialFloor?.takeIf { it > 0 }?.let { ((it - 1) / REPLIES_PER_PAGE) + 1 } ?: 1
+            val dom = perform { htmlService.fetchTopicDom(topicId, targetPage) }
             val page = dom.page
             if (page.isLoginRedirect()) {
                 throw ForumError.AuthRequired(siteId)
             }
             val raw = page.detail
-            actionStates[topicId] = page.actionState
+            rememberActionState(topicId, page.actionState)
             if (raw.authorName.isNotBlank()) {
                 opAuthors[topicId] = raw.authorName
             }
@@ -234,7 +242,12 @@ class V2exForumSite(
                     noticeMessage = noticeMessage,
                 )
                 val posts = mapRepliesParallel(page.replies, dom.replyElements, raw.authorName)
-                val nextCursor = if (page.totalPages > 1) PageCursor.PageNumber(2) else null
+                val loadedPage = page.currentPage.coerceAtLeast(targetPage)
+                val nextCursor = if (loadedPage < page.totalPages) {
+                    PageCursor.PageNumber(loadedPage + 1)
+                } else {
+                    null
+                }
                 val totalFloors = raw.replyCount.takeIf { it > 0 } ?: page.replies.size
                 TopicDetailPage(
                     detail = detail,
@@ -332,6 +345,14 @@ class V2exForumSite(
                         )
                     }
                     mergeActionState(topicId, page, state)
+                    // 核验服务端回包里的收藏状态，避免 once 静默失效跳转原帖被误判为收藏成功。
+                    val hasStarControls = !page.actionState.starUrl.isNullOrBlank() ||
+                        !page.actionState.unstarUrl.isNullOrBlank()
+                    if (hasStarControls && page.actionState.isStarred != bookmarked) {
+                        throw OnceInvalidMessageException(
+                            if (bookmarked) "收藏未生效" else "取消收藏未生效",
+                        )
+                    }
                     ActionFeedback(
                         success = true,
                         message = if (bookmarked) "已收藏" else "已取消收藏",
@@ -418,23 +439,35 @@ class V2exForumSite(
             }
             val from = (pageNumber - 1) * SEARCH_PAGE_SIZE
             val sort = if (query.sort == SearchSort.LATEST) "created" else "sumup"
-            val result = perform {
+            // 第三方 SoV2ex 请求独立隔离，不经过 V2EX perform{}，避免第三方 429/401/CF 盾污染 V2EX 整站冷却或登录态。
+            val result = try {
                 soV2exService.search(
                     keyword = keyword,
                     from = from,
                     sort = sort,
                     node = query.boardId,
                 )
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (e: HttpStatusException) {
+                val msg = if (e.code == 429 || e.code == 503) {
+                    "搜索服务暂时繁忙，请稍后重试"
+                } else {
+                    "搜索请求失败: HTTP ${e.code}"
+                }
+                throw ForumError.NetworkFailure(siteId, msg, e)
+            } catch (e: Exception) {
+                throw ForumError.NetworkFailure(siteId, "搜索服务暂时不可用，请稍后重试", e)
             }
             val items = result.hits.map { hit ->
+                // SoV2ex 返回的 node 可能是纯数字节点 ID，无法直接拼入 V2EX `/go/{name}` 路径。
+                val validBoardSlug = hit.nodeId.takeIf { it.isNotBlank() && !it.all(Char::isDigit) }
                 TopicCard(
                     siteId = siteId,
                     id = hit.id,
                     title = hit.title,
                     author = authorFromName(hit.member),
-                    board = hit.nodeId.takeIf { it.isNotBlank() }?.let {
-                        BoardRef(id = it, name = it)
-                    },
+                    board = validBoardSlug?.let { BoardRef(id = it, name = it) },
                     replyCount = hit.replies.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt(),
                     lastActivityLabel = hit.created,
                     excerpt = hit.content.takeIf { it.isNotBlank() },
@@ -586,6 +619,7 @@ class V2exForumSite(
 
         override suspend fun logout() {
             actionStates.clear()
+            latestSessionOnce = ""
             opAuthors.clear()
             replyIndexes.clear()
             lastKnownUnreadCount.set(0)
@@ -633,13 +667,27 @@ class V2exForumSite(
     // Internal state helpers
     // ---------------------------------------------------------------------
 
+    private fun rememberActionState(topicId: String, state: TopicActionState) {
+        actionStates[topicId] = state
+        if (state.once.isNotBlank()) {
+            latestSessionOnce = state.once
+        }
+    }
+
     private suspend fun requireActionState(topicId: String): TopicActionState {
-        actionStates[topicId]?.takeIf { it.once.isNotBlank() }?.let { return it }
+        val cached = actionStates[topicId]
+        val sessionOnce = latestSessionOnce
+        if (cached != null) {
+            val effectiveOnce = sessionOnce.ifBlank { cached.once }
+            if (effectiveOnce.isNotBlank()) {
+                return if (effectiveOnce == cached.once) cached else cached.copy(once = effectiveOnce)
+            }
+        }
         val page = perform { htmlService.fetchTopic(topicId, 1) }
         if (page.isLoginRedirect()) {
             throw ForumError.AuthRequired(siteId)
         }
-        actionStates[topicId] = page.actionState
+        rememberActionState(topicId, page.actionState)
         if (page.detail.authorName.isNotBlank()) {
             opAuthors[topicId] = page.detail.authorName
         }
@@ -685,7 +733,7 @@ class V2exForumSite(
         } else {
             incoming.copy(tParam = incoming.tParam.ifBlank { previous.tParam })
         }
-        actionStates[topicId] = merged
+        rememberActionState(topicId, merged)
     }
 
     /**
@@ -877,38 +925,43 @@ class V2exForumSite(
         topicId: String,
         block: suspend (TopicActionState) -> T,
     ): T {
-        var attempt = 0
-        while (true) {
-            val state = if (attempt == 0) {
-                requireActionState(topicId)
-            } else {
-                actionStates.remove(topicId)
-                requireActionState(topicId)
-            }
-            try {
-                return block(state)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: ForumError) {
-                throw e
-            } catch (e: OnceInvalidMessageException) {
-                if (attempt == 0) {
-                    attempt++
-                    continue
+        writeMutex.withLock {
+            var attempt = 0
+            while (true) {
+                val state = if (attempt == 0) {
+                    requireActionState(topicId)
+                } else {
+                    latestSessionOnce = ""
+                    actionStates.remove(topicId)
+                    requireActionState(topicId)
                 }
-                throw ForumError.NetworkFailure(siteId, e.message ?: ACTION_FAILED_MESSAGE, e)
-            } catch (e: IOException) {
-                if (attempt == 0 && isOnceRetryableIoFailure(e)) {
-                    attempt++
-                    continue
+                // 消耗会话级 once，避免并发/后续写操作复用已消费的令牌。
+                latestSessionOnce = ""
+                try {
+                    return block(state)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: ForumError) {
+                    throw e
+                } catch (e: OnceInvalidMessageException) {
+                    if (attempt == 0) {
+                        attempt++
+                        continue
+                    }
+                    throw ForumError.NetworkFailure(siteId, e.message ?: ACTION_FAILED_MESSAGE, e)
+                } catch (e: IOException) {
+                    if (attempt == 0 && isOnceRetryableIoFailure(e)) {
+                        attempt++
+                        continue
+                    }
+                    throw mapIoFailure(e)
+                } catch (e: Exception) {
+                    throw ForumError.NetworkFailure(
+                        siteId,
+                        e.message ?: "请求失败",
+                        e,
+                    )
                 }
-                throw mapIoFailure(e)
-            } catch (e: Exception) {
-                throw ForumError.NetworkFailure(
-                    siteId,
-                    e.message ?: "请求失败",
-                    e,
-                )
             }
         }
     }
@@ -919,6 +972,7 @@ class V2exForumSite(
         markThanked: Boolean,
     ) {
         val nextOnce = outcome.nextOnce?.takeIf { it.isNotBlank() }.orEmpty()
+        latestSessionOnce = nextOnce
         actionStates.computeIfPresent(topicId) { _, cached ->
             cached.copy(
                 once = nextOnce,
@@ -939,7 +993,7 @@ class V2exForumSite(
         if (trimmed.isEmpty()) return false
         if (trimmed.any { it == '<' || it == '>' }) return false
         val lower = trimmed.lowercase(Locale.ROOT)
-        if (lower.contains("http 403") || lower.contains("http 401")) return true
+        if (lower.contains("http 403")) return true
         if (trimmed.startsWith("{")) {
             val extracted = JSON_MESSAGE_REGEX.find(trimmed)
                 ?.groupValues
@@ -1066,6 +1120,7 @@ class V2exForumSite(
 
     private companion object {
         const val UNKNOWN_USERNAME = "unknown"
+        const val REPLIES_PER_PAGE = 100
         const val SEARCH_PAGE_SIZE = 10
         const val ACTION_FAILED_MESSAGE = "操作失败"
         const val MAX_SERVER_MESSAGE_LENGTH = 120

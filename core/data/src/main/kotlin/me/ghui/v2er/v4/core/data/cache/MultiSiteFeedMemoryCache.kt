@@ -21,7 +21,7 @@ class MultiSiteFeedMemoryCache(
         val cachedAtMs: Long,
     ) {
         fun isFresh(ttlMs: Long, now: Long): Boolean =
-            ttlMs <= 0L || now - cachedAtMs <= ttlMs
+            ttlMs <= 0L || (now >= cachedAtMs && now - cachedAtMs <= ttlMs)
     }
 
     private class SiteState {

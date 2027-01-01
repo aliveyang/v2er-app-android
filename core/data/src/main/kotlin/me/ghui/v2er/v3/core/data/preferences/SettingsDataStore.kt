@@ -4,15 +4,18 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
+import java.io.IOException
 import me.ghui.v2er.v3.core.model.AppSettings
 import me.ghui.v2er.v3.core.model.DarkModeConfig
 import me.ghui.v2er.v3.core.model.DarkModeMode
@@ -30,7 +33,15 @@ class SettingsDataStore(
 ) {
     private val secretRevision: Flow<Long> = secretStore?.revision ?: MutableStateFlow(0L)
 
-    val settings: Flow<AppSettings> = combine(dataStore.data, secretRevision) { prefs, _ ->
+    private val safeData: Flow<Preferences> = dataStore.data.catch { error ->
+        if (error is IOException) {
+            emit(emptyPreferences())
+        } else {
+            throw error
+        }
+    }
+
+    val settings: Flow<AppSettings> = combine(safeData, secretRevision) { prefs, _ ->
         AppSettings(
             themeStyle = parseEnum(prefs[KEY_THEME_STYLE], ThemeStyle.DYNAMIC),
             darkModeConfig = readDarkModeConfig(prefs),
@@ -40,7 +51,7 @@ class SettingsDataStore(
         )
     }.distinctUntilChanged().flowOn(Dispatchers.IO)
 
-    val networkExitConfig: Flow<NetworkExitConfig> = combine(dataStore.data, secretRevision) { prefs, _ ->
+    val networkExitConfig: Flow<NetworkExitConfig> = combine(safeData, secretRevision) { prefs, _ ->
         readNetworkExitConfig(prefs)
     }.distinctUntilChanged().flowOn(Dispatchers.IO)
 

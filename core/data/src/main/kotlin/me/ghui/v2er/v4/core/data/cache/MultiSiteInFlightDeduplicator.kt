@@ -2,6 +2,7 @@ package me.ghui.v2er.v4.core.data.cache
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import me.ghui.v2er.v4.core.forum.SiteId
@@ -64,7 +65,7 @@ class MultiSiteInFlightDeduplicator(
                 try {
                     return existing.await() as T
                 } catch (cancel: CancellationException) {
-                    if (currentCoroutineContext().isActive) {
+                    if (cancel !is TimeoutCancellationException && currentCoroutineContext().isActive) {
                         continue
                     }
                     throw cancel

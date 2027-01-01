@@ -1,6 +1,7 @@
 package me.ghui.v2er.v4.core.data
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import me.ghui.v2er.v3.core.data.preferences.InMemoryPreferencesDataStore
@@ -223,7 +224,35 @@ class SiteSessionCoordinatorTest {
 
         assertTrue(thrown is CancellationException)
         assertEquals(1, site.logoutCalls)
-        assertNotNull(prefs.observeAccount(SiteId.V2EX).first())
+        // 本地账号与缓存已在第一阶段立刻清理，避免远端登出取消导致本地残留已登录态。
+        assertNull(prefs.observeAccount(SiteId.V2EX).first())
+    }
+
+    @Test
+    fun logout_cancelsPendingChallengeForTargetSite() = runTest {
+        val prefs = MultiSitePreferencesStore(InMemoryPreferencesDataStore())
+        val challengeBridge = me.ghui.v2er.v4.core.network.ChallengeBridge()
+        val site = FakeSite(SiteId.V2EX, "https://www.v2ex.com")
+        val coordinator = SiteSessionCoordinator(
+            siteRegistry = InMemorySiteRegistry(listOf(site)),
+            preferencesStore = prefs,
+            cookieStore = SiteCookieStore(
+                persistence = InMemorySiteCookiePersistence(),
+                webViewBridge = NoOpWebViewBridge(),
+            ),
+            challengeBridge = challengeBridge,
+        )
+
+        val challengeJob = async {
+            challengeBridge.requestChallenge(SiteId.V2EX, "https://www.v2ex.com/t/1", "CF")
+        }
+        testScheduler.runCurrent()
+        assertNotNull(challengeBridge.pendingChallenge.value)
+
+        coordinator.logout(SiteId.V2EX)
+
+        assertEquals(false, challengeJob.await())
+        assertNull(challengeBridge.pendingChallenge.value)
     }
 
     @Test

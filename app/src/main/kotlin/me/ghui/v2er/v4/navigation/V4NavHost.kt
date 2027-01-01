@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -23,8 +25,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.HasDefaultViewModelProviderFactory
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.CreationExtras
+import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -373,25 +381,56 @@ fun V4NavHost(
 
         val challenge = pendingChallenge
         if (challenge != null) {
+            val parentOwner = LocalViewModelStoreOwner.current
             key(challenge.id) {
-                Surface(
-                    modifier = Modifier.fillMaxSize(),
-                    color = MaterialTheme.colorScheme.background,
-                ) {
-                    SiteWebAuthScreen(
-                        siteId = challenge.siteId,
-                        url = challenge.url,
-                        title = challenge.reason.ifBlank { "安全验证" },
-                        challengeRequestId = challenge.id,
-                        onDone = {},
-                        onCancel = {
-                            challengeBridge.completeChallenge(challenge.id, succeeded = false)
-                        },
-                        viewModel = hiltViewModel(key = "challenge-overlay"),
-                    )
+                val scopedOwner = remember(challenge.id, parentOwner) {
+                    ScopedChallengeViewModelStoreOwner(parentOwner)
+                }
+                DisposableEffect(scopedOwner) {
+                    onDispose { scopedOwner.clear() }
+                }
+                CompositionLocalProvider(LocalViewModelStoreOwner provides scopedOwner) {
+                    Surface(
+                        modifier = Modifier.fillMaxSize(),
+                        color = MaterialTheme.colorScheme.background,
+                    ) {
+                        SiteWebAuthScreen(
+                            siteId = challenge.siteId,
+                            url = challenge.url,
+                            title = challenge.reason.ifBlank { "安全验证" },
+                            challengeRequestId = challenge.id,
+                            onDone = {},
+                            onCancel = {
+                                challengeBridge.completeChallenge(challenge.id, succeeded = false)
+                            },
+                            viewModel = hiltViewModel(),
+                        )
+                    }
                 }
             }
         }
+    }
+}
+
+/**
+ * 为每次过盾弹窗提供独立的 [ViewModelStore]，弹窗关闭时随 [DisposableEffect] 立即清理，
+ * 既避免多站点排队复用旧状态，又避免在 Activity 级 ViewModelStore 中永久泄漏。
+ */
+private class ScopedChallengeViewModelStoreOwner(
+    private val parent: ViewModelStoreOwner?,
+) : ViewModelStoreOwner, HasDefaultViewModelProviderFactory {
+    override val viewModelStore: ViewModelStore = ViewModelStore()
+
+    override val defaultViewModelProviderFactory: ViewModelProvider.Factory
+        get() = (parent as? HasDefaultViewModelProviderFactory)?.defaultViewModelProviderFactory
+            ?: ViewModelProvider.NewInstanceFactory()
+
+    override val defaultViewModelCreationExtras: CreationExtras
+        get() = (parent as? HasDefaultViewModelProviderFactory)?.defaultViewModelCreationExtras
+            ?: CreationExtras.Empty
+
+    fun clear() {
+        viewModelStore.clear()
     }
 }
 

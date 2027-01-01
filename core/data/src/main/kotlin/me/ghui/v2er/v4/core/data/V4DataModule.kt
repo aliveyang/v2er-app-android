@@ -24,6 +24,7 @@ import me.ghui.v2er.v4.core.forum.ForumSite
 import me.ghui.v2er.v4.core.forum.InMemorySiteRegistry
 import me.ghui.v2er.v4.core.forum.SiteId
 import me.ghui.v2er.v4.core.forum.SiteRegistry
+import me.ghui.v2er.v4.core.network.ChallengeBridge
 import me.ghui.v2er.v4.core.network.SiteCookieStore
 import me.ghui.v2er.v4.core.network.SiteHttpClientFactory
 import me.ghui.v2er.v4.core.network.SiteNetworkConfigProvider
@@ -143,6 +144,7 @@ abstract class V4DataModule {
             sessionGeneration: SiteSessionGeneration,
             httpClientFactory: SiteHttpClientFactory,
             cacheCoordinator: MultiSiteCacheCoordinator,
+            challengeBridge: ChallengeBridge,
         ): SiteSessionCoordinator = SiteSessionCoordinator(
             siteRegistry = siteRegistry,
             preferencesStore = preferencesStore,
@@ -150,6 +152,7 @@ abstract class V4DataModule {
             sessionGeneration = sessionGeneration,
             httpClientFactory = httpClientFactory,
             cacheCoordinator = cacheCoordinator,
+            challengeBridge = challengeBridge,
         )
 
         @Provides

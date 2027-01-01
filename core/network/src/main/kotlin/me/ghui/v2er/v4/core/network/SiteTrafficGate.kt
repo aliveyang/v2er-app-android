@@ -2,6 +2,7 @@ package me.ghui.v2er.v4.core.network
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.sync.Semaphore
@@ -67,7 +68,7 @@ class SiteTrafficGate internal constructor(
                 try {
                     return existing.await() as T
                 } catch (cancel: CancellationException) {
-                    if (currentCoroutineContext().isActive) {
+                    if (cancel !is TimeoutCancellationException && currentCoroutineContext().isActive) {
                         continue
                     }
                     throw cancel
@@ -165,18 +166,24 @@ class SiteTrafficGate internal constructor(
         const val MAX_COOLDOWN_SECONDS = 120L
         val BACKOFF_SECONDS: List<Long> = listOf(15L, 30L, 60L, 120L)
 
-        fun parseRetryAfterSeconds(headers: Map<String, String>): Long? {
+        fun parseRetryAfterSeconds(
+            headers: Map<String, String>,
+            nowMs: Long = System.currentTimeMillis(),
+        ): Long? {
             val retryAfter = headers.entries
                 .firstOrNull { it.key.equals("retry-after", ignoreCase = true) }
                 ?.value
-            parseRetryAfterValue(retryAfter)?.let { return it }
+            parseRetryAfterValue(retryAfter, nowMs = nowMs)?.let { return it }
             val rateLimitReset = headers.entries
                 .firstOrNull { it.key.equals("x-ratelimit-reset", ignoreCase = true) }
                 ?.value
-            return parseRetryAfterValue(rateLimitReset)
+            return parseRateLimitResetValue(rateLimitReset, nowMs = nowMs)
         }
 
-        fun parseRetryAfterValue(raw: String?): Long? {
+        fun parseRetryAfterValue(
+            raw: String?,
+            nowMs: Long = System.currentTimeMillis(),
+        ): Long? {
             val trimmed = raw?.trim().orEmpty()
             if (trimmed.isEmpty()) return null
             trimmed.toLongOrNull()?.let { seconds ->
@@ -188,9 +195,37 @@ class SiteTrafficGate internal constructor(
                     java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME,
                 ).toInstant().toEpochMilli()
             }.getOrNull()?.let { targetMs ->
-                val seconds = (targetMs - System.currentTimeMillis()) / 1_000L
+                val seconds = ((targetMs - nowMs) + 999L) / 1_000L
                 seconds.takeIf { it > 0L }
             }
+        }
+
+        /**
+         * Parses `X-RateLimit-Reset` values, handling both Unix epoch timestamps (seconds or
+         * milliseconds) and relative delay seconds so epoch timestamps do not clamp to 120s.
+         */
+        fun parseRateLimitResetValue(
+            raw: String?,
+            nowMs: Long = System.currentTimeMillis(),
+        ): Long? {
+            val trimmed = raw?.trim().orEmpty()
+            if (trimmed.isEmpty()) return null
+            val numeric = trimmed.toLongOrNull()
+            if (numeric != null) {
+                if (numeric < 0L) return null
+                return when {
+                    numeric >= 1_000_000_000_000L -> {
+                        val deltaSec = ((numeric - nowMs) + 999L) / 1_000L
+                        deltaSec.coerceAtLeast(MIN_COOLDOWN_SECONDS)
+                    }
+                    numeric >= 1_000_000_000L -> {
+                        val deltaSec = ((numeric * 1_000L - nowMs) + 999L) / 1_000L
+                        deltaSec.coerceAtLeast(MIN_COOLDOWN_SECONDS)
+                    }
+                    else -> numeric
+                }
+            }
+            return parseRetryAfterValue(trimmed, nowMs = nowMs)
         }
     }
 }

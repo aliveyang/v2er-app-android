@@ -83,34 +83,48 @@ class NetworkSettingsViewModelTest {
     }
 
     @Test
-    fun `rejects non-HTTPS mirror origin and DoH URL`() = runTest {
-        val repo = FakeSettingsRepository()
+    fun `rejects non-HTTPS DoH URL while keeping migrated fields unblocked`() = runTest {
+        val repo = FakeSettingsRepository(
+            initial = AppSettings(
+                networkExitConfig = NetworkExitConfig(
+                    mirrorOrigin = "http://legacy-dirty-mirror.example.com",
+                    v2exApiV2Token = "legacy token with space",
+                ),
+            ),
+        )
         val viewModel = NetworkSettingsViewModel(repo)
         advanceUntilIdle()
 
-        viewModel.onMirrorOriginChange("http://mirror.example.com")
         viewModel.onDohUrlChange("http://dns.example.com/dns-query")
-        viewModel.onApiV2TokenChange("invalid token with space")
         viewModel.save()
         advanceUntilIdle()
 
         val state = viewModel.uiState.value
-        assertNotNull(state.mirrorOriginError)
+        assertNull(state.mirrorOriginError)
         assertNotNull(state.dohUrlError)
-        assertNotNull(state.tokenError)
+        assertNull(state.tokenError)
         assertNull(repo.savedNetworkConfig)
     }
 
     @Test
-    fun `accepts valid HTTPS mirror, DoH, and Bearer token`() = runTest {
-        val repo = FakeSettingsRepository()
+    fun `resetToDefault preserves migrated V2EX mirror and token while resetting proxy and DoH`() = runTest {
+        val repo = FakeSettingsRepository(
+            initial = AppSettings(
+                networkExitConfig = NetworkExitConfig(
+                    proxyEnabled = true,
+                    proxyType = ProxyType.SOCKS5,
+                    proxyHost = "127.0.0.1",
+                    proxyPort = 1080,
+                    mirrorOrigin = "https://mirror.example.com",
+                    dohUrl = "https://cloudflare-dns.com/dns-query",
+                    v2exApiV2Token = "v2ex-token-abc123",
+                ),
+            ),
+        )
         val viewModel = NetworkSettingsViewModel(repo)
         advanceUntilIdle()
 
-        viewModel.onMirrorOriginChange("https://mirror.example.com/")
-        viewModel.onDohUrlChange("https://cloudflare-dns.com/dns-query")
-        viewModel.onApiV2TokenChange("v2ex-token-abc123")
-
+        viewModel.resetToDefault()
         viewModel.events.test {
             viewModel.save()
             advanceUntilIdle()
@@ -118,23 +132,18 @@ class NetworkSettingsViewModelTest {
         }
 
         val saved = repo.savedNetworkConfig
+        assertNotNull(saved)
+        assertEquals(false, saved?.proxyEnabled)
+        assertEquals("", saved?.dohUrl)
         assertEquals("https://mirror.example.com", saved?.mirrorOrigin)
-        assertEquals("https://cloudflare-dns.com/dns-query", saved?.dohUrl)
         assertEquals("v2ex-token-abc123", saved?.v2exApiV2Token)
     }
 
     @Test
-    fun `rejects mirror origin with query string`() = runTest {
-        val repo = FakeSettingsRepository()
-        val viewModel = NetworkSettingsViewModel(repo)
-        advanceUntilIdle()
-
-        viewModel.onMirrorOriginChange("https://mirror.example.com?foo=bar")
-        viewModel.save()
-        advanceUntilIdle()
-
-        assertNotNull(viewModel.uiState.value.mirrorOriginError)
-        assertNull(repo.savedNetworkConfig)
+    fun `validates mirror origin helper directly`() {
+        assertNotNull(NetworkSettingsViewModel.validateMirrorOrigin("https://mirror.example.com?foo=bar"))
+        assertNotNull(NetworkSettingsViewModel.validateMirrorOrigin("http://mirror.example.com"))
+        assertNull(NetworkSettingsViewModel.validateMirrorOrigin("https://mirror.example.com"))
     }
 
     private class FakeSettingsRepository(

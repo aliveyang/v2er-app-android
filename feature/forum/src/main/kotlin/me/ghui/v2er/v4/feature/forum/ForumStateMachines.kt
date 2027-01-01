@@ -16,9 +16,12 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.Dp
@@ -233,7 +236,7 @@ internal fun <T> ForumEmbeddedPagedPane(
     useListSkeleton: Boolean = true,
     scrollToTopSignal: Int = 0,
     topContentPadding: Dp = 0.dp,
-    indicatorTopPadding: Dp = topContentPadding,
+    indicatorOffsetPx: () -> Float = { 0f },
     bottomContentPadding: Dp = 12.dp,
     listScrollConnection: NestedScrollConnection? = null,
     headerHeightPx: Float = 0f,
@@ -266,7 +269,7 @@ internal fun <T> ForumEmbeddedPagedPane(
                 isRefreshing = isRefreshing,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .padding(top = indicatorTopPadding),
+                    .graphicsLayer { translationY = indicatorOffsetPx() },
             )
         },
         modifier = modifier.fillMaxSize(),
@@ -322,9 +325,13 @@ internal fun <T> ForumEmbeddedPagedPane(
                         LaunchedEffect(nearTop) {
                             onNearTopChanged(nearTop)
                         }
+                        var handledScrollToTop by remember { mutableIntStateOf(scrollToTopSignal) }
                         LaunchedEffect(scrollToTopSignal) {
-                            if (scrollToTopSignal > 0 && phase.items.isNotEmpty()) {
+                            if (scrollToTopSignal > handledScrollToTop && phase.items.isNotEmpty()) {
+                                handledScrollToTop = scrollToTopSignal
                                 listState.animateScrollToItem(0)
+                            } else {
+                                handledScrollToTop = scrollToTopSignal
                             }
                         }
                         if (onLoadMore != null) {
@@ -364,9 +371,12 @@ internal fun <T> ForumEmbeddedPagedPane(
                                 listContent(phase)
                                 if (onLoadMore != null && phase.items.isNotEmpty()) {
                                     item(key = "embedded_paged_footer") {
+                                        val loadMoreError = (phase.paginationPhase as? PaginationPhase.Failed)?.message
                                         ForumLoadMoreFooter(
                                             isLoading = phase.paginationPhase is PaginationPhase.Loading,
                                             hasMore = phase.nextCursor != null,
+                                            errorMessage = loadMoreError,
+                                            onRetry = onLoadMore,
                                             onLoadMore = onLoadMore,
                                         )
                                     }

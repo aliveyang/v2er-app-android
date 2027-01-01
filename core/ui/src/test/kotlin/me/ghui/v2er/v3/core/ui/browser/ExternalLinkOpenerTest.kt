@@ -9,16 +9,17 @@ import org.junit.Test
 class ExternalLinkOpenerTest {
 
     @Test
-    fun allowsHttpHttpsMailtoAndV2erSchemes() {
+    fun allowsHttpHttpsAndMailtoSchemes() {
         assertTrue(ExternalLinkOpener.isAllowedUrl("http://example.com"))
         assertTrue(ExternalLinkOpener.isAllowedUrl("https://example.com/path?q=1"))
         assertTrue(ExternalLinkOpener.isAllowedUrl("mailto:user@example.com"))
-        assertTrue(ExternalLinkOpener.isAllowedUrl("v2er://topic/1"))
         assertTrue(ExternalLinkOpener.isAllowedUrl("HTTPS://EXAMPLE.COM"))
     }
 
     @Test
-    fun rejectsDangerousSchemes() {
+    fun rejectsDangerousAndInternalSchemes() {
+        assertFalse(ExternalLinkOpener.isAllowedUrl("v2er://topic/1"))
+        assertFalse(ExternalLinkOpener.isAllowedUrl("v2er://me.ghui.v2er.v4/auth/discourse?payload=abc"))
         assertFalse(ExternalLinkOpener.isAllowedUrl("javascript:alert(1)"))
         assertFalse(ExternalLinkOpener.isAllowedUrl("JavaScript:alert(1)"))
         assertFalse(ExternalLinkOpener.isAllowedUrl("file:///etc/passwd"))

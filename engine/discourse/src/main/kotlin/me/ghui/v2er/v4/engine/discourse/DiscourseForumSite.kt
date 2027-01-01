@@ -259,6 +259,7 @@ class DiscourseForumSite(
                         item.bumped_at ?: item.updated_at ?: item.created_at,
                     ),
                     excerpt = item.excerpt?.takeIf { it.isNotBlank() },
+                    webUrl = topicWebUrl(item.slug, topicId),
                 )
             }
             val next = list.more_bookmarks_url?.takeIf { it.isNotBlank() && items.isNotEmpty() }
@@ -365,12 +366,14 @@ class DiscourseForumSite(
 
                 val (opLikeCount, opIsLiked, _) = extractPostLikesAndReactions(
                     post = opPost,
-                    fallbackLikeCount = payload.like_count ?: opPayload?.like_count ?: 0,
+                    fallbackLikeCount = 0,
                 )
                 val postsCount = payload.posts_count ?: opPayload?.posts_count ?: (postItems.size + 1)
                 val tags = payload.tags.ifEmpty { opPayload?.tags.orEmpty() }
                 val slug = payload.slug?.takeIf { it.isNotBlank() } ?: opPayload?.slug
                 val closed = payload.closed ?: opPayload?.closed
+                val archived = payload.archived ?: opPayload?.archived
+                val isLocked = closed == true || archived == true
 
                 val detail = TopicDetail(
                     siteId = siteId,
@@ -387,13 +390,17 @@ class DiscourseForumSite(
                     interaction = TopicInteractionState(
                         isBookmarked = isBookmarked,
                         isLiked = opIsLiked,
-                        canReply = true,
+                        canReply = !isLocked,
                         canLike = true,
                         canBookmark = true,
                         canOpenInBrowser = true,
                     ),
                     webUrl = topicWebUrl(slug, topicId),
-                    noticeMessage = if (closed == true) "话题已关闭" else null,
+                    noticeMessage = when {
+                        closed == true -> "话题已关闭"
+                        archived == true -> "话题已归档"
+                        else -> null
+                    },
                 )
                 TopicDetailPage(
                     detail = detail,
@@ -426,7 +433,12 @@ class DiscourseForumSite(
                 val sorted = posts.sortedBy { it.post_number ?: Int.MAX_VALUE }
                 val items = mapPostsParallel(sorted, authorsMap, opUsername)
 
-                val lastLoadedIndex = lastLoadedId?.let { stream.indexOf(it) } ?: -1
+                // 即使本分片内末尾帖子被删除，也尽量按本批请求 IDs 中最后一个在 stream 中的位置继续向后分页。
+                val lastLoadedIndex = ids.asReversed()
+                    .asSequence()
+                    .map { stream.indexOf(it) }
+                    .firstOrNull { it >= 0 }
+                    ?: -1
                 val nextCursor = if (items.isNotEmpty() && stream.isNotEmpty() && lastLoadedIndex >= 0) {
                     stream.drop(lastLoadedIndex + 1)
                         .take(config.postsPerChunk)
@@ -501,7 +513,7 @@ class DiscourseForumSite(
                     )
                 }
                 return PostItem(
-                    id = postId ?: "pending_${draft.topicId}",
+                    id = postId ?: "pending_${draft.topicId}_${System.nanoTime()}",
                     floor = floor,
                     author = author,
                     createdLabel = formatTimeLabel(post?.created_at),
@@ -701,11 +713,26 @@ class DiscourseForumSite(
                 displayName = user.name?.takeIf { it.isNotBlank() } ?: user.username.ifBlank { usernameOrId },
                 avatarUrl = avatarUrl(user.avatar_template),
             )
+            val summary = if (user.topic_count == null && user.post_count == null) {
+                try {
+                    decode<DiscourseMemberSummaryPayload>(http.get("/u/$encoded/summary.json")).user_summary
+                } catch (cancel: kotlinx.coroutines.CancellationException) {
+                    throw cancel
+                } catch (_: Throwable) {
+                    null
+                }
+            } else {
+                null
+            }
+            val topicCount = user.topic_count ?: summary?.topic_count
+            val postCount = user.post_count ?: summary?.post_count
+            val likesReceived = user.likes_received ?: summary?.likes_received
+            val likesGiven = user.likes_given ?: summary?.likes_given
             val stats = buildList {
-                user.topic_count?.let { add(ProfileStat(label = "主题", value = it.toString())) }
-                user.post_count?.let { add(ProfileStat(label = "回复", value = it.toString())) }
-                user.likes_received?.let { add(ProfileStat(label = "获赞", value = it.toString())) }
-                user.likes_given?.let { add(ProfileStat(label = "点赞", value = it.toString())) }
+                topicCount?.let { add(ProfileStat(label = "主题", value = it.toString())) }
+                postCount?.let { add(ProfileStat(label = "回复", value = it.toString())) }
+                likesReceived?.let { add(ProfileStat(label = "获赞", value = it.toString())) }
+                likesGiven?.let { add(ProfileStat(label = "点赞", value = it.toString())) }
                 user.trust_level?.let { add(ProfileStat(label = "信任等级", value = it.toString())) }
             }
             return MemberProfile(
@@ -806,14 +833,19 @@ class DiscourseForumSite(
             val body = try {
                 http.get("/session/current.json")
             } catch (_: ForumError.NotFound) {
+                lastKnownUsername = null
+                bookmarkIds.clear()
                 return null
             } catch (_: ForumError.AuthRequired) {
+                lastKnownUsername = null
+                bookmarkIds.clear()
                 return null
             }
             val payload = decode<DiscourseCurrentSessionPayload>(body)
             http.seedCsrfToken(payload.csrf)
             val user = payload.current_user ?: run {
                 lastKnownUsername = null
+                bookmarkIds.clear()
                 return null
             }
             val previousUsername = lastKnownUsername
@@ -1303,6 +1335,11 @@ class DiscourseForumSite(
     private fun formatTimeLabel(raw: String?): String {
         val value = raw?.trim().orEmpty()
         if (value.isEmpty()) return ""
+        runCatching {
+            val instant = java.time.Instant.parse(value)
+            val local = instant.atZone(java.time.ZoneId.systemDefault())
+            return LOCAL_TIME_FORMATTER.format(local)
+        }
         val normalized = value.replace('T', ' ')
         return if (normalized.length >= 16) normalized.substring(0, 16) else normalized
     }
@@ -1333,11 +1370,13 @@ class DiscourseForumSite(
     private inline fun <reified T> decode(body: String): T = try {
         DiscourseJson.decodeFromString<T>(body)
     } catch (e: Exception) {
-        throw ForumError.NetworkFailure(siteId, "数据解析失败: ${e.message}", e)
+        throw ForumError.NetworkFailure(siteId, "数据解析失败", e)
     }
 
     private companion object {
         const val UNKNOWN_USERNAME = "unknown"
+        val LOCAL_TIME_FORMATTER: java.time.format.DateTimeFormatter =
+            java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", java.util.Locale.ROOT)
         const val ACTION_LIKE = 2
         const val AVATAR_SIZE = "120"
         const val BOOKMARKABLE_TOPIC = "Topic"

@@ -124,4 +124,19 @@ class ChallengeBridge(
         }
         deferred?.complete(succeeded)
     }
+
+    /**
+     * Cancels any pending challenge queued for [siteId] (e.g. on logout) and advances the queue
+     * so other sites are not blocked.
+     */
+    fun cancelSite(siteId: SiteId) {
+        val deferred: CompletableDeferred<Boolean>?
+        synchronized(lock) {
+            activeRequests.remove(siteId.value) ?: return
+            waiterCounts.remove(siteId.value)
+            deferred = activeBySite.remove(siteId.value)
+            _pendingChallenge.value = activeRequests.values.firstOrNull()
+        }
+        deferred?.complete(false)
+    }
 }

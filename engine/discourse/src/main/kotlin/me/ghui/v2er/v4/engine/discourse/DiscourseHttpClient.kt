@@ -264,7 +264,7 @@ class DiscourseHttpClient(
             }
             if (response.code == 403 && !csrfRetried) {
                 val details = parseErrorDetails(response.body)
-                if (shouldRetryWithFreshCsrf(response.body, details)) {
+                if (shouldRetryWithFreshCsrf(response, details)) {
                     invalidateCsrfIfMatches(token)
                     csrfRetried = true
                     continue
@@ -367,8 +367,14 @@ class DiscourseHttpClient(
         return DiscourseErrorDetails(errors = errors, errorType = errorType)
     }
 
-    private fun shouldRetryWithFreshCsrf(body: String, details: DiscourseErrorDetails): Boolean {
+    private fun shouldRetryWithFreshCsrf(response: RawResponse, details: DiscourseErrorDetails): Boolean {
+        val body = response.body
         if (body.contains("BAD CSRF", ignoreCase = true)) return true
+        if (isLoginRedirectResponse(response)) return false
+        val contentType = headerValue(response.headers, HEADER_CONTENT_TYPE)
+            .orEmpty()
+            .lowercase(Locale.ROOT)
+        if (contentType.contains(CONTENT_TYPE_HTML) || body.trimStart().startsWith("<")) return false
         if (body.isBlank()) return true
         return !details.hasStructuredError()
     }
@@ -457,8 +463,6 @@ class DiscourseHttpClient(
             "action='/session'",
             "name=\"login\"",
             "name='login'",
-            "log in",
-            "sign in",
         )
     }
 }

@@ -337,9 +337,18 @@ class SiteSettingsViewModel @Inject constructor(
     }
 
     fun logout() {
+        if (_uiState.value.isSaving) return
         viewModelScope.launch {
-            siteSessionCoordinator.logout(siteId)
-            _events.send(SiteSettingsEvent.Message("已退出 ${_uiState.value.siteName} 账号"))
+            _uiState.update { it.copy(isSaving = true) }
+            suspendRunCatching {
+                siteSessionCoordinator.logout(siteId)
+            }.onSuccess {
+                _uiState.update { it.copy(isSaving = false) }
+                _events.send(SiteSettingsEvent.Message("已退出 ${_uiState.value.siteName} 账号"))
+            }.onFailure { throwable ->
+                _uiState.update { it.copy(isSaving = false) }
+                _events.send(SiteSettingsEvent.Message(throwable.message ?: "退出登录失败，请稍后重试"))
+            }
         }
     }
 

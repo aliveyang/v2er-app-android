@@ -179,8 +179,8 @@ object TopicParser {
             val replyContentEl = replyEl.selectFirst("div.reply_content")
             replyElements.add(replyContentEl)
             val replyHtml = if (includeHtmlStrings) replyContentEl?.html()?.trim().orEmpty() else ""
-            val replyTime = replyEl.selectFirst("span.fade.small:not(:contains(♥))")?.text()?.trim()
-                ?: replyEl.selectFirst("span.ago")?.text()?.trim().orEmpty()
+            val replyTime = replyEl.selectFirst("span.ago")?.text()?.trim()?.takeIf { it.isNotEmpty() }
+                ?: replyEl.selectFirst("span.fade.small:not(:contains(♥)):not(:has(img))")?.text()?.trim().orEmpty()
             val loveText = replyEl.selectFirst("span.small.fade:has(img)")?.text()?.trim()
                 ?: replyEl.selectFirst("span.small.fade:contains(♥)")?.text()?.trim().orEmpty()
             val thanksCount = ParserUtils.parseIntSafe(loveText)
@@ -253,10 +253,15 @@ object TopicParser {
 
     fun parseThankResponse(body: String, balanceHtml: String = ""): ThankResult {
         val trimmed = body.trim()
-        val success = trimmed.contains("\"success\": true", ignoreCase = true) ||
-            trimmed.contains("\"success\":true", ignoreCase = true) ||
-            trimmed.isEmpty() ||
-            trimmed.contains("感谢已发送")
+        val jsonSuccess = if (trimmed.startsWith("{")) {
+            runCatching {
+                val root = json.parseToJsonElement(trimmed).jsonObject
+                (root["success"] as? JsonPrimitive)?.contentOrNull?.equals("true", ignoreCase = true)
+            }.getOrNull()
+        } else {
+            null
+        }
+        val success = jsonSuccess ?: trimmed.contains("感谢已发送")
         return ThankResult(
             success = success,
             balanceHtml = balanceHtml,

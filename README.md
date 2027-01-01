@@ -1,12 +1,11 @@
 # V2er
 
-A V2EX client for Android.
+A multi-site minimalist forum client for Android (supporting **V2EX** and **Linux.do / Discourse** on the `v4` branch).
 
 This repository is a security-hardened fork of the original V2er project. Fork
 APKs use the committed public signing key described in [SIGNING.md](docs/SIGNING.md).
-The Google Play listing points to the upstream build, which has a different
-signing certificate; install fork builds from GitHub Releases and uninstall an
-upstream installation before switching.
+The `v4` build uses applicationId `me.ghui.v2er.v4` (`minSdk = 34`, `targetSdk = 36`),
+so it can be installed side-by-side with v2.x/v3.x builds.
 
 ## Build
 
@@ -14,7 +13,7 @@ Requirements: JDK 17, Android SDK 36, and build tools 36.0.0.
 
 ```bash
 ./gradlew assembleDebug
-./gradlew testDebugUnitTest
+./gradlew :core:forum-api:test :core:model:test testDebugUnitTest
 ./gradlew lint
 ./gradlew assembleRelease
 ```
@@ -23,8 +22,8 @@ On Windows, use `gradlew.bat` instead of `./gradlew`.
 
 ## Signing
 
-Release builds use `app/keystore.jks` with the fork signing credentials configured
-in `app/build.gradle`. See [SIGNING.md](docs/SIGNING.md) before publishing.
+Release builds on `v4` use `app/keystore-v4.jks` with the fork signing credentials configured
+in `app/build.gradle.kts`. See [SIGNING.md](docs/SIGNING.md) before publishing.
 
 ## Documentation
 

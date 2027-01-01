@@ -10,7 +10,7 @@ import androidx.browser.customtabs.CustomTabsIntent
 
 object ExternalLinkOpener {
 
-    private val ALLOWED_SCHEMES = setOf("http", "https", "mailto", "v2er")
+    private val ALLOWED_SCHEMES = setOf("http", "https", "mailto")
     private val SCHEME_REGEX = Regex("^[A-Za-z][A-Za-z0-9+.-]*:")
 
     /**
