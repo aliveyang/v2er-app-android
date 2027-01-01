@@ -10,8 +10,8 @@ android {
 
     defaultConfig {
         applicationId = "me.ghui.v2er.v4"
-        versionCode = 400
-        versionName = "4.0.0"
+        versionCode = 401
+        versionName = "4.0.1"
     }
 
     buildFeatures {

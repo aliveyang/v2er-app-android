@@ -42,7 +42,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.launch
@@ -174,25 +176,22 @@ fun WapBrowserScreen(
         var webViewInstanceKey by remember { mutableIntStateOf(0) }
         var renderProcessCrashed by remember { mutableStateOf(false) }
 
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding),
+                .padding(innerPadding)
+                .clipToBounds(),
         ) {
-            if (progress in 1..99) {
-                LinearProgressIndicator(
-                    progress = { progress / 100f },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-
-            androidx.compose.foundation.layout.Box(modifier = Modifier.fillMaxSize()) {
-                key(webViewInstanceKey) {
-                    AndroidView(
-                        modifier = Modifier.fillMaxSize(),
-                        factory = { ctx ->
-                            WebView(ctx).apply {
-                                webViewRef = this
+            key(webViewInstanceKey) {
+                AndroidView(
+                    modifier = Modifier.fillMaxSize(),
+                    factory = { ctx ->
+                        WebView(ctx).apply {
+                            layoutParams = android.view.ViewGroup.LayoutParams(
+                                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                            )
+                            webViewRef = this
                             val cookieManager = CookieManager.getInstance()
                             cookieManager.setAcceptCookie(true)
                             cookieManager.setAcceptThirdPartyCookies(this, true)
@@ -310,20 +309,28 @@ fun WapBrowserScreen(
                 )
                 }
 
-                if (pageError != null) {
-                    me.ghui.v2er.v3.core.ui.component.ErrorState(
-                        message = pageError.orEmpty(),
-                        onRetry = {
-                            pageError = null
-                            if (renderProcessCrashed || webViewRef == null) {
-                                renderProcessCrashed = false
-                                webViewInstanceKey++
-                            } else {
-                                webViewRef?.reload()
-                            }
-                        },
-                    )
-                }
+            if (progress in 1..99) {
+                LinearProgressIndicator(
+                    progress = { progress / 100f },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .align(Alignment.TopCenter),
+                )
+            }
+
+            if (pageError != null) {
+                me.ghui.v2er.v3.core.ui.component.ErrorState(
+                    message = pageError.orEmpty(),
+                    onRetry = {
+                        pageError = null
+                        if (renderProcessCrashed || webViewRef == null) {
+                            renderProcessCrashed = false
+                            webViewInstanceKey++
+                        } else {
+                            webViewRef?.reload()
+                        }
+                    },
+                )
             }
         }
     }
