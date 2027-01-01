@@ -376,7 +376,6 @@ fun ForumFeedScreen(
                                         viewModel.markTopicRead(topicId)
                                         onTopicClick(siteId, topicId)
                                     },
-                                    onMemberClick = onMemberClick,
                                     onBoardClick = onBoardClick,
                                 )
                             }
@@ -810,7 +809,6 @@ private fun FeedTabContent(
     onRefresh: () -> Unit,
     onLoadMore: () -> Unit,
     onTopicClick: (SiteId, String) -> Unit,
-    onMemberClick: (SiteId, String) -> Unit,
     onBoardClick: (SiteId, String, String) -> Unit,
 ) {
     val refreshState = rememberPullToRefreshState()
@@ -906,15 +904,6 @@ private fun FeedTabContent(
                                     state.activeSiteId?.let { siteId ->
                                         onTopicClick(siteId, card.id)
                                     }
-                                },
-                                onAuthorClick = if (state.supportsMembers) {
-                                    {
-                                        state.activeSiteId?.let { siteId ->
-                                            onMemberClick(siteId, card.author.username.ifBlank { card.author.id })
-                                        }
-                                    }
-                                } else {
-                                    null
                                 },
                                 onBoardClick = card.board?.let { board ->
                                     {
