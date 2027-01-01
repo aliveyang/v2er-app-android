@@ -93,6 +93,9 @@ class SiteWebAuthViewModel internal constructor(
     private val ioDispatcher: CoroutineDispatcher,
     private val sessionGeneration: SiteSessionGeneration? = null,
     private val siteRegistry: SiteRegistry? = null,
+    private val flushWebViewCookies: () -> Unit = {
+        runCatching { CookieManager.getInstance().flush() }
+    },
 ) : ViewModel() {
 
     @Inject
@@ -241,8 +244,13 @@ class SiteWebAuthViewModel internal constructor(
             val tracking = if (loginMode) ensureLoginTracking(siteId, currentUrl) else null
             withContext(ioDispatcher) {
                 if (loginMode) {
-                    syncUrlsFor(siteId, currentUrl).forEach { targetUrl ->
+                    val urls = syncUrlsFor(siteId, currentUrl)
+                    urls.forEach { targetUrl ->
                         cookieStore.syncFromWebView(siteId, targetUrl)
+                    }
+                    if (hasDiscourseSessionCookie(siteId, urls)) {
+                        flushWebViewCookies()
+                        cookieStore.flushPersistence(siteId)
                     }
                 } else {
                     cookieStore.syncFromWebView(siteId, currentUrl)
@@ -529,6 +537,13 @@ class SiteWebAuthViewModel internal constructor(
         }
     }
 
+    private fun hasDiscourseSessionCookie(siteId: SiteId, urls: List<String>): Boolean =
+        urls.any { url ->
+            DISCOURSE_SESSION_COOKIE_NAMES.any { name ->
+                !cookieStore.cookieValue(siteId, url, name).isNullOrBlank()
+            }
+        }
+
     private fun coreLoginCookieNames(siteId: SiteId): List<String> = when (siteId) {
         SiteId.V2EX -> listOf("A2")
         // Discourse 的 `_forum_session` 会下发给匿名访客，仅 `_t` 表示已登录会话令牌。
@@ -640,6 +655,7 @@ class SiteWebAuthViewModel internal constructor(
 
     private companion object {
         const val BACK_REFRESH_TIMEOUT_MS = 2_500L
+        val DISCOURSE_SESSION_COOKIE_NAMES = listOf("_t", "_forum_session")
     }
 }
 

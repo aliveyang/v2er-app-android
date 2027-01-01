@@ -42,6 +42,9 @@ class DiscourseHttpClient(
     private val challengeDetector: ChallengeDetector,
     private val json: Json = DiscourseJson,
     trafficGate: SiteTrafficGate? = null,
+    private val clock: () -> Long = System::currentTimeMillis,
+    private val csrfRefreshWindowMs: Long = DEFAULT_CSRF_REFRESH_WINDOW_MS,
+    private val cfCircuitBreakerCooldownMs: Long = DEFAULT_CF_COOLDOWN_MS,
 ) {
     private val baseUrl: String = baseUrl.trimEnd('/')
     private val baseHttpUrl: HttpUrl? = this.baseUrl.toHttpUrlOrNull()
@@ -58,6 +61,12 @@ class DiscourseHttpClient(
 
     @Volatile
     private var cachedCsrf: String? = null
+
+    @Volatile
+    private var lastCsrfRefreshAtMs: Long = -1L
+
+    @Volatile
+    private var cfCooldownUntilMs: Long = -1L
 
     constructor(
         siteId: SiteId,
@@ -121,6 +130,7 @@ class DiscourseHttpClient(
      */
     suspend fun get(pathOrUrl: String): String {
         val url = resolveUrl(pathOrUrl)
+        checkNotCfCoolingDown(url)
         return gatedRead {
             val request = Request.Builder()
                 .url(url)
@@ -149,16 +159,23 @@ class DiscourseHttpClient(
             cachedCsrf?.let { return it }
         }
         return csrfMutex.withLock {
-            if (!forceRefresh) {
-                cachedCsrf?.let { return@withLock it }
+            val existing = cachedCsrf
+            if (existing != null) {
+                if (!forceRefresh) return@withLock existing
+                val refreshedAt = lastCsrfRefreshAtMs
+                val elapsed = clock() - refreshedAt
+                if (refreshedAt >= 0L && elapsed in 0L until csrfRefreshWindowMs) {
+                    return@withLock existing
+                }
             }
             val path = "/session/csrf.json"
             val url = resolveUrl(path)
+            checkNotCfCoolingDown(url)
             val body = gatedRead {
                 val request = Request.Builder()
                     .url(url)
                     .get()
-                    .applyCommonHeaders()
+                    .applyCommonHeaders(background = true)
                     .build()
                 val response = execute(request)
                 if (response.code !in 200..299) {
@@ -176,6 +193,7 @@ class DiscourseHttpClient(
                 throw ForumError.NetworkFailure(siteId, "无法获取 CSRF 令牌")
             }
             cachedCsrf = token
+            lastCsrfRefreshAtMs = clock()
             token
         }
     }
@@ -183,6 +201,30 @@ class DiscourseHttpClient(
     /** Drops the cached CSRF token so the next write re-fetches it. */
     fun clearCsrfToken() {
         cachedCsrf = null
+        lastCsrfRefreshAtMs = -1L
+        cfCooldownUntilMs = -1L
+    }
+
+    /** Resets any active Cloudflare challenge circuit breaker cooldown. */
+    fun clearChallengeCooldown() {
+        cfCooldownUntilMs = -1L
+    }
+
+    private fun checkNotCfCoolingDown(url: String) {
+        val until = cfCooldownUntilMs
+        if (until > 0L && clock() < until) {
+            throw ForumError.ChallengeRequired(siteId, url)
+        }
+    }
+
+    private fun recordCfChallenge() {
+        cfCooldownUntilMs = clock() + cfCircuitBreakerCooldownMs
+    }
+
+    private fun clearCfChallengeCooldown() {
+        if (cfCooldownUntilMs != -1L) {
+            cfCooldownUntilMs = -1L
+        }
     }
 
     /**
@@ -193,6 +235,7 @@ class DiscourseHttpClient(
         csrfMutex.withLock {
             if (cachedCsrf == staleToken) {
                 cachedCsrf = null
+                lastCsrfRefreshAtMs = -1L
             }
         }
     }
@@ -245,6 +288,7 @@ class DiscourseHttpClient(
     ): String {
         var csrfRetried = false
         while (true) {
+            checkNotCfCoolingDown(url)
             val token = ensureCsrfToken(forceRefresh = false)
             val requestBuilder = Request.Builder()
                 .url(url)
@@ -260,6 +304,7 @@ class DiscourseHttpClient(
                 return handleSuccess(response, url, path)
             }
             if (isChallenge(response)) {
+                recordCfChallenge()
                 throw ForumError.ChallengeRequired(siteId, url)
             }
             if (response.code == 403 && !csrfRetried) {
@@ -296,8 +341,10 @@ class DiscourseHttpClient(
         resource: String,
     ): String {
         if (isChallenge(response)) {
+            recordCfChallenge()
             throw ForumError.ChallengeRequired(siteId, requestUrl)
         }
+        clearCfChallengeCooldown()
         if (isLoginRedirectResponse(response)) {
             throw ForumError.AuthRequired(siteId)
         }
@@ -314,6 +361,7 @@ class DiscourseHttpClient(
         checkChallenge: Boolean = true,
     ): ForumError {
         if (checkChallenge && isChallenge(response)) {
+            recordCfChallenge()
             return ForumError.ChallengeRequired(siteId, requestUrl)
         }
         val details = parseErrorDetails(response.body)
@@ -406,10 +454,15 @@ class DiscourseHttpClient(
     private fun Headers.toMap(): Map<String, String> =
         toMultimap().mapValues { (_, values) -> values.firstOrNull().orEmpty() }
 
-    private fun Request.Builder.applyCommonHeaders(): Request.Builder = apply {
+    private fun Request.Builder.applyCommonHeaders(background: Boolean = false): Request.Builder = apply {
         header("Accept", "application/json")
         header("X-Requested-With", "XMLHttpRequest")
-        header("Discourse-Present", "true")
+        if (background) {
+            header(HEADER_DISCOURSE_BACKGROUND, "true")
+            removeHeader(HEADER_DISCOURSE_PRESENT)
+        } else {
+            header(HEADER_DISCOURSE_PRESENT, "true")
+        }
     }
 
     private data class RawResponse(
@@ -442,8 +495,12 @@ class DiscourseHttpClient(
     }
 
     companion object {
+        const val DEFAULT_CSRF_REFRESH_WINDOW_MS = 2_000L
+        const val DEFAULT_CF_COOLDOWN_MS = 15_000L
         private const val HEADER_CSRF_TOKEN = "X-CSRF-Token"
         private const val HEADER_CONTENT_TYPE = "Content-Type"
+        private const val HEADER_DISCOURSE_PRESENT = "Discourse-Present"
+        private const val HEADER_DISCOURSE_BACKGROUND = "Discourse-Background"
         private const val CONTENT_TYPE_HTML = "text/html"
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 

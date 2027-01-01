@@ -65,7 +65,6 @@ import java.util.concurrent.atomic.AtomicReference
  * of the public Discourse JSON API so any Discourse instance can be plugged in via
  * [DiscourseSiteConfig].
  */
-@Serializable(with = DiscourseForumSiteKeepSerializer::class)
 class DiscourseForumSite(
     val config: DiscourseSiteConfig,
     private val http: DiscourseHttpClient,
