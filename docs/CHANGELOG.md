@@ -2,6 +2,9 @@
 
 All notable changes to V2er Android app will be documented in this file.
 
+## v3.0.2 (Build 302)
+1. Fix: Restore the home news feed scroll position after returning from a topic page instead of jumping back to the top.
+
 ## v3.0.1 (Build 301)
 1. Fix: Render small emoji images in topics and replies at their natural size instead of upscaling them to full-width boxes, and support inline emoji mixing with surrounding text.
 2. Improvement: Optimize UX, caching, rich-text rendering, and async concurrency across v3 screens.
