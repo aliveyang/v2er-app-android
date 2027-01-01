@@ -70,6 +70,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -93,6 +95,29 @@ import me.ghui.v2er.v3.core.ui.component.LoadingState
 import me.ghui.v2er.v3.core.ui.component.TopicListItem
 import me.ghui.v2er.v3.core.ui.component.UserAvatar
 import me.ghui.v2er.v3.core.ui.component.V2erTopBar
+
+/** Saves each News tab's scroll position so Navigation restores it on back. */
+private val NewsListStateMapSaver: Saver<MutableMap<HomeTab, LazyListState>, Any> = Saver(
+    save = { states ->
+        states.entries
+            .filter { it.value.firstVisibleItemIndex > 0 || it.value.firstVisibleItemScrollOffset > 0 }
+            .associate { entry ->
+                entry.key.tabKey to listOf(
+                    entry.value.firstVisibleItemIndex,
+                    entry.value.firstVisibleItemScrollOffset,
+                )
+            }
+            .toMutableMap()
+    },
+    restore = { restored ->
+        @Suppress("UNCHECKED_CAST")
+        (restored as Map<String, List<Int>>).mapNotNull { (tabKey, value) ->
+            if (value.size < 2) return@mapNotNull null
+            val tab = HomeTab.entries.firstOrNull { it.tabKey == tabKey } ?: return@mapNotNull null
+            tab to LazyListState(firstVisibleItemIndex = value[0], firstVisibleItemScrollOffset = value[1])
+        }.toMap().toMutableMap()
+    },
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -119,7 +144,17 @@ fun HomeScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
-    val newsListStates = remember { mutableMapOf<HomeTab, LazyListState>() }
+    // Keep each News tab's scroll position during navigation; rememberSaveable so
+    // Navigation's SaveableStateHolder restores the position when Home is re-composed
+    // after the user pops back from a topic page.
+    val newsListStates = rememberSaveable(
+        saver = NewsListStateMapSaver,
+        init = {
+            mutableMapOf<HomeTab, LazyListState>().apply {
+                getOrPut(uiState.newsState.selectedTab) { LazyListState() }
+            }
+        },
+    )
     val activeNewsListState = newsListStates.getOrPut(uiState.newsState.selectedTab) {
         LazyListState()
     }
