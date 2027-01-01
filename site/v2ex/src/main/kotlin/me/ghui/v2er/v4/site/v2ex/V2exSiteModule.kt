@@ -30,7 +30,6 @@ object V2exSiteModule {
         trafficGate: SiteTrafficGate = SiteTrafficGate(),
     ): ForumSite {
         cookieStore.registerSiteHost(SiteId.V2EX, V2exSiteConfig.BASE_URL)
-        cookieStore.registerSiteHost(SiteId.V2EX, V2exSiteConfig.ALT_BASE_URL)
         return V2exForumSite(
             httpClientFactory = httpClientFactory,
             cookieStore = cookieStore,

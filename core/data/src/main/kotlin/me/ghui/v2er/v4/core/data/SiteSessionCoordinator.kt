@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import me.ghui.v2er.v4.core.data.cache.MultiSiteCacheCoordinator
+import me.ghui.v2er.v4.core.forum.ForumError
 import me.ghui.v2er.v4.core.forum.ForumSite
 import me.ghui.v2er.v4.core.forum.SiteId
 import me.ghui.v2er.v4.core.forum.SiteRegistry
@@ -19,6 +20,13 @@ import me.ghui.v2er.v4.core.network.SiteSessionGeneration
 import java.net.URI
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Singleton
+
+/** 账号刷新结果，用于区分「已登录」「明确未登录/会话失效」与「网络/验证失败」。 */
+sealed interface AccountRefreshResult {
+    data class LoggedIn(val account: UserAccount) : AccountRefreshResult
+    data object LoggedOut : AccountRefreshResult
+    data class Failed(val error: Throwable) : AccountRefreshResult
+}
 
 /**
  * Coordinates the active site selection, per-site session persistence and per-site cookie store.
@@ -56,22 +64,33 @@ class SiteSessionCoordinator(
         }
     }
 
-    suspend fun refreshAccount(siteId: SiteId): UserAccount? {
-        val site = siteRegistry.find(siteId) ?: return null
+    suspend fun refreshAccount(siteId: SiteId): UserAccount? =
+        (refreshAccountWithResult(siteId, allowChallengeRetry = false) as? AccountRefreshResult.LoggedIn)?.account
+
+    suspend fun refreshAccountWithResult(
+        siteId: SiteId,
+        allowChallengeRetry: Boolean = false,
+    ): AccountRefreshResult {
+        val site = siteRegistry.find(siteId) ?: return AccountRefreshResult.LoggedOut
         val genBefore = sessionGeneration?.currentSessionGen(siteId)
-        val previous = preferencesStore.observeAccount(siteId).first()
         val fetched = try {
-            site.auth.fetchCurrentAccount()
+            fetchCurrentAccountWithOptionalChallenge(site, siteId, allowChallengeRetry)
         } catch (cancel: CancellationException) {
             throw cancel
-        } catch (_: Throwable) {
-            // 网络异常时保留原有账号缓存。
-            return null
+        } catch (error: Throwable) {
+            // 网络或安全验证异常时保留原有账号缓存，但将失败结果透出给调用方。
+            return AccountRefreshResult.Failed(error)
         }
-        // 在站点互斥锁内二次校检 sessionGen，避免与并发 logout 产生 TOCTOU 竞态导致已登出账号复活。
+        // 在站点互斥锁内二次校检 sessionGen，避免与并发 logout 产生 TOCTOU 竞态导致已登出账号复活；
+        // 若期间另一并发登录已成功落盘，则直接回读最新账号，避免误报未登录。
         return sessionMutex(siteId).withLock {
+            val previous = preferencesStore.observeAccount(siteId).first()
             if (genBefore != null && sessionGeneration?.currentSessionGen(siteId) != genBefore) {
-                return@withLock null
+                return@withLock if (previous != null) {
+                    AccountRefreshResult.LoggedIn(previous)
+                } else {
+                    AccountRefreshResult.LoggedOut
+                }
             }
             if (fetched == null) {
                 // 服务端正常返回未登录/会话过期：先推进代际并失效缓存，再清理账号缓存，防止观察者抢用旧 epoch。
@@ -79,7 +98,7 @@ class SiteSessionCoordinator(
                     notifySessionChanged(siteId)
                 }
                 preferencesStore.clearAccount(siteId)
-                return@withLock null
+                return@withLock AccountRefreshResult.LoggedOut
             }
             val normalized = fetched.copy(siteId = siteId)
             val sessionChanged = previous == null ||
@@ -90,7 +109,29 @@ class SiteSessionCoordinator(
                 cacheCoordinator?.onSessionChanged(siteId)
             }
             preferencesStore.saveAccount(normalized)
-            normalized
+            AccountRefreshResult.LoggedIn(normalized)
+        }
+    }
+
+    private suspend fun fetchCurrentAccountWithOptionalChallenge(
+        site: ForumSite,
+        siteId: SiteId,
+        allowChallengeRetry: Boolean,
+    ): UserAccount? {
+        val usedClearanceGen = sessionGeneration?.currentClearanceGen(siteId)
+        return try {
+            site.auth.fetchCurrentAccount()
+        } catch (challenge: ForumError.ChallengeRequired) {
+            val bridge = challengeBridge
+            if (!allowChallengeRetry || bridge == null) throw challenge
+            val passed = bridge.requestChallenge(
+                siteId = siteId,
+                url = challenge.challengeUrl,
+                reason = challenge.reason,
+                usedClearanceGen = usedClearanceGen,
+            )
+            if (!passed) throw challenge
+            site.auth.fetchCurrentAccount()
         }
     }
 

@@ -25,6 +25,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -35,6 +37,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
@@ -52,10 +55,13 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+import me.ghui.v2er.v4.core.data.AccountRefreshResult
 import me.ghui.v2er.v4.core.data.SiteSessionCoordinator
+import me.ghui.v2er.v4.core.forum.ForumError
 import me.ghui.v2er.v4.core.forum.SiteId
 import me.ghui.v2er.v4.core.forum.SiteRegistry
 import me.ghui.v2er.v4.core.network.ChallengeBridge
@@ -128,6 +134,7 @@ class SiteWebAuthViewModel internal constructor(
         val baselineHeader: String?,
     ) {
         var hasRefreshed: Boolean = false
+        var lastRefreshedSucceeded: Boolean = false
         var lastRefreshedHeader: String? = null
     }
 
@@ -211,7 +218,11 @@ class SiteWebAuthViewModel internal constructor(
         challengeRequestId: String?,
         isPopup: Boolean = false,
     ) {
-        if (_sessionState.value is WebAuthSessionState.Completing) return
+        if (_sessionState.value is WebAuthSessionState.Completing ||
+            _sessionState.value is WebAuthSessionState.Settled
+        ) {
+            return
+        }
         if (!loginMode && challengeRequestId != null) {
             if (challengeRequestId in settledChallengeRequestIds) return
             trackChallenge(challengeRequestId)
@@ -229,7 +240,13 @@ class SiteWebAuthViewModel internal constructor(
             }
             val tracking = if (loginMode) ensureLoginTracking(siteId, currentUrl) else null
             withContext(ioDispatcher) {
-                cookieStore.syncFromWebView(siteId, currentUrl)
+                if (loginMode) {
+                    syncUrlsFor(siteId, currentUrl).forEach { targetUrl ->
+                        cookieStore.syncFromWebView(siteId, targetUrl)
+                    }
+                } else {
+                    cookieStore.syncFromWebView(siteId, currentUrl)
+                }
             }
             if (_sessionState.value is WebAuthSessionState.Completing) return@launch
             if (loginMode) {
@@ -268,6 +285,7 @@ class SiteWebAuthViewModel internal constructor(
         challengeRequestId: String?,
         onFinished: () -> Unit,
         extraSyncUrl: String? = null,
+        onIncomplete: ((String) -> Unit)? = null,
     ) {
         if (!completing.compareAndSet(false, true)) return
         mainPageFinishedJob?.cancel()
@@ -284,15 +302,8 @@ class SiteWebAuthViewModel internal constructor(
                     onFinished()
                     return@launch
                 }
-                // 优先按站点注册主 URL（或父页 currentUrl）同步 Cookie；Popup 不会改写父页 URL。
-                val syncUrls = linkedSetOf(
-                    resolveMainUrl(siteId, currentUrl),
-                    currentUrl,
-                )
-                if (!extraSyncUrl.isNullOrBlank()) {
-                    syncUrls.add(extraSyncUrl)
-                }
-                val nonBlankUrls = syncUrls.filter { it.isNotBlank() }
+                // 先同步当前页与弹窗页，最后同步站点注册主 URL，确保主域名会话 Cookie 为最新状态。
+                val nonBlankUrls = syncUrlsFor(siteId, currentUrl, extraSyncUrl)
                 withContext(ioDispatcher) {
                     nonBlankUrls.forEach { targetUrl ->
                         cookieStore.syncFromWebView(siteId, targetUrl)
@@ -300,8 +311,22 @@ class SiteWebAuthViewModel internal constructor(
                     cookieStore.flushPersistence(siteId)
                 }
                 if (loginMode) {
-                    refreshAccountSafely(siteId)
-                    settledOutcome = true
+                    val refreshResult = refreshAccountWithResultSafely(siteId)
+                    if (refreshResult is AccountRefreshResult.LoggedIn) {
+                        settledOutcome = true
+                    } else if (onIncomplete != null) {
+                        val message = when (refreshResult) {
+                            is AccountRefreshResult.Failed -> when (refreshResult.error) {
+                                is ForumError.ChallengeRequired -> "当前仍需安全验证，请在页面完成验证后再点「完成」"
+                                is ForumError.RateLimited -> "请求过于频繁，请稍后再试"
+                                else -> "同步账号状态失败，请检查网络后重试"
+                            }
+                            AccountRefreshResult.LoggedOut -> "尚未检测到登录状态，请确认已完成登录后再点「完成」"
+                            is AccountRefreshResult.LoggedIn -> ""
+                        }
+                        onIncomplete(message)
+                        return@launch
+                    }
                 } else if (challengeRequestId != null) {
                     if (challengeRequestId in settledChallengeRequestIds) {
                         settledOutcome = true
@@ -342,6 +367,86 @@ class SiteWebAuthViewModel internal constructor(
                 if (_sessionState.value !is WebAuthSessionState.Settled) {
                     completing.set(false)
                 }
+            }
+        }
+    }
+
+    /**
+     * 用户在登录页按返回键离开时：若检测到已写入登录 Cookie 或 Cookie 发生变化且尚未成功刷新账号，
+     * 则先落盘 Cookie 并刷新一次账号，再始终放行退出（不阻塞返回）。
+     */
+    fun finishOnBack(
+        siteId: SiteId,
+        currentUrl: String,
+        loginMode: Boolean,
+        challengeRequestId: String?,
+        onFinished: () -> Unit,
+        extraSyncUrl: String? = null,
+    ) {
+        if (!loginMode) {
+            cancel(challengeRequestId)
+            onFinished()
+            return
+        }
+        if (!completing.compareAndSet(false, true)) return
+        mainPageFinishedJob?.cancel()
+        popupPageFinishedJob?.cancel()
+        _sessionState.value = WebAuthSessionState.Completing
+        _isCompleting.value = true
+        viewModelScope.launch {
+            var loggedIn = false
+            try {
+                val tracking = ensureLoginTracking(siteId, currentUrl)
+                val nonBlankUrls = syncUrlsFor(siteId, currentUrl, extraSyncUrl)
+                val (currentHeader, hasCoreCookie) = withContext(ioDispatcher) {
+                    nonBlankUrls.forEach { targetUrl ->
+                        cookieStore.syncFromWebView(siteId, targetUrl)
+                    }
+                    cookieStore.flushPersistence(siteId)
+                    combinedCookieHeader(siteId, nonBlankUrls) to hasCoreLoginCookie(siteId, nonBlankUrls)
+                }
+                val alreadyLoggedInWithSameHeader = synchronized(tracking) {
+                    tracking.lastRefreshedSucceeded && tracking.lastRefreshedHeader == currentHeader
+                }
+                val hasKnownCoreCookies = coreLoginCookieNames(siteId).isNotEmpty()
+                val shouldRefresh = if (hasKnownCoreCookies) {
+                    // 已知站点仅在检测到真正登录令牌（如 V2EX 的 A2、Discourse 的 _t）时刷新，
+                    // 避免未登录返回被匿名 Cookie 变化拖入网络等待。
+                    hasCoreCookie
+                } else {
+                    tracking.baselineHeader != currentHeader
+                }
+                if (alreadyLoggedInWithSameHeader) {
+                    loggedIn = true
+                } else if (shouldRefresh) {
+                    val result = withTimeoutOrNull(BACK_REFRESH_TIMEOUT_MS) {
+                        refreshAccountWithResultSafely(siteId)
+                    }
+                    loggedIn = result is AccountRefreshResult.LoggedIn
+                    if (result != null) {
+                        synchronized(tracking) {
+                            tracking.hasRefreshed = true
+                            tracking.lastRefreshedSucceeded = loggedIn
+                            tracking.lastRefreshedHeader = currentHeader
+                        }
+                    }
+                }
+                _sessionState.value = WebAuthSessionState.Settled(succeeded = loggedIn)
+                onFinished()
+            } catch (cancel: CancellationException) {
+                completing.set(false)
+                _isCompleting.value = false
+                if (_sessionState.value is WebAuthSessionState.Completing) {
+                    _sessionState.value = WebAuthSessionState.Active
+                }
+                throw cancel
+            } finally {
+                _isCompleting.value = false
+                if (_sessionState.value is WebAuthSessionState.Completing) {
+                    _sessionState.value = WebAuthSessionState.Active
+                }
+                // finishOnBack 结束后始终释放 completing，避免外部退出回调未弹出时把用户永久锁死在登录页。
+                completing.set(false)
             }
         }
     }
@@ -389,8 +494,9 @@ class SiteWebAuthViewModel internal constructor(
 
     private suspend fun ensureLoginTracking(siteId: SiteId, url: String): LoginTrackingState {
         loginTracking[siteId.value]?.let { return it }
+        val urls = syncUrlsFor(siteId, url)
         val baselineHeader = withContext(ioDispatcher) {
-            cookieStore.getCookieHeader(siteId, url)
+            combinedCookieHeader(siteId, urls)
         }
         return loginTracking.putIfAbsent(
             siteId.value,
@@ -405,8 +511,9 @@ class SiteWebAuthViewModel internal constructor(
     ) {
         // 登录页、signin 与 CF 中间跳转页不刷新账号，避免反复请求 /session/current.json。
         if (looksLikeChallengeOrLogin(currentUrl)) return
+        val urls = syncUrlsFor(siteId, currentUrl)
         val (currentHeader, hasCoreCookie) = withContext(ioDispatcher) {
-            cookieStore.getCookieHeader(siteId, currentUrl) to hasCoreLoginCookie(siteId, currentUrl)
+            combinedCookieHeader(siteId, urls) to hasCoreLoginCookie(siteId, urls)
         }
         val headerChanged = tracking.baselineHeader != currentHeader
         if (!hasCoreCookie && !headerChanged) return
@@ -414,20 +521,51 @@ class SiteWebAuthViewModel internal constructor(
             tracking.hasRefreshed && tracking.lastRefreshedHeader == currentHeader
         }
         if (alreadyRefreshed) return
-        refreshAccountSafely(siteId)
+        val result = refreshAccountWithResultSafely(siteId)
         synchronized(tracking) {
             tracking.hasRefreshed = true
+            tracking.lastRefreshedSucceeded = result is AccountRefreshResult.LoggedIn
             tracking.lastRefreshedHeader = currentHeader
         }
     }
 
-    private fun hasCoreLoginCookie(siteId: SiteId, url: String): Boolean {
-        val names = when (siteId) {
-            SiteId.V2EX -> listOf("A2")
-            SiteId.LINUX_DO -> listOf("_t", "_forum_session")
-            else -> emptyList()
+    private fun coreLoginCookieNames(siteId: SiteId): List<String> = when (siteId) {
+        SiteId.V2EX -> listOf("A2")
+        // Discourse 的 `_forum_session` 会下发给匿名访客，仅 `_t` 表示已登录会话令牌。
+        SiteId.LINUX_DO -> listOf("_t")
+        else -> emptyList()
+    }
+
+    private fun hasCoreLoginCookie(siteId: SiteId, urls: List<String>): Boolean {
+        val names = coreLoginCookieNames(siteId)
+        if (names.isEmpty()) return false
+        return urls.any { url ->
+            names.any { name -> !cookieStore.cookieValue(siteId, url, name).isNullOrBlank() }
         }
-        return names.any { name -> !cookieStore.cookieValue(siteId, url, name).isNullOrBlank() }
+    }
+
+    private fun combinedCookieHeader(siteId: SiteId, urls: List<String>): String? {
+        val parts = urls.mapNotNull { url ->
+            cookieStore.getCookieHeader(siteId, url)?.takeIf { it.isNotBlank() }
+        }.distinct()
+        return if (parts.isEmpty()) null else parts.joinToString(" | ")
+    }
+
+    private fun syncUrlsFor(
+        siteId: SiteId,
+        currentUrl: String,
+        extraSyncUrl: String? = null,
+    ): List<String> {
+        val urls = linkedSetOf<String>()
+        if (currentUrl.isNotBlank()) urls.add(currentUrl)
+        if (!extraSyncUrl.isNullOrBlank()) urls.add(extraSyncUrl)
+        val mainUrl = resolveMainUrl(siteId, currentUrl)
+        if (mainUrl.isNotBlank()) {
+            // 将主站 URL 放到最后，确保主域名会话 Cookie 始终是最新同步结果。
+            urls.remove(mainUrl)
+            urls.add(mainUrl)
+        }
+        return urls.toList()
     }
 
     private fun resolveLatestClearance(siteId: SiteId, candidateUrls: List<String>): String? {
@@ -454,15 +592,14 @@ class SiteWebAuthViewModel internal constructor(
         }
     }
 
-    private suspend fun refreshAccountSafely(siteId: SiteId) {
+    private suspend fun refreshAccountWithResultSafely(siteId: SiteId): AccountRefreshResult =
         try {
-            sessionCoordinator.refreshAccount(siteId)
+            sessionCoordinator.refreshAccountWithResult(siteId, allowChallengeRetry = false)
         } catch (cancel: kotlinx.coroutines.CancellationException) {
             throw cancel
-        } catch (_: Throwable) {
-            // 登录页可能尚未完成，忽略本次账号刷新失败。
+        } catch (error: Throwable) {
+            AccountRefreshResult.Failed(error)
         }
-    }
 
     private fun looksLikeChallengeOrLogin(url: String): Boolean {
         val normalized = normalizeTransientUrl(url)
@@ -500,6 +637,10 @@ class SiteWebAuthViewModel internal constructor(
         val rebuiltQuery = if (keptParams.isEmpty()) "" else "?" + keptParams.joinToString("&")
         return base + rebuiltQuery + fragment
     }
+
+    private companion object {
+        const val BACK_REFRESH_TIMEOUT_MS = 2_500L
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -522,6 +663,8 @@ fun SiteWebAuthScreen(
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var popupWebView by remember { mutableStateOf<WebView?>(null) }
     val isCompleting by viewModel.isCompleting.collectAsStateWithLifecycle()
+    val snackbarHostState = remember { SnackbarHostState() }
+    val snackbarScope = rememberCoroutineScope()
 
     fun isAllowedNavigationUrl(targetUrl: String?): Boolean {
         val scheme = targetUrl?.trim()?.substringBefore(':', "")?.lowercase(Locale.ROOT)
@@ -577,8 +720,14 @@ fun SiteWebAuthScreen(
             popup != null -> closePopup()
             webView != null && webView.canGoBack() -> webView.goBack()
             else -> {
-                viewModel.cancel(challengeRequestId)
-                onCancel()
+                viewModel.finishOnBack(
+                    siteId = siteId,
+                    currentUrl = currentUrl,
+                    loginMode = loginMode,
+                    challengeRequestId = challengeRequestId,
+                    onFinished = onCancel,
+                    extraSyncUrl = popupUrl,
+                )
             }
         }
     }
@@ -605,6 +754,7 @@ fun SiteWebAuthScreen(
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = {
@@ -617,8 +767,14 @@ fun SiteWebAuthScreen(
                     IconButton(
                         enabled = !isCompleting,
                         onClick = {
-                            viewModel.cancel(challengeRequestId)
-                            onCancel()
+                            viewModel.finishOnBack(
+                                siteId = siteId,
+                                currentUrl = currentUrl,
+                                loginMode = loginMode,
+                                challengeRequestId = challengeRequestId,
+                                onFinished = onCancel,
+                                extraSyncUrl = popupUrl,
+                            )
                         },
                     ) {
                         Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回")
@@ -642,6 +798,16 @@ fun SiteWebAuthScreen(
                                 challengeRequestId = challengeRequestId,
                                 onFinished = onDone,
                                 extraSyncUrl = popupUrl,
+                                onIncomplete = if (loginMode) {
+                                    { message ->
+                                        snackbarScope.launch {
+                                            snackbarHostState.currentSnackbarData?.dismiss()
+                                            snackbarHostState.showSnackbar(message)
+                                        }
+                                    }
+                                } else {
+                                    null
+                                },
                             )
                         },
                         enabled = !isCompleting,

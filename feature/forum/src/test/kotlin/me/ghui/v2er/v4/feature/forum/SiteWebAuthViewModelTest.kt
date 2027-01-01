@@ -606,6 +606,116 @@ class SiteWebAuthViewModelTest {
         assertEquals(1L, generation.currentClearanceGen(SiteId.LINUX_DO))
     }
 
+    @Test
+    fun `login complete reports incomplete message instead of closing when not logged in`() = runTest {
+        val site = FakeAuthSite(linuxDoDescriptor())
+        val env = TestAuthEnv(listOf(site))
+        val webViewCookies = mutableMapOf<String, String>()
+        val cookieStore = newCookieStore(webViewCookies, SiteId.LINUX_DO, "https://linux.do")
+        val generation = SiteSessionGeneration()
+        val viewModel = SiteWebAuthViewModel(
+            cookieStore = cookieStore,
+            userAgentProvider = SiteUserAgentProvider(),
+            sessionCoordinator = SiteSessionCoordinator(env.registry, env.prefs, cookieStore, generation),
+            challengeBridge = ChallengeBridge(generation),
+            ioDispatcher = testDispatcher,
+            sessionGeneration = generation,
+            siteRegistry = env.registry,
+        )
+
+        var finishedCalls = 0
+        var incompleteMessage: String? = null
+        viewModel.complete(
+            siteId = SiteId.LINUX_DO,
+            currentUrl = "https://linux.do/login",
+            loginMode = true,
+            challengeRequestId = null,
+            onFinished = { finishedCalls++ },
+            onIncomplete = { incompleteMessage = it },
+        )
+        advanceUntilIdle()
+
+        assertEquals(0, finishedCalls)
+        assertNotNull(incompleteMessage)
+        assertFalse(viewModel.isCompleting.value)
+        assertEquals(WebAuthSessionState.Active, viewModel.sessionState.value)
+
+        // Once account resolves, complete closes cleanly.
+        site.fetchedAccount = UserAccount(SiteId.LINUX_DO, "u1", "alice")
+        viewModel.complete(
+            siteId = SiteId.LINUX_DO,
+            currentUrl = "https://linux.do/",
+            loginMode = true,
+            challengeRequestId = null,
+            onFinished = { finishedCalls++ },
+            onIncomplete = { incompleteMessage = it },
+        )
+        advanceUntilIdle()
+
+        assertEquals(1, finishedCalls)
+        assertEquals(WebAuthSessionState.Settled(succeeded = true), viewModel.sessionState.value)
+    }
+
+    @Test
+    fun `login finishOnBack refreshes account when cookie present and exits immediately when untouched`() = runTest {
+        val site = FakeAuthSite(linuxDoDescriptor())
+        site.fetchedAccount = UserAccount(SiteId.LINUX_DO, "u1", "alice")
+        val env = TestAuthEnv(listOf(site))
+        val webViewCookies = mutableMapOf<String, String>()
+        val cookieStore = newCookieStore(webViewCookies, SiteId.LINUX_DO, "https://linux.do")
+        val generation = SiteSessionGeneration()
+        val viewModel = SiteWebAuthViewModel(
+            cookieStore = cookieStore,
+            userAgentProvider = SiteUserAgentProvider(),
+            sessionCoordinator = SiteSessionCoordinator(env.registry, env.prefs, cookieStore, generation),
+            challengeBridge = ChallengeBridge(generation),
+            ioDispatcher = testDispatcher,
+            sessionGeneration = generation,
+            siteRegistry = env.registry,
+        )
+
+        // Case 1: User opens login page, anonymous _forum_session is set, then presses Back -> no network refresh.
+        viewModel.trackLogin(SiteId.LINUX_DO, "https://linux.do/login")
+        advanceUntilIdle()
+        webViewCookies["https://linux.do/"] = "_forum_session=anon"
+        webViewCookies["https://linux.do/login"] = "_forum_session=anon"
+        var exited = 0
+        viewModel.finishOnBack(
+            siteId = SiteId.LINUX_DO,
+            currentUrl = "https://linux.do/login",
+            loginMode = true,
+            challengeRequestId = null,
+            onFinished = { exited++ },
+        )
+        advanceUntilIdle()
+        assertEquals(1, exited)
+        assertEquals(0, site.fetchAccountCalls)
+
+        // Case 2: Fresh VM where user logged in via SPA (_t written on canonical root) then presses Back.
+        val viewModel2 = SiteWebAuthViewModel(
+            cookieStore = cookieStore,
+            userAgentProvider = SiteUserAgentProvider(),
+            sessionCoordinator = SiteSessionCoordinator(env.registry, env.prefs, cookieStore, generation),
+            challengeBridge = ChallengeBridge(generation),
+            ioDispatcher = testDispatcher,
+            sessionGeneration = generation,
+            siteRegistry = env.registry,
+        )
+        viewModel2.trackLogin(SiteId.LINUX_DO, "https://linux.do/login")
+        advanceUntilIdle()
+        webViewCookies["https://linux.do/"] = "_t=spa-session; _forum_session=anon"
+        viewModel2.finishOnBack(
+            siteId = SiteId.LINUX_DO,
+            currentUrl = "https://linux.do/login",
+            loginMode = true,
+            challengeRequestId = null,
+            onFinished = { exited++ },
+        )
+        advanceUntilIdle()
+        assertEquals(2, exited)
+        assertEquals(1, site.fetchAccountCalls)
+    }
+
     // ---------------------------------------------------------------------
     // Fixtures
     // ---------------------------------------------------------------------

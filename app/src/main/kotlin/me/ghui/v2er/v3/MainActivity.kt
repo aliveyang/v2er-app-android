@@ -38,7 +38,9 @@ import me.ghui.v2er.v3.core.model.DarkModeMode
 import me.ghui.v2er.v3.core.ui.theme.LocalV2erDarkTheme
 import me.ghui.v2er.v3.core.ui.theme.V2erTheme
 import me.ghui.v2er.v3.navigation.DeepLinkParser
+import me.ghui.v2er.v4.core.data.AccountRefreshResult
 import me.ghui.v2er.v4.core.data.SiteSessionCoordinator
+import me.ghui.v2er.v4.core.forum.ForumError
 import me.ghui.v2er.v4.core.forum.SiteId
 import me.ghui.v2er.v4.core.forum.SiteRegistry
 import me.ghui.v2er.v4.core.network.ChallengeBridge
@@ -242,22 +244,54 @@ class MainActivity : ComponentActivity() {
             return true
         }
         val appContext = applicationContext
-        // 使用 NonCancellable 包裹核心授权换取与账号刷新，避免回调瞬间屏幕旋转导致 LaunchedEffect 取消静默丢登录。
-        val result = withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
+        // 仅用 NonCancellable 包裹无 UI 挂起的核心授权换取与首次账号刷新；
+        // 若遇 Cloudflare 盾需弹窗过盾，在可取消作用域中发起，防止 Activity 销毁后 ChallengeBridge 永久滞留。
+        val (result, initialAccountResult) = withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
             val sessionGen = siteSessionGeneration.currentSessionGen(siteId)
             val authResult = DiscourseUserApiKeyAuthBridge.handleAuthRedirect(site, rawUrl.orEmpty(), sessionGen)
-            if (authResult.success) {
-                siteSessionCoordinator.refreshAccount(siteId)
+            val refreshed = if (authResult.success) {
+                siteSessionCoordinator.refreshAccountWithResult(siteId, allowChallengeRetry = false)
+            } else {
+                null
             }
-            authResult
+            authResult to refreshed
+        }
+        val accountResult = if (
+            result.success &&
+            initialAccountResult is AccountRefreshResult.Failed &&
+            initialAccountResult.error is ForumError.ChallengeRequired
+        ) {
+            withContext(Dispatchers.IO) {
+                siteSessionCoordinator.refreshAccountWithResult(siteId, allowChallengeRetry = true)
+            }
+        } else {
+            initialAccountResult
         }
         if (result.success) {
-            Toast.makeText(appContext, "登录成功", Toast.LENGTH_SHORT).show()
-            val onWebAuthScreen = runCatching {
-                navController.currentBackStackEntry?.toRoute<V4Route.WebAuth>()
-            }.getOrNull() != null
-            if (onWebAuthScreen) {
-                navController.popBackStack()
+            when (accountResult) {
+                is AccountRefreshResult.LoggedIn -> {
+                    Toast.makeText(appContext, "登录成功", Toast.LENGTH_SHORT).show()
+                    val onWebAuthScreen = runCatching {
+                        navController.currentBackStackEntry?.toRoute<V4Route.WebAuth>()
+                    }.getOrNull() != null
+                    if (onWebAuthScreen) {
+                        navController.popBackStack()
+                    }
+                }
+                AccountRefreshResult.LoggedOut, null -> {
+                    Toast.makeText(
+                        appContext,
+                        "授权回调已完成，但未获取到登录状态，请重试或使用应用内网页登录。",
+                        Toast.LENGTH_LONG,
+                    ).show()
+                }
+                is AccountRefreshResult.Failed -> {
+                    Toast.makeText(
+                        appContext,
+                        "授权已完成，但同步账号状态失败，请稍后重试。",
+                        Toast.LENGTH_LONG,
+                    ).show()
+                }
             }
         } else {
             val reason = result.message.ifBlank { "授权失败" }

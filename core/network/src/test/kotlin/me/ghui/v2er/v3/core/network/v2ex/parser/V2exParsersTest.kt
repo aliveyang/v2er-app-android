@@ -342,6 +342,43 @@ class V2exParsersTest {
     }
 
     @Test
+    fun userParser_dailyCheckInParsesMobileSiteHeaderLayout() {
+        val html = """
+            <html><body>
+              <header id="site-header">
+                <a href="/" id="site-header-logo"><div id="LogoMobile"></div></a>
+                <div id="site-header-menu">
+                  <button id="menu-entry">
+                    <img class="avatar" src="//cdn.v2ex.com/gravatar/abc123?s=48" />
+                  </button>
+                  <div id="menu-body" class="box">
+                    <div class="cell">
+                      <a href="/" class="top">首页</a>
+                      <a href="/member/mobile_user" class="top">mobile_user</a>
+                      <a href="/settings" class="top">设置</a>
+                    </div>
+                  </div>
+                </div>
+              </header>
+              <div id="Wrapper">
+                <div class="box">
+                  <div class="header"><a href="/">V2EX</a> &rsaquo; 日常任务</div>
+                  <div class="cell"><a href="/member/other">other</a></div>
+                  <div class="cell"><h1>每日登录奖励</h1></div>
+                  <div class="cell">已连续登录 7 天</div>
+                  <div class="cell"><input type="button" onclick="location.href = '/balance';" /></div>
+                </div>
+              </div>
+            </body></html>
+        """.trimIndent()
+        val info = UserParser.parseDailyCheckIn(html)
+        assertEquals("mobile_user", info.username)
+        assertEquals("https://cdn.v2ex.com/gravatar/abc123?s=48", info.avatar)
+        assertEquals(7, info.consecutiveDays)
+        assertTrue(info.hasCheckedIn)
+    }
+
+    @Test
     fun notificationParser_parsesExpectedFields() {
         val notifHtml = """
             <div id="Main"><div class="box">

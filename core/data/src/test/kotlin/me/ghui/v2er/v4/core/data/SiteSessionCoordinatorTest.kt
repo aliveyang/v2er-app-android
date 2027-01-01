@@ -387,6 +387,88 @@ class SiteSessionCoordinatorTest {
         assertFalse(cacheStack.feed.getStale(SiteId.V2EX, "all", "1")!!.items.isEmpty())
     }
 
+    @Test
+    fun refreshAccountWithResult_retriesAfterChallengeWhenAllowed_andReportsFailureOtherwise() = runTest {
+        val prefs = MultiSitePreferencesStore(InMemoryPreferencesDataStore())
+        val challengeBridge = me.ghui.v2er.v4.core.network.ChallengeBridge()
+        val site = FakeSite(SiteId.LINUX_DO, "https://linux.do")
+        var attempts = 0
+        site.accountProvider = {
+            attempts++
+            if (attempts == 1) {
+                throw me.ghui.v2er.v4.core.forum.ForumError.ChallengeRequired(
+                    siteId = SiteId.LINUX_DO,
+                    challengeUrl = "https://linux.do/session/current.json",
+                    reason = "cf",
+                )
+            }
+            UserAccount(SiteId.LINUX_DO, "u1", "alice")
+        }
+        val coordinator = SiteSessionCoordinator(
+            siteRegistry = InMemorySiteRegistry(listOf(site)),
+            preferencesStore = prefs,
+            cookieStore = SiteCookieStore(
+                persistence = InMemorySiteCookiePersistence(),
+                webViewBridge = NoOpWebViewBridge(),
+            ),
+            challengeBridge = challengeBridge,
+        )
+
+        // Without challenge retry: returns Failed immediately.
+        val noRetry = coordinator.refreshAccountWithResult(SiteId.LINUX_DO, allowChallengeRetry = false)
+        assertTrue(noRetry is AccountRefreshResult.Failed)
+        assertNull(prefs.observeAccount(SiteId.LINUX_DO).first())
+
+        // With challenge retry: suspends on ChallengeBridge, retries on completion, and saves account.
+        attempts = 0
+        val job = async {
+            coordinator.refreshAccountWithResult(SiteId.LINUX_DO, allowChallengeRetry = true)
+        }
+        testScheduler.runCurrent()
+        val pending = challengeBridge.pendingChallenge.value
+        assertNotNull(pending)
+        challengeBridge.completeChallenge(pending!!.id, true)
+        val retried = job.await()
+        assertTrue(retried is AccountRefreshResult.LoggedIn)
+        assertEquals("alice", (retried as AccountRefreshResult.LoggedIn).account.username)
+        assertEquals("alice", prefs.observeAccount(SiteId.LINUX_DO).first()?.username)
+    }
+
+    @Test
+    fun refreshAccountWithResult_concurrentLoginRefreshesBothReportLoggedIn() = runTest {
+        val prefs = MultiSitePreferencesStore(InMemoryPreferencesDataStore())
+        val sessionGeneration = SiteSessionGeneration()
+        val site = FakeSite(SiteId.V2EX, "https://www.v2ex.com")
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        var entered = 0
+        site.accountProvider = {
+            entered++
+            if (entered == 2) gate.complete(Unit)
+            gate.await()
+            UserAccount(SiteId.V2EX, "u1", "alice")
+        }
+        val coordinator = SiteSessionCoordinator(
+            siteRegistry = InMemorySiteRegistry(listOf(site)),
+            preferencesStore = prefs,
+            cookieStore = SiteCookieStore(
+                persistence = InMemorySiteCookiePersistence(),
+                webViewBridge = NoOpWebViewBridge(),
+                sessionGeneration = sessionGeneration,
+            ),
+            sessionGeneration = sessionGeneration,
+        )
+
+        val first = async { coordinator.refreshAccountWithResult(SiteId.V2EX) }
+        val second = async { coordinator.refreshAccountWithResult(SiteId.V2EX) }
+
+        val r1 = first.await()
+        val r2 = second.await()
+        assertTrue(r1 is AccountRefreshResult.LoggedIn)
+        assertTrue(r2 is AccountRefreshResult.LoggedIn)
+        assertEquals("alice", (r1 as AccountRefreshResult.LoggedIn).account.username)
+        assertEquals("alice", (r2 as AccountRefreshResult.LoggedIn).account.username)
+    }
+
     private class FakeSite(siteId: SiteId, baseUrl: String) : ForumSite {
         var accountProvider: suspend () -> UserAccount? = { null }
         var logoutCalls: Int = 0

@@ -835,6 +835,54 @@ class SiteNetworkIsolationTest {
     }
 
     @Test
+    fun siteCookieStore_syncFromWebView_preservesDistinctHostOnlySessionCookiesAcrossWwwAndRoot() {
+        val info = mapOf(
+            "https://www.v2ex.com/" to listOf(
+                "A2=v2ex-token; domain=.v2ex.com; path=/; secure; httponly",
+            ),
+            "https://v2ex.com/" to listOf(
+                "A2=v2ex-token; domain=.v2ex.com; path=/; secure; httponly",
+            ),
+        )
+        val bridge = object : SiteWebViewBridge {
+            override fun getCookie(url: String): String? = null
+            override fun setCookie(url: String, cookieHeader: String) = Unit
+            override fun flush() = Unit
+            override fun getCookieInfo(url: String): List<String> = info[url].orEmpty()
+        }
+        val store = SiteCookieStore(webViewBridge = bridge)
+        store.registerSiteHost(SiteId.V2EX, "https://www.v2ex.com")
+
+        store.syncFromWebView(SiteId.V2EX, "https://www.v2ex.com/")
+        store.syncFromWebView(SiteId.V2EX, "https://v2ex.com/")
+
+        // Syncing root v2ex.com must NOT wipe out www.v2ex.com's host-only A2 cookie.
+        assertEquals("v2ex-token", store.cookieValue(SiteId.V2EX, "https://www.v2ex.com/mission/daily", "A2"))
+        assertEquals("v2ex-token", store.cookieValue(SiteId.V2EX, "https://v2ex.com/", "A2"))
+        assertNull(store.cookieValue(SiteId.V2EX, "https://api.v2ex.com/", "A2"))
+    }
+
+    @Test
+    fun siteCookieStore_syncFromWebView_rejectsPublicSuffixDomainCookiesInFallback() {
+        val bridge = object : SiteWebViewBridge {
+            override fun getCookie(url: String): String? = null
+            override fun setCookie(url: String, cookieHeader: String) = Unit
+            override fun flush() = Unit
+            override fun getCookieInfo(url: String): List<String> = listOf(
+                "tracker=evil; domain=.com; path=/; secure",
+                "ok=1; domain=.v2ex.com; path=/; secure",
+            )
+        }
+        val store = SiteCookieStore(webViewBridge = bridge)
+        store.registerSiteHost(SiteId.V2EX, "https://www.v2ex.com")
+
+        store.syncFromWebView(SiteId.V2EX, "https://www.v2ex.com/")
+
+        assertNull(store.cookieValue(SiteId.V2EX, "https://www.v2ex.com/", "tracker"))
+        assertEquals("1", store.cookieValue(SiteId.V2EX, "https://www.v2ex.com/", "ok"))
+    }
+
+    @Test
     fun siteCookieStore_doesNotPersistTemporaryCfCookies_andIgnoresLegacyPersistedCf() {
         val persistence = InMemorySiteCookiePersistence()
         val store = SiteCookieStore(persistence)

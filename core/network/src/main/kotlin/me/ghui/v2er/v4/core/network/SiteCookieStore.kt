@@ -541,12 +541,22 @@ class SiteCookieStore(
                 for (cookie in parsed) {
                     if (cookie.expiresAt > now) {
                         val isCf = isTemporaryCfCookieName(cookie.name)
-                        // 移除同名同路径旧 Cookie，避免 domain=v2ex.com 与 domain=www.v2ex.com 并存或残留旧 cf_clearance，
-                        // 同时保留同名不同路径的 Cookie。
+                        // 移除同名同路径的冲突旧 Cookie（同域覆盖、重叠域含通配域或临时 CF Cookie），
+                        // 但保留不同 host 的独立 host-only 会话 Cookie（例如 www.v2ex.com 与 v2ex.com 各自同步时不互相抹除）。
                         val iterator = entries.entries.iterator()
                         while (iterator.hasNext()) {
                             val existing = iterator.next().value
-                            if (existing.name == cookie.name && existing.path == cookie.path) {
+                            val sameNameAndPath = existing.name == cookie.name && existing.path == cookie.path
+                            val domainsOverlap = hostsOverlap(
+                                existing.domain.lowercase(Locale.ROOT),
+                                cookie.domain.lowercase(Locale.ROOT),
+                            )
+                            val shouldReplace = sameNameAndPath && (
+                                isCf ||
+                                    existing.domain.equals(cookie.domain, ignoreCase = true) ||
+                                    (domainsOverlap && (!cookie.hostOnly || !existing.hostOnly))
+                                )
+                            if (shouldReplace) {
                                 iterator.remove()
                             }
                         }
@@ -1004,9 +1014,29 @@ class SiteCookieStore(
     ): Cookie? {
         val trimmed = raw.trim()
         if (trimmed.isEmpty() || !trimmed.contains('=')) return null
-        val explicitDomain = DOMAIN_ATTRIBUTE_REGEX.containsMatchIn(trimmed)
+        val extractedDomain = extractCookieDomain(trimmed)
+        val explicitDomain = extractedDomain != null
         val sanitized = sanitizeCookieInfo(trimmed)
-        val parsed = Cookie.parse(rootUrl, sanitized) ?: return null
+        val parseResult = runCatching { Cookie.parse(rootUrl, sanitized) }
+        val parsed = if (parseResult.isSuccess) {
+            // Cookie.parse 正常返回 null 表示被 PSL/RFC 合法拒绝，绝不进入回退绕过校验。
+            parseResult.getOrNull()
+        } else {
+            // 仅在无 Android Context 导致 PublicSuffixDatabase 抛异常时，严格限定在站点根域 cookieDomain 内回退解析。
+            val normalizedHost = requestHost.lowercase(Locale.ROOT)
+            val allowedRoot = cookieDomain?.lowercase(Locale.ROOT)
+            val sameSiteDomain = extractedDomain?.takeIf { domain ->
+                val isSelfOrParent = normalizedHost == domain || normalizedHost.endsWith(".$domain")
+                val withinSiteRoot = if (allowedRoot != null) {
+                    domain == allowedRoot || domain.endsWith(".$allowedRoot")
+                } else {
+                    domain == normalizedHost
+                }
+                isSelfOrParent && withinSiteRoot && domain.contains('.') && !isIpAddress(domain)
+            }
+            val fallbackUrl = sameSiteDomain?.let { buildUrlForHost(it) } ?: return null
+            runCatching { Cookie.parse(fallbackUrl, sanitized) }.getOrNull()
+        } ?: return null
         return normalizeSyncedCookie(parsed, requestHost, cookieDomain, explicitDomain, preserveHostOnly = true)
     }
 

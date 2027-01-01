@@ -91,12 +91,25 @@ object UserParser {
 
     fun parseDailyCheckIn(html: String): DailyCheckInInfo {
         val doc = Jsoup.parse(html)
-        val userLink = doc.selectFirst("div#Top a[href^=/member/]")?.attr("href")
+        val userLink = doc.selectFirst("header#site-header a[href^=/member/]")?.attr("href")
+            ?: doc.selectFirst("header#site-header a[href*=/member/]")?.attr("href")
+            ?: doc.selectFirst("div#menu-body a[href^=/member/]")?.attr("href")
+            ?: doc.selectFirst("div#menu-body a[href*=/member/]")?.attr("href")
+            ?: doc.selectFirst("div#Top a[href^=/member/]")?.attr("href")
             ?: doc.selectFirst("div#Top a[href*=/member/]")?.attr("href")
             ?: doc.selectFirst("div.header a[href^=/member/]")?.attr("href")
             ?: doc.selectFirst("div.user_card a[href^=/member/]")?.attr("href")
         val username = ParserUtils.extractUsernameFromMemberLink(userLink)
-        val avatar = ParserUtils.normalizeAvatar(doc.selectFirst("img[src*=avatar/]")?.attr("src"))
+        val avatarSrc = listOf(
+            "header#site-header img.avatar",
+            "header#site-header img[src*=avatar/]",
+            "header#site-header img[src*=gravatar/]",
+            "img[src*=avatar/]",
+            "img[src*=gravatar/]",
+        ).firstNotNullOfOrNull { selector ->
+            doc.selectFirst(selector)?.attr("src")?.takeIf { it.isNotBlank() }
+        }
+        val avatar = ParserUtils.normalizeAvatar(avatarSrc)
         val title = doc.selectFirst("h1")?.text()?.trim().orEmpty()
         val daysText = doc.selectFirst("div.cell:contains(已连续)")?.text().orEmpty()
         val days = consecutiveDaysRegex.find(daysText)?.groupValues?.get(1)?.toIntOrNull()

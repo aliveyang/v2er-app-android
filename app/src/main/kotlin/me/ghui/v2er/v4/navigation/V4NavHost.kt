@@ -149,9 +149,13 @@ fun V4NavHost(
         }
     }
 
-    // 登录/验证完成回调可能发生在页面短暂非 RESUMED 状态，不能复用带 RESUMED 防抖的 onBack。
-    val onWebAuthDone: () -> Unit = {
-        if (navController.previousBackStackEntry != null) {
+    // 登录/验证完成或返回回调可能发生在页面短暂非 RESUMED 状态，不能复用带 RESUMED 防抖的 onBack；
+    // 通过校验栈顶仍是 V4Route.WebAuth 保证幂等，避免重复触发误弹下层页面。
+    val onWebAuthExit: () -> Unit = {
+        val isWebAuthTop = runCatching {
+            navController.currentBackStackEntry?.toRoute<V4Route.WebAuth>()
+        }.getOrNull() != null
+        if (isWebAuthTop && navController.previousBackStackEntry != null) {
             navController.popBackStack()
         }
     }
@@ -320,8 +324,8 @@ fun V4NavHost(
                     url = route.url,
                     title = route.title,
                     challengeRequestId = null,
-                    onDone = onWebAuthDone,
-                    onCancel = onBack,
+                    onDone = onWebAuthExit,
+                    onCancel = onWebAuthExit,
                     onBrowserAuthClick = browserAuthClick,
                 )
             }
