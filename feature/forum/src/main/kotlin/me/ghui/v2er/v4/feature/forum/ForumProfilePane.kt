@@ -13,9 +13,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
-import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.Tune
+import me.ghui.v2er.v3.core.ui.icon.V2erIcons
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
@@ -116,7 +115,7 @@ internal fun ForumProfilePane(
         V2erDivider()
 
         ListItem(
-            leadingContent = { Icon(Icons.Outlined.Tune, contentDescription = null) },
+            leadingContent = { Icon(V2erIcons.Tune, contentDescription = null) },
             headlineContent = { Text("${site.displayName} 站点配置") },
             trailingContent = {
                 Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = null)
@@ -138,7 +137,7 @@ internal fun ForumProfilePane(
             ListItem(
                 leadingContent = {
                     Icon(
-                        Icons.AutoMirrored.Outlined.Logout,
+                        V2erIcons.Logout,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.error,
                     )

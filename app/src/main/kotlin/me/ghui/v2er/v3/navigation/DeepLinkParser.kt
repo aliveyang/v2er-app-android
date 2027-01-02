@@ -28,7 +28,11 @@ object DeepLinkParser {
 
     private const val DEFAULT_V2EX_ORIGIN = "https://www.v2ex.com"
 
-    fun parse(rawUrl: String?, mirrorOrigin: String = ""): ParsedDeepLink? {
+    fun parse(
+        rawUrl: String?,
+        mirrorOrigin: String = "",
+        allowWapFallback: Boolean = true,
+    ): ParsedDeepLink? {
         val trimmed = rawUrl?.trim().orEmpty()
         if (trimmed.isEmpty()) return null
 
@@ -88,7 +92,7 @@ object DeepLinkParser {
             }
         }
 
-        if (scheme == "https") {
+        if (allowWapFallback && scheme == "https") {
             return ParsedDeepLink(route = V4Route.WapBrowser(url = normalizedInput))
         }
 
@@ -132,8 +136,9 @@ object DeepLinkParser {
     }
 
     private fun decodeSegment(raw: String): String {
+        // URL 路径段中 `+` 是字面量（如 /go/c++），不能使用 URLDecoder 直接将 `+` 视作空格。
         return runCatching {
-            URLDecoder.decode(raw, StandardCharsets.UTF_8.name())
+            URLDecoder.decode(raw.replace("+", "%2B"), StandardCharsets.UTF_8.name())
         }.getOrDefault(raw)
     }
 

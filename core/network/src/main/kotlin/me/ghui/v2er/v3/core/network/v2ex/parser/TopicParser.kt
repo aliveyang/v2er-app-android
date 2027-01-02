@@ -131,8 +131,11 @@ object TopicParser {
         val totalPages = maxOf(1, lastNormalPage, currentPage)
 
         // Action state
-        val once = doc.selectFirst("input[name=once]")?.attr("value")?.trim().orEmpty()
-        val favoriteLink = mainBox?.selectFirst("a[href*=favorite/]")?.attr("href")?.trim().orEmpty()
+        // 收藏按钮限定在操作区（div.topic_buttons / div.inner），避免帖子正文中的外部链接伪造收藏状态。
+        val favoriteLink = (
+            mainBox?.selectFirst("div.topic_buttons a[href*=favorite/]")
+                ?: mainBox?.selectFirst("div.inner a[href*=favorite/]")
+            )?.attr("href")?.trim().orEmpty()
         val isStarred = favoriteLink.contains("/unfavorite/")
         val tParam = ParserUtils.extractQueryParam(favoriteLink, "t").orEmpty()
         val starUrl = if (!isStarred && favoriteLink.isNotEmpty()) favoriteLink else null
@@ -142,9 +145,18 @@ object TopicParser {
         val thankedText = thankDiv?.text().orEmpty()
         val isThanked = thankedText.contains("已发送")
         val canSendThanks = mainBox?.selectFirst("div.inner div#topic_thank") != null || thankDiv != null
-        val thankUrl = if (topicId.isNotEmpty() && once.isNotEmpty()) "/thank/topic/$topicId?once=$once" else null
 
         val ignoreOnClick = mainBox?.selectFirst("a[onclick*=/ignore/topic/]")?.attr("onclick")
+        // 锁帖/归档帖没有回复表单的 input[name=once]，从收藏/感谢/忽略操作链接回退提取 once。
+        val once = doc.selectFirst("input[name=once]")?.attr("value")?.trim().orEmpty()
+            .ifEmpty { ParserUtils.extractQueryParam(favoriteLink, "once").orEmpty() }
+            .ifEmpty { ParserUtils.extractQueryParam(ignoreOnClick, "once").orEmpty() }
+            .ifEmpty {
+                val thankOnClick = thankDiv?.selectFirst("a[onclick]")?.attr("onclick")
+                ParserUtils.extractQueryParam(thankOnClick, "once").orEmpty()
+            }
+        val thankUrl = if (topicId.isNotEmpty() && once.isNotEmpty()) "/thank/topic/$topicId?once=$once" else null
+
         val ignoreUrl = ParserUtils.extractQuotedPathFromOnClick(ignoreOnClick, "/ignore/topic/")
             ?: if (topicId.isNotEmpty() && once.isNotEmpty()) "/ignore/topic/$topicId?once=$once" else null
 

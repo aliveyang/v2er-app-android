@@ -1,6 +1,5 @@
 version: 2
 updates:
-  # Enable version updates for Gradle dependencies
   - package-ecosystem: "gradle"
     directory: "/"
     schedule:
@@ -8,33 +7,36 @@ updates:
       time: "09:00"
     open-pull-requests-limit: 10
     groups:
-      # Group AndroidX dependencies (excluding Compose)
+      kotlin-ksp:
+        patterns:
+          - "org.jetbrains.kotlin.*"
+          - "com.google.devtools.ksp*"
+      kotlinx:
+        patterns:
+          - "org.jetbrains.kotlinx*"
+      compose:
+        patterns:
+          - "androidx.compose.*"
       androidx:
         patterns:
           - "androidx.*"
         exclude-patterns:
           - "androidx.compose.*"
-      # Group testing dependencies
+      networking-parsing:
+        patterns:
+          - "com.squareup.okhttp3*"
+          - "org.jsoup*"
+      coil:
+        patterns:
+          - "io.coil-kt.coil3*"
+      hilt:
+        patterns:
+          - "com.google.dagger*"
       testing:
         patterns:
           - "*junit*"
-      # Group networking dependencies
-      networking:
-        patterns:
-          - "com.squareup.retrofit2*"
-          - "com.squareup.okhttp3*"
-          - "com.google.code.gson*"
-      # Group RxJava dependencies
-      rxjava:
-        patterns:
-          - "io.reactivex.rxjava2*"
-          - "com.jakewharton.rxbinding2*"
-      # Group Dagger dependencies
-      dagger:
-        patterns:
-          - "com.google.dagger*"
-          
-  # Enable version updates for GitHub Actions
+          - "app.cash.turbine*"
+
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:

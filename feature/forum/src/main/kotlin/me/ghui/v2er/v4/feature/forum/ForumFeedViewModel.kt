@@ -960,6 +960,7 @@ class ForumFeedViewModel private constructor(
                             val diskSnapshot = suspendRunCatching {
                                 cacheCoordinator.diskCache.getFeed(siteId, selectedTab, INITIAL_PAGE_KEY)
                             }.getOrNull() ?: return@launch
+                            if (diskSnapshot.items.isEmpty()) return@launch
                             if (!isCurrentLoad(siteId, mySeq, epoch)) return@launch
                             updateSiteState(siteId) {
                                 if (it.loadSeq != mySeq || it.topics.isNotEmpty()) {
@@ -1052,7 +1053,10 @@ class ForumFeedViewModel private constructor(
                 }
                 val message = error.toUserMessage()
                 val requireLogin = error is ForumError.AuthRequired
-                val hasVisibleTopics = siteStates[siteId.value]?.topics?.isNotEmpty() == true
+                val previousState = siteStates[siteId.value]
+                val hasVisibleTopics = previousState?.topics?.isNotEmpty() == true
+                val wasBackgroundRevalidating =
+                    previousState?.refreshPhase == RefreshPhase.BackgroundRevalidating
                 updateSiteState(siteId) {
                     if (it.loadSeq != mySeq) {
                         it
@@ -1068,7 +1072,7 @@ class ForumFeedViewModel private constructor(
                         )
                     }
                 }
-                if (hasVisibleTopics && activeSiteId == siteId) {
+                if (hasVisibleTopics && activeSiteId == siteId && (!wasBackgroundRevalidating || requireLogin)) {
                     emitNotice(
                         FeedNotice(
                             message = message,

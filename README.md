@@ -10,9 +10,10 @@ Requirements: JDK 17, Android SDK 36, and build tools 36.0.0.
 
 ```bash
 ./gradlew assembleDebug
-./gradlew :core:forum-api:test :core:model:test testDebugUnitTest
+./gradlew testAllUnit
 ./gradlew lint
-./gradlew assembleRelease
+./gradlew :app:minifyReleaseWithR8
+./gradlew assembleRelease -PrequireReleaseSigning=true
 ```
 
 On Windows, use `gradlew.bat` instead of `./gradlew`.
@@ -23,10 +24,11 @@ Release builds on `v4` use an external, gitignored `app/keystore-v4.jks` supplie
 
 ## Documentation
 
-- [AGENTS.md](AGENTS.md) - architecture, build commands, and repository rules
-- [PRIVACY_POLICY.md](docs/PRIVACY_POLICY.md) - current fork data flows
-- [CHANGELOG.md](docs/CHANGELOG.md) - release notes
-- [docs/修复计划.md](docs/修复计划.md) - security remediation status
+- [AGENTS.md](AGENTS.md) — `v4` architecture, module boundaries, build commands, and repository rules
+- [v4-architecture.md](docs/v4-architecture.md) — multi-site framework architecture and contracts
+- [SIGNING.md](docs/SIGNING.md) — external release signing guide
+- [PRIVACY_POLICY.md](docs/PRIVACY_POLICY.md) — current `v4` data flows and local storage policy
+- [CHANGELOG.md](docs/CHANGELOG.md) — release notes
 
 ## Contributing
 

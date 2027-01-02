@@ -1,5 +1,6 @@
 package me.ghui.v2er.v4.core.forum
 
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 /**
@@ -8,9 +9,11 @@ import kotlinx.serialization.Serializable
 @Serializable
 sealed interface PageCursor {
     @Serializable
+    @SerialName("initial")
     data object Initial : PageCursor
 
     @Serializable
+    @SerialName("page")
     data class PageNumber(val page: Int) : PageCursor {
         init {
             require(page >= 1) { "page must be >= 1, was $page" }
@@ -18,6 +21,7 @@ sealed interface PageCursor {
     }
 
     @Serializable
+    @SerialName("token")
     data class Token(val value: String) : PageCursor {
         init {
             require(value.isNotBlank()) { "cursor token must not be blank" }
@@ -25,6 +29,7 @@ sealed interface PageCursor {
     }
 
     @Serializable
+    @SerialName("post_ids")
     data class PostIds(val ids: List<String>) : PageCursor {
         init {
             require(ids.isNotEmpty()) { "post ids must not be empty" }

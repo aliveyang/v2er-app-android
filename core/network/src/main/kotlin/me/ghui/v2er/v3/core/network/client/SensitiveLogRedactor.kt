@@ -11,7 +11,7 @@ object SensitiveLogRedactor {
     private const val SENSITIVE_KEYS =
         "password|passwd|pwd|pass|code|once|token|access_token|refresh_token|" +
             "auth|authorization|csrf|csrf_token|nonce|secret|session|api_key|apikey|" +
-            "cookie|_t|_forum_session|A2|cf_clearance"
+            "user_api_key|api_username|cookie|_t|_forum_session|A2|PB3_SESSION|cf_clearance"
 
     private val queryOrFormRegex = Regex(
         pattern = "(?i)\\b($SENSITIVE_KEYS)=([^&\\s]+)",
@@ -42,7 +42,7 @@ object SensitiveLogRedactor {
     )
 
     private val bearerInlineRegex = Regex(
-        pattern = "(?i)\\b(Bearer\\s+)([A-Za-z0-9._~+/=-]+)",
+        pattern = "(?i)\\b((?:Bearer|Basic)\\s+)([A-Za-z0-9._~+/=-]+)",
     )
 
     private val signInPairRegex = Regex(

@@ -9,6 +9,10 @@ import org.jsoup.Jsoup
 object UserParser {
 
     private val consecutiveDaysRegex = Regex("(\\d+)\\s*天")
+    private val memberNoRegex = Regex("第\\s*(\\d+)\\s*号会员")
+    private val joinedAtRegex = Regex("加入于\\s*(\\d{4}-\\d{2}-\\d{2}(?:\\s+\\d{2}:\\d{2}:\\d{2})?)")
+    private val joinedDateTimeFormatter = java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
+    private val joinedDateFormatter = java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd")
 
     fun parseUserProfile(html: String, fallbackUsername: String = ""): UserProfile {
         val doc = Jsoup.parse(html)
@@ -16,7 +20,30 @@ object UserParser {
 
         val username = wrapper.selectFirst("h1")?.text()?.trim().orEmpty().ifEmpty { fallbackUsername }
         val avatar = ParserUtils.normalizeAvatar(wrapper.selectFirst("img.avatar")?.attr("src"))
+        val tagline = wrapper.selectFirst("td[valign=top] > span.bigger")?.text()?.trim().orEmpty()
         val description = wrapper.selectFirst("td[valign=top] > span.gray")?.text()?.trim().orEmpty()
+        val userId = memberNoRegex.find(description)?.groupValues?.getOrNull(1).orEmpty()
+        val createdEpochSeconds = joinedAtRegex.find(description)?.groupValues?.getOrNull(1)?.let { raw ->
+            runCatching {
+                if (raw.contains(':')) {
+                    java.time.LocalDateTime.parse(raw, joinedDateTimeFormatter)
+                        .atZone(java.time.ZoneOffset.ofHours(8))
+                        .toEpochSecond()
+                } else {
+                    java.time.LocalDate.parse(raw, joinedDateFormatter)
+                        .atStartOfDay(java.time.ZoneOffset.ofHours(8))
+                        .toEpochSecond()
+                }
+            }.getOrDefault(0L)
+        } ?: 0L
+        val socialWidgets = wrapper.select("div.widgets a.social_label")
+        val website = socialWidgets.firstOrNull { a ->
+            val href = a.attr("href")
+            href.startsWith("http://") || href.startsWith("https://")
+        }?.attr("href")?.trim().orEmpty()
+        val location = socialWidgets.firstOrNull { a ->
+            a.attr("href").contains("google.com/maps") || a.selectFirst("img[src*=location]") != null
+        }?.text()?.trim().orEmpty()
         val online = wrapper.selectFirst("strong.online")?.text()?.trim().equals("ONLINE", ignoreCase = true)
 
         val followOnClick = wrapper.selectFirst("div.fr input")?.attr("onclick")
@@ -76,8 +103,13 @@ object UserParser {
         }
 
         return UserProfile(
+            userId = userId,
             username = username,
             avatar = avatar,
+            tagline = tagline,
+            location = location,
+            website = website,
+            createdEpochSeconds = createdEpochSeconds,
             description = description,
             isOnline = online,
             isFollowed = isFollowed,

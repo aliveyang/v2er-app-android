@@ -162,6 +162,9 @@ class DiscourseForumSite(
     private var lastKnownUsername: String? = null
 
     @Volatile
+    private var skipExternalCachedUsername: Boolean = false
+
+    @Volatile
     private var lastKnownUnreadCount: Int = 0
 
     @Volatile
@@ -179,9 +182,10 @@ class DiscourseForumSite(
             cursor: PageCursor,
             forceRefresh: Boolean,
         ): PagedResult<TopicCard> {
+            val safeTabId = requireValidPathSegment(tabId, "tabId")
             val path = when (cursor) {
-                PageCursor.Initial -> "/$tabId.json"
-                is PageCursor.PageNumber -> "/$tabId.json?page=${cursor.page}"
+                PageCursor.Initial -> "/$safeTabId.json"
+                is PageCursor.PageNumber -> "/$safeTabId.json?page=${cursor.page}"
                 is PageCursor.Token -> jsonPathForToken(cursor.value)
                 is PageCursor.PostIds -> throw ForumError.UnsupportedCapability(
                     siteId,
@@ -205,10 +209,10 @@ class DiscourseForumSite(
             val username = try {
                 resolveBookmarkUsername()
             } catch (e: ForumError.AuthRequired) {
-                lastKnownUsername = null
+                invalidateCachedUsername()
                 throw e
             }
-            val encodedUser = URLEncoder.encode(username, Charsets.UTF_8.name())
+            val encodedUser = encodePathSegment(username)
             val path = when (cursor) {
                 PageCursor.Initial -> "/u/$encodedUser/bookmarks.json"
                 is PageCursor.PageNumber -> "/u/$encodedUser/bookmarks.json?page=${cursor.page}"
@@ -221,7 +225,7 @@ class DiscourseForumSite(
             val body = try {
                 http.get(path)
             } catch (e: ForumError.AuthRequired) {
-                lastKnownUsername = null
+                invalidateCachedUsername()
                 throw e
             }
             val payload = decode<DiscourseUserBookmarksPayload>(body)
@@ -262,10 +266,12 @@ class DiscourseForumSite(
     private inner class DiscourseTopicSource : TopicSource {
 
         override suspend fun getTopicDetail(topicId: String, initialFloor: Int?): TopicDetailPage {
-            val path = if (initialFloor != null) {
-                "/t/$topicId/$initialFloor.json"
+            val safeTopicId = requireValidPathSegment(topicId, "topicId")
+            val validInitialFloor = initialFloor?.takeIf { it > 0 }
+            val path = if (validInitialFloor != null) {
+                "/t/$safeTopicId/$validInitialFloor.json"
             } else {
-                "/t/$topicId.json"
+                "/t/$safeTopicId.json"
             }
             val rawBody = http.get(path)
             val payload = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
@@ -277,8 +283,8 @@ class DiscourseForumSite(
             // the requested floor. Fetch the canonical topic payload to recover the OP body.
             var opPost = posts.firstOrNull { it.post_number == 1 }
             var opPayload: DiscourseTopicPayload? = null
-            if (opPost == null && initialFloor != null) {
-                val opRaw = http.get("/t/$topicId.json")
+            if (opPost == null && validInitialFloor != null) {
+                val opRaw = http.get("/t/$safeTopicId.json")
                 opPayload = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
                     decode<DiscourseTopicPayload>(opRaw)
                 }
@@ -402,25 +408,28 @@ class DiscourseForumSite(
         }
 
         override suspend fun getMorePosts(topicId: String, cursor: PageCursor): PagedResult<PostItem> {
-            val ids = when (cursor) {
+            val safeTopicId = requireValidPathSegment(topicId, "topicId")
+            val rawIds = when (cursor) {
                 is PageCursor.PostIds -> cursor.ids
                 else -> throw ForumError.UnsupportedCapability(siteId, "getMorePosts cursor")
             }
+            val ids = rawIds.take(config.postsPerChunk.coerceAtLeast(1))
             val lastLoadedId = ids.lastOrNull()
-            val stream = resolveStreamIds(topicId, lastLoadedId)
+            val stream = resolveStreamIds(safeTopicId, lastLoadedId)
             val query = ids.joinToString("&") { id ->
                 "post_ids%5B%5D=${URLEncoder.encode(id, "UTF-8")}"
             }
-            val rawBody = http.get("/t/$topicId/posts.json?$query")
+            val rawBody = http.get("/t/$safeTopicId/posts.json?$query")
             return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
                 val payload = decode<DiscoursePostStreamPayload>(rawBody)
                 val posts = payload.post_stream.posts
-                val authorsMap = indexPosts(topicId, posts)
-                val opUsername = topicOpUsernames[topicId]
+                val authorsMap = indexPosts(safeTopicId, posts)
+                val opUsername = topicOpUsernames[safeTopicId]
                 val sorted = posts.sortedBy { it.post_number ?: Int.MAX_VALUE }
                 val items = mapPostsParallel(sorted, authorsMap, opUsername)
 
-                // 即使本分片内末尾帖子被删除，也尽量按本批请求 IDs 中最后一个在 stream 中的位置继续向后分页。
+                // 即使本分片内末尾帖子被删除，也尽量按本批请求 IDs 中最后一个在 stream 中的位置继续向后分页；
+                // 若整批响应均为空列表则终止分页，避免异常服务端导致无限空拉循环。
                 val lastLoadedIndex = ids.asReversed()
                     .asSequence()
                     .map { stream.indexOf(it) }
@@ -551,24 +560,27 @@ class DiscourseForumSite(
                 }
                 return ActionFeedback(success = true, message = "已收藏")
             }
-            val bookmarkId = bookmarkIds[topicId] ?: run {
-                val payload = decode<DiscourseTopicPayload>(http.get("/t/$topicId.json"))
-                val opPostId = topicOpPostIds[topicId]
+            val safeTopicId = requireValidPathSegment(topicId, "topicId")
+            val bookmarkId = bookmarkIds[safeTopicId] ?: run {
+                val payload = decode<DiscourseTopicPayload>(http.get("/t/$safeTopicId.json"))
+                val opPostId = topicOpPostIds[safeTopicId]
                     ?: payload.post_stream.posts.firstOrNull { it.post_number == 1 }?.id?.toString()
                     ?: payload.post_stream.stream.firstOrNull()?.toString()
-                extractBookmarkId(listOf(payload), topicId, opPostId)
+                extractBookmarkId(listOf(payload), safeTopicId, opPostId)
             } ?: return ActionFeedback(success = false, message = "尚未收藏该话题")
-            http.delete("/bookmarks/$bookmarkId.json")
-            bookmarkIds.remove(topicId)
+            val safeBookmarkId = requireValidPathSegment(bookmarkId, "bookmarkId")
+            http.delete("/bookmarks/$safeBookmarkId.json")
+            bookmarkIds.remove(safeTopicId)
             return ActionFeedback(success = true, message = "已取消收藏")
         }
 
         private suspend fun fetchOpPostId(topicId: String): String {
-            val payload = decode<DiscourseTopicPayload>(http.get("/t/$topicId.json"))
+            val safeTopicId = requireValidPathSegment(topicId, "topicId")
+            val payload = decode<DiscourseTopicPayload>(http.get("/t/$safeTopicId.json"))
             val opId = payload.post_stream.posts.firstOrNull { it.post_number == 1 }?.id?.toString()
                 ?: payload.post_stream.stream.firstOrNull()?.toString()
-                ?: throw ForumError.NotFound(siteId, "/t/$topicId")
-            topicOpPostIds[topicId] = opId
+                ?: throw ForumError.NotFound(siteId, "/t/$safeTopicId")
+            topicOpPostIds[safeTopicId] = opId
             return opId
         }
     }
@@ -600,9 +612,10 @@ class DiscourseForumSite(
             cursor: PageCursor,
             forceRefresh: Boolean,
         ): PagedResult<TopicCard> {
+            val safeBoardId = requireValidPathSegment(boardId, "boardId")
             val path = when (cursor) {
-                PageCursor.Initial -> "/c/$boardId.json"
-                is PageCursor.PageNumber -> "/c/$boardId.json?page=${cursor.page}"
+                PageCursor.Initial -> "/c/$safeBoardId.json"
+                is PageCursor.PageNumber -> "/c/$safeBoardId.json?page=${cursor.page}"
                 is PageCursor.Token -> jsonPathForToken(cursor.value)
                 is PageCursor.PostIds -> throw ForumError.UnsupportedCapability(
                     siteId,
@@ -645,12 +658,17 @@ class DiscourseForumSite(
             val payload = decode<DiscourseSearchPayload>(http.get(path))
             ensureCategoriesLoadedFor(payload.topics.map { it.category_id })
             val users = payload.users.associateBy { it.id }
-            val excerptByTopic = payload.posts
-                .filter { it.topic_id != null && !it.blurb.isNullOrBlank() }
-                .associate { (it.topic_id!!) to it.blurb.orEmpty() }
-            val firstPostAuthorByTopic = payload.posts
-                .filter { it.topic_id != null && !it.username.isNullOrBlank() }
-                .associate { (it.topic_id!!) to it.username.orEmpty() }
+            val excerptByTopic = LinkedHashMap<Long, String>()
+            val firstPostAuthorByTopic = LinkedHashMap<Long, String>()
+            for (post in payload.posts) {
+                val tid = post.topic_id ?: continue
+                if (!post.blurb.isNullOrBlank()) {
+                    excerptByTopic.putIfAbsent(tid, post.blurb)
+                }
+                if (!post.username.isNullOrBlank()) {
+                    firstPostAuthorByTopic.putIfAbsent(tid, post.username)
+                }
+            }
             val cards = payload.topics.mapNotNull { topic ->
                 val id = topic.id?.toString() ?: return@mapNotNull null
                 val authorName = firstPostAuthorByTopic[topic.id]
@@ -691,7 +709,7 @@ class DiscourseForumSite(
 
     private inner class DiscourseMemberSource : MemberSource {
         override suspend fun getMemberProfile(usernameOrId: String): MemberProfile {
-            val encoded = URLEncoder.encode(usernameOrId, "UTF-8")
+            val encoded = encodePathSegment(usernameOrId)
             val payload = decode<DiscourseMemberPayload>(http.get("/u/$encoded.json"))
             val user = payload.user ?: throw ForumError.NotFound(siteId, "/u/$usernameOrId")
             val author = AuthorSummary(
@@ -820,27 +838,32 @@ class DiscourseForumSite(
             val body = try {
                 http.get("/session/current.json")
             } catch (_: ForumError.NotFound) {
-                lastKnownUsername = null
+                invalidateCachedUsername()
                 bookmarkIds.clear()
+                resetCategoryCaches()
                 return null
             } catch (_: ForumError.AuthRequired) {
-                lastKnownUsername = null
+                invalidateCachedUsername()
                 bookmarkIds.clear()
+                resetCategoryCaches()
                 return null
             }
             val payload = decode<DiscourseCurrentSessionPayload>(body)
             http.seedCsrfToken(payload.csrf)
             val user = payload.current_user ?: run {
-                lastKnownUsername = null
+                invalidateCachedUsername()
                 bookmarkIds.clear()
+                resetCategoryCaches()
                 return null
             }
             val previousUsername = lastKnownUsername
             val currentUsername = user.username.takeIf { it.isNotBlank() }
-            if (previousUsername != null && previousUsername != user.username) {
+            if (previousUsername != currentUsername) {
                 bookmarkIds.clear()
+                resetCategoryCaches()
             }
             lastKnownUsername = currentUsername
+            skipExternalCachedUsername = false
             val unreadCount =
                 (user.unread_notifications ?: 0) + (user.unread_high_priority_notifications ?: 0)
             rememberUnreadCount(unreadCount)
@@ -858,7 +881,7 @@ class DiscourseForumSite(
             http.clearCsrfToken()
             http.clearChallengeCooldown()
             cookieStore.clearSite(siteId)
-            lastKnownUsername = null
+            invalidateCachedUsername()
             lastKnownUnreadCount = 0
             lastUnreadUpdatedAtMs = 0L
             topicStreamIds.clear()
@@ -867,6 +890,7 @@ class DiscourseForumSite(
             topicPostAuthors.clear()
             topicPostFloors.clear()
             bookmarkIds.clear()
+            resetCategoryCaches()
         }
     }
 
@@ -1113,9 +1137,20 @@ class DiscourseForumSite(
     private fun matchesBookmarkOwner(bookmark: DiscourseBookmarkDto, ownerId: Long?): Boolean =
         ownerId == null || bookmark.bookmarkable_id == null || bookmark.bookmarkable_id == ownerId
 
+    private fun invalidateCachedUsername() {
+        lastKnownUsername = null
+        skipExternalCachedUsername = true
+    }
+
+    private fun resetCategoryCaches() {
+        categoryCache.clear()
+        boardGroupsCache.set(null)
+        categoryLoadAttempted.set(false)
+    }
+
     private suspend fun resolveBookmarkUsername(): String {
         val provider = cachedUsernameProvider
-        if (provider != null) {
+        if (provider != null && !skipExternalCachedUsername) {
             try {
                 provider()?.takeIf { it.isNotBlank() }?.let { return it }
             } catch (e: CancellationException) {
@@ -1126,7 +1161,10 @@ class DiscourseForumSite(
         }
         lastKnownUsername?.takeIf { it.isNotBlank() }?.let { return it }
         val account = auth.fetchCurrentAccount() ?: throw ForumError.AuthRequired(siteId)
-        account.username.takeIf { it.isNotBlank() }?.let { lastKnownUsername = it }
+        account.username.takeIf { it.isNotBlank() }?.let {
+            lastKnownUsername = it
+            skipExternalCachedUsername = false
+        }
         return account.username
     }
 
@@ -1334,16 +1372,47 @@ class DiscourseForumSite(
     private fun idJsonValue(raw: String): JsonPrimitive =
         raw.trim().toLongOrNull()?.let { JsonPrimitive(it) } ?: JsonPrimitive(raw)
 
+    private fun requireValidPathSegment(raw: String, fieldName: String): String {
+        val trimmed = raw.trim()
+        if (!DiscourseLinkResolver.isValidPathSegment(trimmed)) {
+            throw ForumError.NetworkFailure(siteId, "非法的路径参数: $fieldName")
+        }
+        return trimmed
+    }
+
+    private fun encodePathSegment(raw: String): String =
+        URLEncoder.encode(requireValidPathSegment(raw, "segment"), Charsets.UTF_8.name())
+            .replace("+", "%20")
+
     private fun jsonPathForToken(token: String): String {
         val trimmed = token.trim()
         val parsed = trimmed.toHttpUrlOrNull()
         val (rawPath, query) = if (parsed != null) {
+            val baseHost = baseUrl.toHttpUrlOrNull()?.host?.lowercase(java.util.Locale.ROOT)
+            val tokenHost = parsed.host.lowercase(java.util.Locale.ROOT)
+            val hostAllowed = baseHost != null && (
+                tokenHost == baseHost ||
+                    tokenHost.removePrefix("www.") == baseHost.removePrefix("www.")
+                )
+            if (!hostAllowed) {
+                throw ForumError.NetworkFailure(siteId, "拒绝跨站分页游标")
+            }
             parsed.encodedPath to parsed.encodedQuery?.takeIf { it.isNotEmpty() }?.let { "?$it" }.orEmpty()
         } else {
             val full = if (trimmed.startsWith("/")) trimmed else "/$trimmed"
             val withoutFragment = full.substringBefore('#')
             withoutFragment.substringBefore('?') to withoutFragment.substringAfter('?', "")
                 .let { if (it.isEmpty()) "" else "?$it" }
+        }
+        val lowerPath = rawPath.lowercase(java.util.Locale.ROOT)
+        if (rawPath.startsWith("//") ||
+            rawPath.contains('\\') ||
+            lowerPath.contains("%2e%2e") ||
+            lowerPath.contains("%2f") ||
+            lowerPath.contains("%5c") ||
+            rawPath.split('/').any { it == ".." }
+        ) {
+            throw ForumError.NetworkFailure(siteId, "非法分页游标路径")
         }
         val trimmedPath = rawPath.trimEnd('/')
         val jsonPath = when {

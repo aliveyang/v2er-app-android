@@ -143,6 +143,7 @@ class SiteWebAuthViewModel internal constructor(
         siteId: SiteId? = null,
         initialUrl: String? = null,
     ) {
+        preserveChallengesOnClear = false
         if (challengeRequestId == null) return
         if (challengeRequestId in settledChallengeRequestIds) return
         activeChallengeRequestIds.add(challengeRequestId)
@@ -163,6 +164,7 @@ class SiteWebAuthViewModel internal constructor(
 
     /** 登录模式进入时记录初始 Cookie Header 基线，用于判断登录后 Cookie 是否发生变化。 */
     fun trackLogin(siteId: SiteId, initialUrl: String) {
+        preserveChallengesOnClear = false
         if (_sessionState.value is WebAuthSessionState.Idle || _sessionState.value is WebAuthSessionState.Settled) {
             completing.set(false)
             _sessionState.value = WebAuthSessionState.Active
@@ -418,6 +420,13 @@ class SiteWebAuthViewModel internal constructor(
         }
     }
 
+    @Volatile
+    private var preserveChallengesOnClear: Boolean = false
+
+    fun markConfigurationChanging() {
+        preserveChallengesOnClear = true
+    }
+
     fun cancel(challengeRequestId: String?) {
         if (_sessionState.value is WebAuthSessionState.Completing) return
         if (challengeRequestId != null) {
@@ -428,8 +437,10 @@ class SiteWebAuthViewModel internal constructor(
     override fun onCleared() {
         mainPageFinishedJob?.cancel()
         popupPageFinishedJob?.cancel()
-        activeChallengeRequestIds.toList().forEach { requestId ->
-            settleChallenge(requestId, succeeded = false)
+        if (!preserveChallengesOnClear) {
+            activeChallengeRequestIds.toList().forEach { requestId ->
+                settleChallenge(requestId, succeeded = false)
+            }
         }
         activeChallengeRequestIds.clear()
         challengeBaselines.clear()

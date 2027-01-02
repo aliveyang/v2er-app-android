@@ -1,7 +1,9 @@
 package me.ghui.v2er.v4.core.data
 
 import android.content.Context
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.preferencesDataStoreFile
 import dagger.Binds
 import dagger.Module
@@ -10,6 +12,7 @@ import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import dagger.multibindings.Multibinds
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.serialization.json.Json
 import me.ghui.v2er.v3.core.data.preferences.SettingsDataStore
 import me.ghui.v2er.v3.core.data.repository.DefaultSettingsRepository
@@ -20,8 +23,10 @@ import me.ghui.v2er.v4.core.data.cache.MultiSiteDiskSnapshotCache
 import me.ghui.v2er.v4.core.data.cache.MultiSiteFeedMemoryCache
 import me.ghui.v2er.v4.core.data.cache.MultiSiteInFlightDeduplicator
 import me.ghui.v2er.v4.core.data.cache.MultiSiteTopicMemoryCache
+import me.ghui.v2er.v4.core.forum.BoardGroup
 import me.ghui.v2er.v4.core.forum.ForumSite
 import me.ghui.v2er.v4.core.forum.InMemorySiteRegistry
+import me.ghui.v2er.v4.core.forum.SiteDataHooks
 import me.ghui.v2er.v4.core.forum.SiteId
 import me.ghui.v2er.v4.core.forum.SiteRegistry
 import me.ghui.v2er.v4.core.network.ChallengeBridge
@@ -51,6 +56,12 @@ abstract class V4DataModule {
 
     @Binds
     @Singleton
+    abstract fun bindSiteNetworkConfigUpdater(
+        impl: SiteNetworkConfigSnapshotProvider,
+    ): SiteNetworkConfigUpdater
+
+    @Binds
+    @Singleton
     abstract fun bindSettingsRepository(
         impl: DefaultSettingsRepository,
     ): SettingsRepository
@@ -67,6 +78,7 @@ abstract class V4DataModule {
             secretStore: SiteSecretStore,
         ): SettingsDataStore = SettingsDataStore(
             dataStore = PreferenceDataStoreFactory.create(
+                corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
                 produceFile = { context.preferencesDataStoreFile(SETTINGS_PREFS_FILE) },
             ),
             secretStore = secretStore,
@@ -80,6 +92,7 @@ abstract class V4DataModule {
             secretStore: SiteSecretStore,
         ): MultiSitePreferencesStore = MultiSitePreferencesStore(
             dataStore = PreferenceDataStoreFactory.create(
+                corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
                 produceFile = { context.preferencesDataStoreFile(MULTISITE_PREFS_FILE) },
             ),
             json = json,
@@ -154,6 +167,23 @@ abstract class V4DataModule {
             cacheCoordinator = cacheCoordinator,
             challengeBridge = challengeBridge,
         )
+
+        @Provides
+        @Singleton
+        fun provideSiteDataHooks(
+            preferencesStore: MultiSitePreferencesStore,
+            cacheCoordinator: MultiSiteCacheCoordinator,
+        ): SiteDataHooks = object : SiteDataHooks {
+            override suspend fun cachedUsername(siteId: SiteId): String? =
+                preferencesStore.observeAccount(siteId).firstOrNull()?.username
+
+            override suspend fun loadBoardGroups(siteId: SiteId): List<BoardGroup>? =
+                cacheCoordinator.diskCache.getBoardGroups(siteId)
+
+            override suspend fun saveBoardGroups(siteId: SiteId, groups: List<BoardGroup>) {
+                cacheCoordinator.diskCache.putBoardGroups(siteId, groups)
+            }
+        }
 
         @Provides
         @Singleton

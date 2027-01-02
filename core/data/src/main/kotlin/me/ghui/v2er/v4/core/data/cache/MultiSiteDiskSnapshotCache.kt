@@ -70,6 +70,7 @@ class MultiSiteDiskSnapshotCache(
     }
 
     private val siteMutexes = ConcurrentHashMap<String, Mutex>()
+    private val siteWriteGenerations = ConcurrentHashMap<String, AtomicLong>()
     private val createdDirs = ConcurrentHashMap.newKeySet<String>()
     private val topicWriteSeq = AtomicLong(0L)
     // Per-site in-memory index: topic file name -> (savedAtMs, monotonicWriteSeq), guarded by siteMutex.
@@ -77,6 +78,9 @@ class MultiSiteDiskSnapshotCache(
 
     private fun siteMutex(siteId: SiteId): Mutex =
         siteMutexes.computeIfAbsent(siteId.value) { Mutex() }
+
+    private fun siteWriteGeneration(siteId: SiteId): AtomicLong =
+        siteWriteGenerations.computeIfAbsent(siteId.value) { AtomicLong(0L) }
 
     fun siteDir(siteId: SiteId): File {
         val dir = File(rootDir, siteDirectorySegment(siteId.value))
@@ -104,6 +108,7 @@ class MultiSiteDiskSnapshotCache(
         pageKey: String = DEFAULT_PAGE_KEY,
         maxAgeMs: Long = DEFAULT_DISK_MAX_AGE_MS,
     ): PagedResult<TopicCard>? = readSnapshot(
+        siteId = siteId,
         file = feedFile(siteId, tabId, pageKey),
         dataSerializer = PagedResult.serializer(TopicCard.serializer()),
         maxAgeMs = maxAgeMs,
@@ -130,11 +135,14 @@ class MultiSiteDiskSnapshotCache(
             ) {
                 return@withLock
             }
+            val file = feedFile(siteId, tabId, pageKey)
             writeSnapshotBytes(
-                file = feedFile(siteId, tabId, pageKey),
+                siteId = siteId,
+                file = file,
                 bytes = encoded,
                 savedAtMs = savedAt,
             )
+            trimFeedsLocked(siteId)
         }
     }
 
@@ -142,6 +150,7 @@ class MultiSiteDiskSnapshotCache(
         siteId: SiteId,
         maxAgeMs: Long = NAVIGATION_DISK_MAX_AGE_MS,
     ): List<BoardGroup>? = readSnapshot(
+        siteId = siteId,
         file = navigationFile(siteId),
         dataSerializer = ListSerializer(BoardGroup.serializer()),
         maxAgeMs = maxAgeMs,
@@ -156,6 +165,7 @@ class MultiSiteDiskSnapshotCache(
         ) ?: return
         siteMutex(siteId).withLock {
             writeSnapshotBytes(
+                siteId = siteId,
                 file = navigationFile(siteId),
                 bytes = encoded,
                 savedAtMs = savedAt,
@@ -170,6 +180,7 @@ class MultiSiteDiskSnapshotCache(
     ): TopicDetailPage? {
         if (topicId.isBlank()) return null
         return readSnapshot(
+            siteId = siteId,
             file = topicFile(siteId, topicId),
             dataSerializer = TopicDetailPage.serializer(),
             maxAgeMs = maxAgeMs,
@@ -199,6 +210,7 @@ class MultiSiteDiskSnapshotCache(
             }
             val file = topicFile(siteId, topicId)
             writeSnapshotBytes(
+                siteId = siteId,
                 file = file,
                 bytes = encoded,
                 savedAtMs = savedAt,
@@ -267,42 +279,71 @@ class MultiSiteDiskSnapshotCache(
         File(topicsDir(siteId), "$TOPIC_PREFIX${fileSafeKey(topicId)}.json")
 
     private suspend fun <T> readSnapshot(
+        siteId: SiteId,
         file: File,
         dataSerializer: KSerializer<T>,
         maxAgeMs: Long,
-    ): T? = withContext(ioDispatcher) {
-        if (!file.exists() || !file.isFile) return@withContext null
-        val now = clock()
-        if (maxAgeMs > 0L) {
-            val modified = file.lastModified()
-            // 文件系统 mtime 可能按秒截断；留 2s 容差做零解析快速过期淘汰，边界内交由信封精确校验。
-            if (modified > 0L && now - modified > maxAgeMs + MTIME_FAST_PATH_TOLERANCE_MS) {
+    ): T? {
+        val observedWriteGen = siteWriteGeneration(siteId).get()
+        val observedMeta = withContext(ioDispatcher) {
+            if (!file.exists() || !file.isFile) return@withContext null
+            file.lastModified() to file.length()
+        } ?: return null
+        val (observedModified, observedLength) = observedMeta
+
+        var shouldDeleteCorrupted = false
+        val result = withContext(ioDispatcher) {
+            val now = clock()
+            if (maxAgeMs > 0L) {
+                // 文件系统 mtime 可能按秒截断；留 2s 容差做零解析快速过期淘汰，边界内交由信封精确校验。
+                if (observedModified > 0L && now - observedModified > maxAgeMs + MTIME_FAST_PATH_TOLERANCE_MS) {
+                    return@withContext null
+                }
+            }
+            val fileLength = file.length()
+            if (fileLength <= 0L || fileLength > MAX_SNAPSHOT_FILE_BYTES) {
+                shouldDeleteCorrupted = true
                 return@withContext null
             }
-        }
-        val decoded = runCatching {
-            if (file.length() <= 0L) {
-                runCatching { file.delete() }
-                return@runCatching null
+            val decoded = runCatching {
+                val envelope = BufferedInputStream(FileInputStream(file), IO_BUFFER_BYTES).use { stream ->
+                    snapshotJson.decodeFromStream(
+                        SnapshotEnvelope.serializer(dataSerializer),
+                        stream,
+                    )
+                }
+                // 防护系统墙钟大幅回拨导致过期缓存被长期误判为新鲜。
+                val clockSkewedBack = envelope.savedAtMs - now > CLOCK_SKEW_TOLERANCE_MS
+                if (clockSkewedBack || (maxAgeMs > 0L && now - envelope.savedAtMs > maxAgeMs)) {
+                    null
+                } else {
+                    envelope.data
+                }
             }
-            val envelope = BufferedInputStream(FileInputStream(file), IO_BUFFER_BYTES).use { stream ->
-                snapshotJson.decodeFromStream(
-                    SnapshotEnvelope.serializer(dataSerializer),
-                    stream,
-                )
+            if (decoded.exceptionOrNull() is kotlinx.serialization.SerializationException) {
+                shouldDeleteCorrupted = true
             }
-            // 防护系统墙钟大幅回拨导致过期缓存被长期误判为新鲜。
-            val clockSkewedBack = envelope.savedAtMs - now > CLOCK_SKEW_TOLERANCE_MS
-            if (clockSkewedBack || (maxAgeMs > 0L && now - envelope.savedAtMs > maxAgeMs)) {
-                null
-            } else {
-                envelope.data
+            decoded.getOrNull()
+        }
+
+        if (shouldDeleteCorrupted) {
+            // 在单站点互斥锁内结合写代际、mtime 与文件长度二次确认未被并发写入替换，避免秒级 mtime 碰撞误删新文件。
+            siteMutex(siteId).withLock {
+                if (siteWriteGeneration(siteId).get() != observedWriteGen) return@withLock
+                withContext(ioDispatcher) {
+                    if (file.exists() &&
+                        file.lastModified() == observedModified &&
+                        file.length() == observedLength
+                    ) {
+                        runCatching { file.delete() }
+                        if (file.name.startsWith(TOPIC_PREFIX)) {
+                            topicIndexBySite[siteId.value]?.remove(file.name)
+                        }
+                    }
+                }
             }
         }
-        if (decoded.exceptionOrNull() is kotlinx.serialization.SerializationException) {
-            runCatching { file.delete() }
-        }
-        decoded.getOrNull()
+        return result
     }
 
     private suspend fun <T> encodeSnapshotBytes(
@@ -317,11 +358,12 @@ class MultiSiteDiskSnapshotCache(
                 SnapshotEnvelope(savedAtMs = savedAtMs, data = data),
                 buffer,
             )
-            buffer.toByteArray()
+            buffer.toByteArray().takeIf { it.size <= MAX_SNAPSHOT_FILE_BYTES }
         }.getOrNull()
     }
 
     private suspend fun writeSnapshotBytes(
+        siteId: SiteId,
         file: File,
         bytes: ByteArray,
         savedAtMs: Long,
@@ -334,17 +376,29 @@ class MultiSiteDiskSnapshotCache(
                     out.write(bytes)
                 }
                 val moved = moveAtomically(tmp, file)
-                if (!moved) {
-                    BufferedOutputStream(FileOutputStream(file), IO_BUFFER_BYTES).use { out ->
-                        out.write(bytes)
-                    }
+                // 仅在原子/替换移动成功时更新 mtime 与写代际；禁止回退原地截断覆写，避免并发读线程读到半截 JSON。
+                if (moved) {
+                    siteWriteGeneration(siteId).incrementAndGet()
+                    runCatching { file.setLastModified(savedAtMs) }
                 }
-                runCatching { file.setLastModified(savedAtMs) }
             } finally {
                 if (tmp.exists()) {
                     runCatching { tmp.delete() }
                 }
             }
+        }
+    }
+
+    private suspend fun trimFeedsLocked(siteId: SiteId) = withContext(ioDispatcher) {
+        runCatching {
+            val dir = siteDir(siteId)
+            val feeds = dir.listFiles { f ->
+                f.isFile && f.name.startsWith(FEED_PREFIX) && f.name.endsWith(".json")
+            }.orEmpty()
+            if (feeds.size <= MAX_FEEDS_PER_SITE) return@runCatching
+            feeds.sortedWith(compareByDescending<File> { it.lastModified() }.thenByDescending { it.name })
+                .drop(MAX_FEEDS_PER_SITE)
+                .forEach { old -> runCatching { old.delete() } }
         }
     }
 
@@ -444,7 +498,7 @@ class MultiSiteDiskSnapshotCache(
     }
 
     companion object {
-        const val SNAPSHOT_DIR = "v4_snapshots_v2"
+        const val SNAPSHOT_DIR = "v4_snapshots_v3"
         const val TOPIC_SUBDIR = "topics"
         const val FEED_PREFIX = "feed_"
         const val TOPIC_PREFIX = "topic_"
@@ -452,6 +506,8 @@ class MultiSiteDiskSnapshotCache(
         const val TMP_SUFFIX = ".tmp"
         const val DEFAULT_PAGE_KEY = "1"
         const val MAX_TOPICS_PER_SITE = 20
+        const val MAX_FEEDS_PER_SITE = 32
+        const val MAX_SNAPSHOT_FILE_BYTES = 8 * 1024 * 1024
         const val DEFAULT_DISK_MAX_AGE_MS = 7L * 24 * 60 * 60 * 1000L
         const val NAVIGATION_DISK_MAX_AGE_MS = 24L * 60 * 60 * 1000L
 

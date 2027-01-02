@@ -157,10 +157,8 @@ class SiteCookieStore(
             clearPreviousMirrorAliasesLocked(siteId, canonicalHost, canonicalRoot)
             if (mirrorUrl != null) {
                 val host = mirrorUrl.host.lowercase(Locale.ROOT)
-                val aliases = buildSet {
-                    add(host)
-                    add(siteRootDomain(host))
-                }
+                // 镜像源仅注册精确主机名，不剥离 www. 扩展为公共后缀通配，防止共享托管域污染站点归属。
+                val aliases = setOf(host)
                 siteMirrorUrls[siteId.value] = mirrorUrl
                 siteMirrorAliases[siteId.value] = aliases
                 aliases.forEach { hostToSite[it] = siteId }
@@ -219,6 +217,9 @@ class SiteCookieStore(
             siteCookieSnapshots[siteKey] = entries.values.sortedByDescending { it.path.length }
         }
     }
+
+    fun registeredSiteIds(): Set<SiteId> =
+        canonicalHostsSnapshot.keys.mapTo(LinkedHashSet()) { SiteId(it) }
 
     fun findSiteIdForHost(host: String): SiteId? {
         val normalized = host.trim().lowercase(Locale.ROOT).removeSuffix(".")
@@ -370,9 +371,13 @@ class SiteCookieStore(
                     }
                 }
                 refreshCookieSnapshotLocked(siteId.value)
-                if (nonCfChanged) persistedSnapshot(entries.values) else null
+                if (nonCfChanged && hydratedSitesSet.contains(siteId.value)) {
+                    persistedSnapshot(entries.values)
+                } else {
+                    null
+                }
             }
-            if (snapshot != null && hydratedSitesSet.contains(siteId.value)) {
+            if (snapshot != null) {
                 scheduleOrPersist(siteId, snapshot)
             }
         }
@@ -633,11 +638,11 @@ class SiteCookieStore(
                     if (sessionGeneration?.isCurrentRequestStaleFor(siteId) == true) return@synchronized null
                     if ((clearGenerations[siteId.value] ?: 0L) != clearGenBefore) return@synchronized null
                     val nonCfChanged = applyIncomingCookiesLocked(siteId, url, cookies)
-                    if (!nonCfChanged) return@synchronized null
+                    if (!nonCfChanged || !hydratedSitesSet.contains(siteId.value)) return@synchronized null
                     val entries = siteCookies[siteId.value]
                     if (entries == null) emptyList() else persistedSnapshot(entries.values)
                 }
-                if (snapshot != null && hydratedSitesSet.contains(siteId.value)) {
+                if (snapshot != null) {
                     scheduleOrPersist(siteId, snapshot)
                 }
             }
@@ -718,6 +723,8 @@ class SiteCookieStore(
         }
         // 按站点串行化加载：hydratedSitesSet 只在磁盘数据合并完成（或确认已被 clearSite 作废）后标记。
         val siteLock = hydrationLocks.getOrPut(siteId.value) { Any() }
+        var needsPersistAfterHydrate = false
+        var hydratedClearGen = 0L
         synchronized(siteLock) {
             val snapshot = synchronized(lock) {
                 if (hydratedSitesSet.contains(siteId.value)) return
@@ -726,6 +733,7 @@ class SiteCookieStore(
             }
             val url = snapshot.first
             val generation = snapshot.second
+            hydratedClearGen = generation
             val loaded = runCatching { persistence.load(siteId) }
             val stored = loaded.getOrNull()
             if (stored == null || persistence.hasPendingKeyMissingFailure(siteId)) {
@@ -740,21 +748,38 @@ class SiteCookieStore(
                 }
                 hydratedSitesSet.add(siteId.value)
                 val entries = siteCookies.getOrPut(siteId.value) { LinkedHashMap() }
-                if (stored.isEmpty()) {
-                    lastPersistedSnapshots[siteId.value] = emptyList()
-                    refreshCookieSnapshotLocked(siteId.value)
-                    return
-                }
+                val diskCookies = LinkedHashMap<String, Cookie>()
                 val now = System.currentTimeMillis()
                 for (raw in stored) {
                     if (isTemporaryCfCookieName(extractRawCookieName(raw))) continue
                     val cookie = parseStoredCookie(url, raw) ?: continue
                     if (cookie.expiresAt > now) {
-                        entries[cookieKey(cookie)] = cookie
+                        val key = cookieKey(cookie)
+                        diskCookies[key] = cookie
+                        // 延迟 hydrate 不得覆盖内存中已写入的更新会话 Cookie。
+                        entries.putIfAbsent(key, cookie)
                     }
                 }
                 refreshCookieSnapshotLocked(siteId.value)
-                lastPersistedSnapshots[siteId.value] = persistedSnapshot(entries.values)
+                val diskSnapshot = persistedSnapshot(diskCookies.values)
+                val mergedSnapshot = persistedSnapshot(entries.values)
+                // 仅将磁盘实际状态记为 lastPersistedSnapshots；若内存中已有更新会话 Cookie，释放锁后立即补落盘。
+                lastPersistedSnapshots[siteId.value] = diskSnapshot
+                needsPersistAfterHydrate = mergedSnapshot != diskSnapshot
+            }
+        }
+        if (needsPersistAfterHydrate) {
+            val persistenceLock = persistenceLocks.getOrPut(siteId.value) { Any() }
+            synchronized(persistenceLock) {
+                val latestSnapshot = synchronized(lock) {
+                    if ((clearGenerations[siteId.value] ?: 0L) != hydratedClearGen) return@synchronized null
+                    if (!hydratedSitesSet.contains(siteId.value)) return@synchronized null
+                    val currentEntries = siteCookies[siteId.value] ?: return@synchronized null
+                    persistedSnapshot(currentEntries.values)
+                }
+                if (latestSnapshot != null) {
+                    scheduleOrPersist(siteId, latestSnapshot)
+                }
             }
         }
     }
@@ -988,7 +1013,17 @@ class SiteCookieStore(
         val labels = normalized.split('.')
         if (labels.size < 2) return normalized
         if (labels.first() == "www" && labels.size >= 3) {
-            return labels.drop(1).joinToString(".")
+            val candidate = labels.drop(1).joinToString(".")
+            val topPrivate = runCatching {
+                HttpUrl.Builder().scheme("https").host(normalized).build().topPrivateDomain()
+            }.getOrNull()
+            // 仅当去掉 www. 后仍包含或等于可注册根域（非公共后缀如 co.uk/pages.dev）时剥离。
+            if (topPrivate == null ||
+                candidate.equals(topPrivate, ignoreCase = true) ||
+                candidate.endsWith(".$topPrivate", ignoreCase = true)
+            ) {
+                return candidate
+            }
         }
         return normalized
     }

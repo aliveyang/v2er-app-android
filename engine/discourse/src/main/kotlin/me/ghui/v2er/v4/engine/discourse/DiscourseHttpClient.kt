@@ -1,6 +1,7 @@
 package me.ghui.v2er.v4.engine.discourse
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -15,6 +16,8 @@ import me.ghui.v2er.v4.core.forum.SiteId
 import me.ghui.v2er.v4.core.network.ChallengeDetector
 import me.ghui.v2er.v4.core.network.SiteHttpClientFactory
 import me.ghui.v2er.v4.core.network.SiteTrafficGate
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.Headers
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -22,9 +25,12 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import okhttp3.ResponseBody
 import java.io.IOException
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicLong
+import kotlin.coroutines.resumeWithException
 
 /**
  * Thin HTTP layer over the public Discourse JSON API.
@@ -60,6 +66,7 @@ class DiscourseHttpClient(
     }
 
     private val csrfMutex = Mutex()
+    private val csrfGeneration = AtomicLong(0L)
 
     @Volatile
     private var cachedCsrf: String? = null
@@ -173,6 +180,7 @@ class DiscourseHttpClient(
             val path = "/session/csrf.json"
             val url = resolveUrl(path)
             checkNotCfCoolingDown(url)
+            val genBeforeFetch = csrfGeneration.get()
             val body = gatedRead {
                 val request = Request.Builder()
                     .url(url)
@@ -194,14 +202,18 @@ class DiscourseHttpClient(
             if (token.isNullOrBlank()) {
                 throw ForumError.NetworkFailure(siteId, "无法获取 CSRF 令牌")
             }
-            cachedCsrf = token
-            lastCsrfRefreshAtMs = clock()
+            // 仅当抓取期间未发生 clearCsrfToken（登出/切号）时才写回缓存，防止旧账号 CSRF 复活。
+            if (csrfGeneration.get() == genBeforeFetch) {
+                cachedCsrf = token
+                lastCsrfRefreshAtMs = clock()
+            }
             token
         }
     }
 
     /** Drops the cached CSRF token so the next write re-fetches it. */
     fun clearCsrfToken() {
+        csrfGeneration.incrementAndGet()
         cachedCsrf = null
         lastCsrfRefreshAtMs = -1L
     }
@@ -323,30 +335,64 @@ class DiscourseHttpClient(
         }
     }
 
-    private suspend fun execute(request: Request): RawResponse = withContext(Dispatchers.IO) {
-        try {
-            okHttpClient.newCall(request).execute().use { response ->
-                RawResponse(
-                    code = response.code,
-                    headers = response.headers.toMap(),
-                    body = readBodyWithLimit(response.body),
-                    finalUrl = response.request.url.toString(),
-                )
-            }
+    private suspend fun execute(request: Request): RawResponse {
+        val response = try {
+            awaitCallResponse(okHttpClient.newCall(request))
         } catch (e: IOException) {
             // 不向用户透传底层异常 message，避免泄露代理地址、凭据或内部路径。
             throw ForumError.NetworkFailure(siteId, "网络请求失败，请检查网络或代理设置", e)
         }
+        return withContext(Dispatchers.IO) {
+            try {
+                response.use { res ->
+                    RawResponse(
+                        code = res.code,
+                        headers = res.headers.toMap(),
+                        body = readBodyWithLimit(res.body),
+                        finalUrl = res.request.url.toString(),
+                    )
+                }
+            } catch (e: IOException) {
+                throw ForumError.NetworkFailure(siteId, "网络请求失败，请检查网络或代理设置", e)
+            }
+        }
+    }
+
+    private suspend fun awaitCallResponse(call: Call): Response = suspendCancellableCoroutine { cont ->
+        cont.invokeOnCancellation {
+            runCatching { call.cancel() }
+        }
+        call.enqueue(
+            object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    if (cont.isActive) {
+                        cont.resumeWithException(e)
+                    }
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    if (cont.isActive) {
+                        cont.resume(response) { _, res, _ ->
+                            res.close()
+                        }
+                    } else {
+                        response.close()
+                    }
+                }
+            },
+        )
     }
 
     private fun readBodyWithLimit(body: ResponseBody?): String {
         if (body == null) return ""
+        val limit = maxResponseBodyBytes.coerceAtLeast(1L)
         val declaredLength = body.contentLength()
-        if (declaredLength > maxResponseBodyBytes) {
+        if (declaredLength > limit) {
             throw ForumError.NetworkFailure(siteId, "响应内容过大")
         }
         val source = body.source()
-        if (source.request(maxResponseBodyBytes + 1) || source.buffer.size > maxResponseBodyBytes) {
+        val probe = if (limit == Long.MAX_VALUE) Long.MAX_VALUE else limit + 1L
+        if (source.request(probe) || source.buffer.size > limit) {
             throw ForumError.NetworkFailure(siteId, "响应内容过大")
         }
         return source.buffer.readUtf8()
@@ -357,6 +403,10 @@ class DiscourseHttpClient(
         requestUrl: String,
         resource: String,
     ): String {
+        val finalHttpUrl = response.finalUrl.toHttpUrlOrNull()
+        if (finalHttpUrl != null && !isAllowedSiteUrl(finalHttpUrl)) {
+            throw ForumError.NetworkFailure(siteId, "拒绝跨站重定向响应")
+        }
         if (isChallenge(response)) {
             recordCfChallenge()
             throw ForumError.ChallengeRequired(siteId, requestUrl)

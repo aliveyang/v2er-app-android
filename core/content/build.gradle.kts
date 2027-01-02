@@ -9,8 +9,6 @@ android {
 
 dependencies {
     api(projects.core.forumApi)
-    api(libs.jsoup)
+    implementation(libs.jsoup)
     implementation(libs.coil.compose)
-
-    testImplementation(libs.junit4)
 }

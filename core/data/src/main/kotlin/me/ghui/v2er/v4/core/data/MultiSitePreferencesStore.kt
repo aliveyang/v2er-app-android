@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import me.ghui.v2er.v3.core.model.suspendRunCatching
 import me.ghui.v2er.v4.core.forum.SiteId
 import me.ghui.v2er.v4.core.forum.UserAccount
 import me.ghui.v2er.v4.core.network.SiteSecretStore
@@ -190,7 +191,7 @@ class MultiSitePreferencesStore(
         if (legacyToken.isEmpty()) return decoded
         // 兼容历史版本写入 DataStore 的明文 Token：原子条件迁移至加密存储，再用事务内 CAS 清理明文，
         // 绝不覆盖并发 updateSiteConfig 写入的新配置或新 Token。
-        runCatching {
+        suspendRunCatching {
             store.putSecretIfAbsent(siteId, SECRET_KEY_API_V2_TOKEN, legacyToken)
             clearLegacyPlaintextTokenCas(siteId)
         }
@@ -204,7 +205,7 @@ class MultiSitePreferencesStore(
 
     private suspend fun clearLegacyPlaintextTokenCas(siteId: SiteId) {
         val key = siteConfigKey(siteId)
-        runCatching {
+        suspendRunCatching {
             dataStore.edit { prefs ->
                 val latestRaw = prefs[key] ?: return@edit
                 val latest = decodeSiteConfig(latestRaw)

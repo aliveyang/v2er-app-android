@@ -49,6 +49,10 @@ object HtmlContentParser {
 
     private const val MAX_DEPTH = 64
     private const val MAX_INLINE_IMAGE_DIMENSION = 48
+    private const val MAX_TOP_LEVEL_BLOCKS = 400
+    private const val MAX_PARSED_TABLE_ROWS = 120
+    private const val MAX_PARSED_TABLE_COLS = 24
+    private const val MAX_EXTRACTED_TABLE_IMAGES = 32
 
     private val LINK_ALLOWED_SCHEMES = setOf("http", "https", "mailto")
     private val RESOURCE_ALLOWED_SCHEMES = setOf("http", "https")
@@ -185,13 +189,21 @@ object HtmlContentParser {
      */
     fun parseElement(element: Element, baseUrl: String = ""): List<ContentBlock> {
         val ctx = ParsedBaseUrl(baseUrl)
-        return parseNodes(
+        val parsed = parseNodes(
             nodes = element.childNodes(),
             ctx = ctx,
             depth = 0,
             inExcludedAncestor = isExcludedContainerClass(element),
             inValidAnchor = false,
         )
+        return if (parsed.size > MAX_TOP_LEVEL_BLOCKS) {
+            parsed.take(MAX_TOP_LEVEL_BLOCKS) + ContentBlock.HtmlFallback(
+                plainText = "内容过长，已省略剩余 ${parsed.size - MAX_TOP_LEVEL_BLOCKS} 个内容块",
+                sourceUrl = baseUrl.takeIf { it.isNotBlank() },
+            )
+        } else {
+            parsed
+        }
     }
 
     /**
@@ -428,8 +440,14 @@ object HtmlContentParser {
         val floor = parseFloor(element.attr("data-post"))
             ?: extractFloorFromTitle(element)
 
-        val innerBlockquote = element.children().firstOrNull {
-            it.normalName() == "blockquote" || it.hasClass("quote-body")
+        // 仅在 <aside class="quote"> 等外部包装容器上解包直接子 <blockquote>/.quote-body；
+        // 普通嵌套 <blockquote> 必须保留全部子节点，否则会吞掉外层正文。
+        val innerBlockquote = if (element.normalName() != "blockquote") {
+            element.children().firstOrNull {
+                it.normalName() == "blockquote" || it.hasClass("quote-body")
+            }
+        } else {
+            null
         }
 
         val contentNodes: List<Node> = if (innerBlockquote != null) {
@@ -617,8 +635,10 @@ object HtmlContentParser {
         val extractedImages = ArrayList<ContentBlock.Image>()
 
         fun extractCellImages(cell: Element) {
+            if (extractedImages.size >= MAX_EXTRACTED_TABLE_IMAGES) return
             if (inExcludedAncestor || isExcludedContainerClass(cell)) return
             for (img in cell.select("img")) {
+                if (extractedImages.size >= MAX_EXTRACTED_TABLE_IMAGES) break
                 val excluded = hasExcludedAncestorFallback(img, stopAt = cell)
                 if (excluded) continue
                 val inAnchor = hasValidAnchorAncestor(img, ctx, stopAt = cell)
@@ -635,6 +655,7 @@ object HtmlContentParser {
                     if (headerRow != null && headers.isEmpty()) {
                         headerRow.children()
                             .filter { it.normalName() == "th" || it.normalName() == "td" }
+                            .take(MAX_PARSED_TABLE_COLS)
                             .forEach { cell ->
                                 headers += cellText(cell)
                                 extractCellImages(cell)
@@ -644,9 +665,10 @@ object HtmlContentParser {
                 "tbody", "tfoot" -> {
                     child.children()
                         .filter { it.normalName() == "tr" }
+                        .take((MAX_PARSED_TABLE_ROWS - rowElements.size).coerceAtLeast(0))
                         .forEach { rowElements.add(it) }
                 }
-                "tr" -> rowElements.add(child)
+                "tr" -> if (rowElements.size < MAX_PARSED_TABLE_ROWS) rowElements.add(child)
             }
         }
 
@@ -654,6 +676,7 @@ object HtmlContentParser {
             val firstRow = rowElements.first()
             val firstCells = firstRow.children()
                 .filter { it.normalName() == "th" || it.normalName() == "td" }
+                .take(MAX_PARSED_TABLE_COLS)
             if (firstCells.isNotEmpty() && firstCells.all { it.normalName() == "th" }) {
                 firstCells.forEach { cell ->
                     headers += cellText(cell)
@@ -663,9 +686,10 @@ object HtmlContentParser {
             }
         }
 
-        val rows = rowElements.map { row ->
+        val rows = rowElements.take(MAX_PARSED_TABLE_ROWS).map { row ->
             row.children()
                 .filter { it.normalName() == "td" || it.normalName() == "th" }
+                .take(MAX_PARSED_TABLE_COLS)
                 .map { cell ->
                     extractCellImages(cell)
                     cellText(cell)
@@ -959,13 +983,13 @@ object HtmlContentParser {
 
     private fun mentionUsernameFromHref(href: String, ctx: ParsedBaseUrl): String? {
         val cleaned = trimInvisibleAndWhitespace(href)
-        if (cleaned.isEmpty() || cleaned.any { it.isISOControl() }) return null
-        val uri = runCatching { URI(cleaned) }.getOrNull()
-        val scheme = uri?.scheme?.lowercase()
+        if (cleaned.isEmpty() || cleaned.any { it.isISOControl() || isInvisibleFormatChar(it) }) return null
+        val uri = runCatching { URI(cleaned) }.getOrNull() ?: return null
+        val scheme = uri.scheme?.lowercase()
         if (scheme != null && scheme !in RESOURCE_ALLOWED_SCHEMES) {
             return null
         }
-        val hrefHost = uri?.host?.lowercase()
+        val hrefHost = uri.host?.lowercase()
         if (!hrefHost.isNullOrBlank()) {
             val baseHost = ctx.hostLower
             if (baseHost.isNullOrBlank()) return null
@@ -973,9 +997,11 @@ object HtmlContentParser {
                 hrefHost.removePrefix("www.") == ctx.rootHostLower
             if (!sameSite) return null
         }
-        val path = uri?.path ?: cleaned
+        val path = uri.path ?: return null
         val match = MEMBER_PATH_REGEX.matchEntire(path) ?: return null
-        return match.groupValues[1].trim().ifEmpty { null }
+        val username = match.groupValues[1].trim()
+        if (username.isEmpty() || username == "." || username == "..") return null
+        return username
     }
 
     private fun appendRawText(

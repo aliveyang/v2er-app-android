@@ -15,6 +15,7 @@ import kotlinx.coroutines.launch
 import me.ghui.v2er.v3.core.data.repository.SettingsRepository
 import me.ghui.v2er.v3.core.model.NetworkExitConfig
 import me.ghui.v2er.v3.core.model.ProxyType
+import me.ghui.v2er.v3.core.model.suspendRunCatching
 import java.net.URI
 import javax.inject.Inject
 
@@ -173,7 +174,7 @@ class NetworkSettingsViewModel @Inject constructor(
 
         viewModelScope.launch {
             _uiState.update { it.copy(isSaving = true) }
-            runCatching { settingsRepository.updateNetworkExitConfig(newConfig) }
+            suspendRunCatching { settingsRepository.updateNetworkExitConfig(newConfig) }
                 .onSuccess {
                     _uiState.update { it.copy(isSaving = false) }
                     _events.send(NetworkSettingsEvent.Saved)

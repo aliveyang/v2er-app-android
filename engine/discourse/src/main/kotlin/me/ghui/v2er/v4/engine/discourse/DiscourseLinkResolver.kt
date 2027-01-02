@@ -73,15 +73,23 @@ object DiscourseLinkResolver {
         if (numeric != null) {
             return ResolvedSiteLink.Board(siteId = siteId, boardId = numeric)
         }
-        // /c/{id-less-slug}: fall back to the last segment.
-        val fallback = rest.lastOrNull()?.takeIf { it.isNotBlank() } ?: return null
+        // /c/{id-less-slug}: fall back to the last segment after path-traversal validation.
+        val fallback = rest.lastOrNull()?.takeIf(::isValidPathSegment) ?: return null
         return ResolvedSiteLink.Board(siteId = siteId, boardId = fallback)
     }
 
     private fun resolveMemberLink(segments: List<String>, siteId: SiteId): ResolvedSiteLink? {
-        val username = segments.getOrNull(1)?.removePrefix("@")?.takeIf { it.isNotBlank() } ?: return null
+        val username = segments.getOrNull(1)?.removePrefix("@")?.takeIf(::isValidPathSegment) ?: return null
         // Ignore profile sub-pages such as /u/alice/summary; still resolve to the member.
         return ResolvedSiteLink.Member(siteId = siteId, usernameOrId = username)
+    }
+
+    internal fun isValidPathSegment(segment: String): Boolean {
+        if (segment.isBlank()) return false
+        if (segment == "." || segment == "..") return false
+        return segment.none { ch ->
+            ch == '/' || ch == '\\' || ch == '?' || ch == '#' || ch.isISOControl()
+        }
     }
 
     private fun hostMatches(host: String, baseHost: String): Boolean {

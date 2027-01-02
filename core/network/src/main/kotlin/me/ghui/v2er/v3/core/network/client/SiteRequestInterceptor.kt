@@ -75,12 +75,22 @@ class SiteRequestInterceptor(
             return null
         }
 
+        val isCrossOrigin = !sameOrigin(logicalFrom, logicalTo)
+        // 禁止跨源 307/308 重定向保留 POST/PUT/DELETE/PATCH 请求体（避免泄露表单与 once CSRF Token）。
+        if (isCrossOrigin &&
+            (code == 307 || code == 308) &&
+            !request.method.equals("GET", ignoreCase = true) &&
+            !request.method.equals("HEAD", ignoreCase = true)
+        ) {
+            return null
+        }
+
         val builder = request.newBuilder().url(logicalTo)
         builder.removeHeader("Host")
         builder.removeHeader("Cookie")
         builder.removeHeader("Proxy-Authorization")
 
-        if (!sameOrigin(logicalFrom, logicalTo)) {
+        if (isCrossOrigin) {
             builder.removeHeader("Authorization")
             builder.removeHeader("User-Api-Key")
             builder.removeHeader("Api-Key")

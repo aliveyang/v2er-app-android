@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import me.ghui.v2er.v3.core.model.suspendRunCatching
 import me.ghui.v2er.v4.core.data.cache.MultiSiteCacheCoordinator
 import me.ghui.v2er.v4.core.forum.ForumError
 import me.ghui.v2er.v4.core.forum.ForumSite
@@ -62,6 +63,14 @@ class SiteSessionCoordinator(
         siteRegistry.find(siteId)?.descriptor?.baseUrl?.let { baseUrl ->
             runCatching { cookieStore.registerSiteHost(siteId, baseUrl) }
         }
+    }
+
+    fun updateSiteMirrorHost(siteId: SiteId, mirrorOrigin: String?) {
+        cookieStore.setSiteMirrorHost(siteId, mirrorOrigin?.takeIf { it.isNotBlank() })
+    }
+
+    fun evictSiteNetwork(siteId: SiteId) {
+        httpClientFactory?.evict(siteId)
     }
 
     suspend fun refreshAccount(siteId: SiteId): UserAccount? =
@@ -142,11 +151,9 @@ class SiteSessionCoordinator(
      */
     suspend fun logout(siteId: SiteId) {
         val site = siteRegistry.find(siteId)
-        val logoutGen: Long?
-        // 第一阶段：持锁立即推进代际、取消在途请求/过盾，并立即清理本地账号、缓存、Cookie 与 WebStorage，
-        // 确保即便后续远端登出挂起时协程被取消，本地凭据也绝不残留复活。
-        logoutGen = sessionMutex(siteId).withLock {
-            val nextGen = sessionGeneration?.advanceSessionGen(siteId)
+        // 整个登出流程纳入单站点互斥锁，避免锁外执行 site.auth.logout() 时与并发重登竞态并误清刚建立的新会话 Cookie。
+        sessionMutex(siteId).withLock {
+            sessionGeneration?.advanceSessionGen(siteId)
             try {
                 httpClientFactory?.cancelRequestsFor(siteId)
             } catch (c: CancellationException) {
@@ -165,24 +172,29 @@ class SiteSessionCoordinator(
                 throw c
             } catch (_: Throwable) {
             }
+            val mirrorOrigin = suspendRunCatching {
+                preferencesStore.observeSiteConfig(siteId).first().mirrorOrigin
+            }.getOrNull().orEmpty()
             site?.descriptor?.baseUrl?.let { baseUrl ->
                 runCatching { webStorageCleaner(baseUrl) }
+                rootDomainUrlFor(baseUrl)?.let { rootUrl ->
+                    runCatching { webStorageCleaner(rootUrl) }
+                }
+            }
+            if (mirrorOrigin.isNotBlank()) {
+                runCatching { webStorageCleaner(mirrorOrigin) }
             }
             cacheCoordinator?.onSessionChanged(siteId)
             preferencesStore.clearAccount(siteId)
-            nextGen
-        }
-        // 第二阶段：通知远端登出（不持锁）。结束后仅在期间未发生并发重新登录（sessionGen 未再推进）时执行二次收口。
-        try {
-            site?.auth?.logout()
-        } catch (c: CancellationException) {
-            throw c
-        } catch (_: Throwable) {
-        }
-        sessionMutex(siteId).withLock {
-            val stillSameLogout = logoutGen == null ||
-                sessionGeneration?.currentSessionGen(siteId) == logoutGen
-            if (!stillSameLogout) return@withLock
+
+            // 通知站点层清理内部内存态（如 CSRF/once/分类缓存）；该回调约定为轻量本地清理，不得在锁内发起慢网络 I/O。
+            // 若此处被取消，上面已完成全部本地凭据与缓存清理，绝不残留已登录态。
+            try {
+                site?.auth?.logout()
+            } catch (c: CancellationException) {
+                throw c
+            } catch (_: Throwable) {
+            }
             try {
                 cookieStore.clearSite(siteId)
             } catch (c: CancellationException) {
@@ -200,6 +212,15 @@ class SiteSessionCoordinator(
     }
 
     private companion object {
+        fun rootDomainUrlFor(baseUrl: String): String? = runCatching {
+            val uri = URI(baseUrl.trim())
+            val scheme = uri.scheme?.lowercase()?.takeIf { it == "http" || it == "https" } ?: return null
+            val host = uri.host?.lowercase()?.takeIf { it.startsWith("www.") && it.count { c -> c == '.' } >= 2 }
+                ?: return null
+            val portSuffix = if (uri.port > 0) ":${uri.port}" else ""
+            "$scheme://${host.removePrefix("www.")}$portSuffix"
+        }.getOrNull()
+
         fun clearWebStorageForBaseUrl(baseUrl: String) {
             val origin = runCatching {
                 val uri = URI(baseUrl.trim())

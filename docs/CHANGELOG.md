@@ -2,6 +2,11 @@
 
 All notable changes to V2er Android app will be documented in this file.
 
+## v4.0.1 (Build 401)
+1. Security: Externalized v4 release signing (`app/keystore-v4.jks` gitignored, wired CI secrets, untracked legacy `app/keystore.jks`), added SSRF & image cookie path/origin guard (`ImageNetworkGuard`), blocked cross-origin 307/308 POST redirects, hardened WebView URL/SSL/iframe/external-intent boundaries, and added DataStore corruption handlers.
+2. Reliability: Fixed logout/re-login race in `SiteSessionCoordinator`, Discourse cancellable HTTP execution / CSRF generation / path-traversal / deleted-chunk pagination / stale bookmark username / category cache isolation, V2EX reply dedupe hash / cross-topic `once` invalidation / tail-page pagination / locked-topic `once` extraction / user profile parsing, nested `<blockquote>` preservation, and configuration-change challenge preservation.
+3. Architecture & Build: Decoupled `:site:linuxdo` from `:core:data` via `SiteDataHooks` and `:feature:settings` from `:core:network`, replaced `material-icons-extended` with curated `V2erIcons`, added stable `@SerialName` on `PageCursor` with `v4_snapshots_v3` cache upgrade, enabled Lint `abortOnError = true`, added `testAllUnit` + R8 release shrink checks in CI, and synchronized `AGENTS.md` and `PRIVACY_POLICY.md`.
+
 ## v4.0.0 (Build 400)
 1. Architecture: Multi-site forum framework (`me.ghui.v2er.v4`, `minSdk = 34`, `targetSdk = 36`) supporting both **V2EX** and **Linux.do (Discourse)** under a protocol-agnostic `:core:forum-api` contract, `:engine:discourse` reusable engine, and independent `:site:*` adapters.
 2. Native Content Rendering: Replaced topic WebView with pure Compose `ContentBlock` rendering (`:core:content`) featuring single-pass HTML parsing, code copy, collapsible blocks, link cards, tables with bounded rows/columns, and safe URL filtering.
@@ -123,7 +128,7 @@ All notable changes to V2er Android app will be documented in this file.
 
 ## How to Update Changelog
 
-When updating the version in `config.gradle`:
+When updating the version in `app/build.gradle.kts`:
 
 1. Add a new version section at the top of this file
 2. List all changes since the last version:

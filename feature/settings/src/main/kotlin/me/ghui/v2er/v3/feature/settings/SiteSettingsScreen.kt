@@ -19,8 +19,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.outlined.Visibility
-import androidx.compose.material.icons.outlined.VisibilityOff
+import me.ghui.v2er.v3.core.ui.icon.V2erIcons
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -249,9 +248,9 @@ fun SiteSettingsScreen(
                                     IconButton(onClick = { tokenVisible = !tokenVisible }) {
                                         Icon(
                                             imageVector = if (tokenVisible) {
-                                                Icons.Outlined.VisibilityOff
+                                                V2erIcons.VisibilityOff
                                             } else {
-                                                Icons.Outlined.Visibility
+                                                V2erIcons.Visibility
                                             },
                                             contentDescription = if (tokenVisible) "隐藏 Token" else "显示 Token",
                                         )

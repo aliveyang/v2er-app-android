@@ -129,8 +129,10 @@ class ForumTopicViewModel private constructor(
 
     private var loadJob: Job? = null
     private var loadMoreJob: Job? = null
+    private val activeMutationJobs = java.util.concurrent.ConcurrentHashMap.newKeySet<Job>()
     private var loadSeq: Long = 0L
     private var loadMoreSeq: Long = 0L
+    private var accountEpoch: Long = 0L
     private var mutationVersion: Long = 0L
     private var isBackgroundRevalidating: Boolean = false
 
@@ -159,8 +161,11 @@ class ForumTopicViewModel private constructor(
                         current.copy(isLoggedIn = true)
                     }
                 }
-                // 登录态切换（登出/换号/登录后）刷新帖子交互状态，避免残留旧账号的收藏/点赞态。
+                // 登录态切换（登出/换号/登录后）取消旧账号在途写操作并刷新帖子交互状态，避免残留旧账号的收藏/点赞/回复态。
                 if (accountChanged) {
+                    accountEpoch++
+                    activeMutationJobs.toList().forEach { it.cancel() }
+                    activeMutationJobs.clear()
                     load()
                 }
             }
@@ -483,11 +488,16 @@ class ForumTopicViewModel private constructor(
         onSuccessState: (UiState) -> UiState,
         onSuccessInvalidate: suspend () -> Unit,
     ) {
+        val startAccountEpoch = accountEpoch
         _state.update(onStart)
-        viewModelScope.launch {
+        val job = viewModelScope.launch {
             try {
                 val feedback = runWithChallengeRetry(challengeBridge, sessionGeneration, siteId) {
                     execute()
+                }
+                if (accountEpoch != startAccountEpoch) {
+                    _state.update(onFinish)
+                    return@launch
                 }
                 _state.update { state ->
                     val cleared = onFinish(state)
@@ -508,9 +518,15 @@ class ForumTopicViewModel private constructor(
                 _state.update(onFinish)
                 throw cancel
             } catch (error: Throwable) {
-                _state.update { onFinish(it).copy(noticeMessage = error.toUserMessage()) }
+                if (accountEpoch != startAccountEpoch) {
+                    _state.update(onFinish)
+                } else {
+                    _state.update { onFinish(it).copy(noticeMessage = error.toUserMessage()) }
+                }
             }
         }
+        activeMutationJobs += job
+        job.invokeOnCompletion { activeMutationJobs.remove(job) }
     }
 
     fun openReplyComposer(target: PostItem? = null) {
@@ -551,9 +567,10 @@ class ForumTopicViewModel private constructor(
         if (content.isEmpty() || current.isSubmittingReply) return
         val site = siteRegistry.find(siteId) ?: return
         val target = current.replyTarget
+        val startAccountEpoch = accountEpoch
         cancelBackgroundRevalidationForUserAction()
         _state.update { it.copy(isSubmittingReply = true, replyErrorMessage = null) }
-        viewModelScope.launch {
+        val job = viewModelScope.launch {
             try {
                 val draft = ReplyDraft(
                     topicId = topicId,
@@ -563,6 +580,10 @@ class ForumTopicViewModel private constructor(
                 )
                 val post = runWithChallengeRetry(challengeBridge, sessionGeneration, siteId) {
                     site.topic.reply(draft)
+                }
+                if (accountEpoch != startAccountEpoch) {
+                    _state.update { it.copy(isSubmittingReply = false) }
+                    return@launch
                 }
                 _state.update { state ->
                     val isLastPage = state.nextCursor == null
@@ -589,16 +610,22 @@ class ForumTopicViewModel private constructor(
                 _state.update { it.copy(isSubmittingReply = false) }
                 throw cancel
             } catch (error: Throwable) {
-                val message = error.toUserMessage()
-                _state.update { state ->
-                    state.copy(
-                        isSubmittingReply = false,
-                        replyErrorMessage = if (state.isReplySheetOpen) message else null,
-                        noticeMessage = if (state.isReplySheetOpen) state.noticeMessage else message,
-                    )
+                if (accountEpoch != startAccountEpoch) {
+                    _state.update { it.copy(isSubmittingReply = false) }
+                } else {
+                    val message = error.toUserMessage()
+                    _state.update { state ->
+                        state.copy(
+                            isSubmittingReply = false,
+                            replyErrorMessage = if (state.isReplySheetOpen) message else null,
+                            noticeMessage = if (state.isReplySheetOpen) state.noticeMessage else message,
+                        )
+                    }
                 }
             }
         }
+        activeMutationJobs += job
+        job.invokeOnCompletion { activeMutationJobs.remove(job) }
     }
 
     fun consumeNotice() {

@@ -13,12 +13,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.outlined.Check
-import androidx.compose.material.icons.outlined.DarkMode
-import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
@@ -33,6 +29,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import me.ghui.v2er.v3.core.ui.component.V2erDivider
+import me.ghui.v2er.v3.core.ui.icon.V2erIcons
 import me.ghui.v2er.v4.core.forum.AuthorSummary
 import me.ghui.v2er.v4.core.forum.SiteId
 import me.ghui.v2er.v4.core.forum.UserAccount
@@ -153,7 +150,7 @@ internal fun ForumDrawer(
             NavigationDrawerItem(
                 icon = {
                     Icon(
-                        imageVector = if (isDarkTheme) Icons.Outlined.DarkMode else Icons.Outlined.LightMode,
+                        imageVector = if (isDarkTheme) V2erIcons.DarkMode else V2erIcons.LightMode,
                         contentDescription = null,
                     )
                 },
@@ -177,7 +174,7 @@ internal fun ForumDrawer(
 
             if (activeSiteId != null) {
                 NavigationDrawerItem(
-                    icon = { Icon(Icons.Outlined.Tune, contentDescription = null) },
+                    icon = { Icon(V2erIcons.Tune, contentDescription = null) },
                     label = { Text(text = "$activeSiteName 站点配置") },
                     selected = false,
                     onClick = { onOpenActiveSiteSettings(activeSiteId) },
@@ -194,7 +191,7 @@ internal fun ForumDrawer(
             )
 
             NavigationDrawerItem(
-                icon = { Icon(Icons.AutoMirrored.Outlined.HelpOutline, contentDescription = null) },
+                icon = { Icon(V2erIcons.HelpOutline, contentDescription = null) },
                 label = { Text(text = "常见问题（FAQ）") },
                 selected = false,
                 onClick = onOpenFaq,

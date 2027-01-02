@@ -12,8 +12,8 @@ import java.io.File
 class ArchitectureBoundaryTest {
 
     private fun repoRoot(): File {
-        var dir = File(System.getProperty("user.dir") ?: ".")
-        while (dir.parentFile != null) {
+        var dir: File? = File(System.getProperty("user.dir") ?: ".")
+        while (dir != null) {
             if (File(dir, "settings.gradle.kts").isFile) {
                 return dir
             }
@@ -38,7 +38,7 @@ class ArchitectureBoundaryTest {
             .map { it.removePrefix("import ").substringBefore(" as ").trim() }
 
     @Test
-    fun uiAndFeatureModules_doNotImportOkHttpOrConcreteEngines() {
+    fun uiAndFeatureModules_doNotImportOkHttpEnginesOrSites() {
         val root = repoRoot()
         val files = kotlinMainFiles(root, "feature") + kotlinMainFiles(root, "core/ui")
         assertTrue("Expected Kotlin source files under feature/ and core/ui/", files.isNotEmpty())
@@ -47,16 +47,53 @@ class ArchitectureBoundaryTest {
         for (file in files) {
             val relPath = file.relativeTo(root).path
             for (imp in importsOf(file)) {
-                if (imp.startsWith("okhttp3.")) {
-                    violations += "$relPath imports $imp"
-                }
-                if (imp.startsWith("me.ghui.v2er.v4.engine.")) {
+                if (imp.startsWith("okhttp3.") ||
+                    imp.startsWith("me.ghui.v2er.v4.engine.") ||
+                    imp.startsWith("me.ghui.v2er.v4.site.")
+                ) {
                     violations += "$relPath imports $imp"
                 }
             }
         }
         assertTrue(
             "Cross-layer boundary violations found:\n${violations.joinToString("\n")}",
+            violations.isEmpty(),
+        )
+    }
+
+    @Test
+    fun gradleModuleDependencies_respectArchitectureDag() {
+        val root = repoRoot()
+        val violations = mutableListOf<String>()
+
+        fun checkBuildFile(relativePath: String, forbiddenTokens: List<String>) {
+            val file = File(root, relativePath)
+            assertTrue("Missing build file: $relativePath", file.isFile)
+            val content = file.readText()
+            for (token in forbiddenTokens) {
+                if (content.contains(token)) {
+                    violations += "$relativePath must not depend on $token"
+                }
+            }
+        }
+
+        // :site:* 不得反向依赖 :core:data 或其他站点
+        checkBuildFile("site/linuxdo/build.gradle.kts", listOf("projects.core.data", "projects.site."))
+        checkBuildFile("site/v2ex/build.gradle.kts", listOf("projects.core.data", "projects.site."))
+
+        // :feature:* 不得依赖 :site:* 或 :engine:*，且 gallery/settings 不得直接依赖 :core:network
+        checkBuildFile("feature/forum/build.gradle.kts", listOf("projects.site.", "projects.engine."))
+        checkBuildFile("feature/gallery/build.gradle.kts", listOf("projects.site.", "projects.engine.", "projects.core.network"))
+        checkBuildFile("feature/settings/build.gradle.kts", listOf("projects.site.", "projects.engine.", "projects.core.network"))
+
+        // :core:forum-api 为纯 JVM 契约层，禁止 Android / OkHttp / Jsoup / Compose
+        checkBuildFile(
+            "core/forum-api/build.gradle.kts",
+            listOf("v2er.android.", "okhttp", "jsoup", "compose"),
+        )
+
+        assertTrue(
+            "Gradle dependency boundary violations found:\n${violations.joinToString("\n")}",
             violations.isEmpty(),
         )
     }

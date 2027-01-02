@@ -19,7 +19,7 @@ import me.ghui.v2er.v3.core.model.ProxyType
 import me.ghui.v2er.v3.core.model.suspendRunCatching
 import me.ghui.v2er.v4.core.data.MultiSitePreferencesStore
 import me.ghui.v2er.v4.core.data.SiteConfig
-import me.ghui.v2er.v4.core.data.SiteNetworkConfigSnapshotProvider
+import me.ghui.v2er.v4.core.data.SiteNetworkConfigUpdater
 import me.ghui.v2er.v4.core.data.SiteNetworkMode
 import me.ghui.v2er.v4.core.data.SiteSessionCoordinator
 import me.ghui.v2er.v4.core.data.cache.MultiSiteCacheCoordinator
@@ -27,8 +27,6 @@ import me.ghui.v2er.v4.core.forum.SiteCapabilities
 import me.ghui.v2er.v4.core.forum.SiteId
 import me.ghui.v2er.v4.core.forum.SiteRegistry
 import me.ghui.v2er.v4.core.forum.UserAccount
-import me.ghui.v2er.v4.core.network.SiteCookieStore
-import me.ghui.v2er.v4.core.network.SiteHttpClientFactory
 import javax.inject.Inject
 
 data class SiteSettingsUiState(
@@ -81,9 +79,7 @@ class SiteSettingsViewModel @Inject constructor(
     private val preferencesStore: MultiSitePreferencesStore,
     private val settingsRepository: SettingsRepository,
     private val siteSessionCoordinator: SiteSessionCoordinator,
-    private val siteNetworkConfigSnapshotProvider: SiteNetworkConfigSnapshotProvider,
-    private val siteHttpClientFactory: SiteHttpClientFactory,
-    private val siteCookieStore: SiteCookieStore,
+    private val siteNetworkConfigUpdater: SiteNetworkConfigUpdater,
     private val cacheCoordinator: MultiSiteCacheCoordinator? = null,
 ) : ViewModel() {
 
@@ -306,10 +302,10 @@ class SiteSettingsViewModel @Inject constructor(
                 }
 
                 preferencesStore.updateSiteConfig(siteId, newConfig)
-                siteNetworkConfigSnapshotProvider.updateSiteSnapshot(siteId, newConfig)
+                siteNetworkConfigUpdater.updateSiteSnapshot(siteId, newConfig)
 
                 if (state.capabilities.supportsMirrorOrigin) {
-                    siteCookieStore.setSiteMirrorHost(
+                    siteSessionCoordinator.updateSiteMirrorHost(
                         siteId = siteId,
                         mirrorOrigin = newConfig.mirrorOrigin.takeIf { it.isNotBlank() },
                     )
@@ -318,7 +314,7 @@ class SiteSettingsViewModel @Inject constructor(
                 cacheCoordinator?.epochManager?.advance(siteId)
                 cacheCoordinator?.feedCache?.invalidateSite(siteId)
                 cacheCoordinator?.topicCache?.invalidateSite(siteId)
-                siteHttpClientFactory.evict(siteId)
+                siteSessionCoordinator.evictSiteNetwork(siteId)
 
                 if (!newConfig.enabled) {
                     val active = preferencesStore.activeSiteId.first()
@@ -356,10 +352,13 @@ class SiteSettingsViewModel @Inject constructor(
         viewModelScope.launch {
             suspendRunCatching {
                 preferencesStore.clearReadHistory(siteId)
-                siteHttpClientFactory.evict(siteId)
+                siteSessionCoordinator.evictSiteNetwork(siteId)
                 cacheCoordinator?.onSessionChanged(siteId)
+            }.onSuccess {
+                _events.send(SiteSettingsEvent.Message("已清理 ${_uiState.value.siteName} 已读记录与连接缓存"))
+            }.onFailure { throwable ->
+                _events.send(SiteSettingsEvent.Message(throwable.message ?: "清理失败，请稍后重试"))
             }
-            _events.send(SiteSettingsEvent.Message("已清理 ${_uiState.value.siteName} 已读记录与连接缓存"))
         }
     }
 }

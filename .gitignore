@@ -12,11 +12,3 @@ build/
 *.jks
 *.keystore
 keystore.jks
-!app/keystore.jks
-
-# Service credentials
-sentry.properties
-flurry.config
-
-# Fastlane
-fastlane/node_modules/

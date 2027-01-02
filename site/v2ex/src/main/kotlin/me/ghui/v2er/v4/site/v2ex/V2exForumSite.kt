@@ -104,9 +104,13 @@ class V2exForumSite(
 
     /** 站点私有写操作状态缓存（`once`、`tParam`、收藏状态等），不暴露到契约层。 */
     private val actionStates = BoundedMapCache<TopicActionState>()
+    private val actionStateOnceGens = BoundedMapCache<Long>()
     private val opAuthors = BoundedMapCache<String>()
     private val replyIndexes = BoundedMapCache<ReplyIndex>()
     private val writeMutex = kotlinx.coroutines.sync.Mutex()
+    private val onceLock = Any()
+    private var onceGeneration: Long = 0L
+    private var writeProducedOnceValue: String? = null
     @Volatile
     private var latestSessionOnce: String = ""
     private val lastKnownUnreadCount = AtomicInteger(0)
@@ -292,7 +296,8 @@ class V2exForumSite(
 
         override suspend fun reply(draft: ReplyDraft): PostItem {
             val content = buildReplyContent(draft)
-            return writeAction("reply:${draft.topicId}") {
+            val contentHash = sha256Short(content)
+            return writeAction("reply:${draft.topicId}:$contentHash") {
                 performWithOnceRetry(draft.topicId) { state ->
                     val page = htmlService.replyTopic(draft.topicId, content, state.once)
                     if (page.isLoginRedirect()) {
@@ -304,7 +309,7 @@ class V2exForumSite(
                         if (isOnceInvalidMessage(message)) throw OnceInvalidMessageException(message)
                         throw ForumError.NetworkFailure(siteId, message)
                     }
-                    mergeActionState(draft.topicId, page, state)
+                    mergeActionState(draft.topicId, page, state, fromWrite = true)
                     val opAuthor = page.detail.authorName.ifBlank { opAuthors[draft.topicId].orEmpty() }
                     if (opAuthor.isNotBlank()) {
                         opAuthors[draft.topicId] = opAuthor
@@ -313,7 +318,7 @@ class V2exForumSite(
                     page.replies.lastOrNull()?.let { return@performWithOnceRetry it.toPostItem(opAuthor) }
                     val nextFloor = (page.replies.maxOfOrNull { it.floor } ?: 0) + 1
                     PostItem(
-                        id = "posted_${draft.topicId}",
+                        id = "posted_${draft.topicId}_${System.nanoTime()}",
                         floor = nextFloor,
                         author = authorFromName(UNKNOWN_USERNAME),
                         blocks = listOf(
@@ -344,7 +349,7 @@ class V2exForumSite(
                             message = message,
                         )
                     }
-                    mergeActionState(topicId, page, state)
+                    mergeActionState(topicId, page, state, fromWrite = true)
                     // 核验服务端回包里的收藏状态，避免 once 静默失效跳转原帖被误判为收藏成功。
                     val hasStarControls = !page.actionState.starUrl.isNullOrBlank() ||
                         !page.actionState.unstarUrl.isNullOrBlank()
@@ -418,9 +423,10 @@ class V2exForumSite(
         ): PagedResult<TopicCard> {
             val pageNumber = pageFromCursor(cursor, "board cursor")
             val nodePage = perform { htmlService.fetchNodeTopics(boardId, pageNumber) }
+            val items = nodePage.items.map { it.toTopicCard(fallbackBoardId = boardId) }
             return PagedResult(
-                items = nodePage.items.map { it.toTopicCard(fallbackBoardId = boardId) },
-                nextCursor = if (nodePage.hasMore) PageCursor.PageNumber(pageNumber + 1) else null,
+                items = items,
+                nextCursor = if (nodePage.hasMore && items.isNotEmpty()) PageCursor.PageNumber(pageNumber + 1) else null,
                 totalCount = nodePage.totalTopics.takeIf { it > 0 },
             )
         }
@@ -573,7 +579,7 @@ class V2exForumSite(
             }
             return PagedResult(
                 items = items,
-                nextCursor = if (page.hasMore) PageCursor.PageNumber(pageNumber + 1) else null,
+                nextCursor = if (page.hasMore && items.isNotEmpty()) PageCursor.PageNumber(pageNumber + 1) else null,
                 totalCount = page.totalCount.takeIf { it > 0 },
             )
         }
@@ -618,8 +624,13 @@ class V2exForumSite(
         }
 
         override suspend fun logout() {
-            actionStates.clear()
-            latestSessionOnce = ""
+            synchronized(onceLock) {
+                onceGeneration++
+                actionStates.clear()
+                actionStateOnceGens.clear()
+                latestSessionOnce = ""
+                writeProducedOnceValue = null
+            }
             opAuthors.clear()
             replyIndexes.clear()
             lastKnownUnreadCount.set(0)
@@ -667,20 +678,39 @@ class V2exForumSite(
     // Internal state helpers
     // ---------------------------------------------------------------------
 
-    private fun rememberActionState(topicId: String, state: TopicActionState) {
-        actionStates[topicId] = state
-        if (state.once.isNotBlank()) {
-            latestSessionOnce = state.once
+    private fun sha256Short(raw: String): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(raw.toByteArray(Charsets.UTF_8))
+        return digest.take(8).joinToString("") { b -> "%02x".format(b) }
+    }
+
+    private fun rememberActionState(
+        topicId: String,
+        state: TopicActionState,
+        fromWrite: Boolean = false,
+    ) {
+        synchronized(onceLock) {
+            actionStates[topicId] = state
+            if (state.once.isNotBlank()) {
+                latestSessionOnce = state.once
+                actionStateOnceGens[topicId] = onceGeneration
+                if (fromWrite) {
+                    writeProducedOnceValue = state.once
+                }
+            }
         }
     }
 
     private suspend fun requireActionState(topicId: String): TopicActionState {
-        val cached = actionStates[topicId]
-        val sessionOnce = latestSessionOnce
-        if (cached != null) {
-            val effectiveOnce = sessionOnce.ifBlank { cached.once }
-            if (effectiveOnce.isNotBlank()) {
-                return if (effectiveOnce == cached.once) cached else cached.copy(once = effectiveOnce)
+        synchronized(onceLock) {
+            val cached = actionStates[topicId]
+            val sessionOnce = latestSessionOnce
+            val cachedOnceValid = actionStateOnceGens[topicId] == onceGeneration
+            if (cached != null) {
+                val effectiveOnce = sessionOnce.ifBlank { if (cachedOnceValid) cached.once else "" }
+                if (effectiveOnce.isNotBlank()) {
+                    return if (effectiveOnce == cached.once) cached else cached.copy(once = effectiveOnce)
+                }
             }
         }
         val page = perform { htmlService.fetchTopic(topicId, 1) }
@@ -726,6 +756,7 @@ class V2exForumSite(
         topicId: String,
         page: TopicPage,
         previous: TopicActionState?,
+        fromWrite: Boolean = false,
     ) {
         val incoming = page.actionState
         val merged = if (previous == null) {
@@ -733,7 +764,7 @@ class V2exForumSite(
         } else {
             incoming.copy(tParam = incoming.tParam.ifBlank { previous.tParam })
         }
-        rememberActionState(topicId, merged)
+        rememberActionState(topicId, merged, fromWrite = fromWrite)
     }
 
     /**
@@ -931,14 +962,41 @@ class V2exForumSite(
                 val state = if (attempt == 0) {
                     requireActionState(topicId)
                 } else {
-                    latestSessionOnce = ""
-                    actionStates.remove(topicId)
+                    synchronized(onceLock) {
+                        onceGeneration++
+                        latestSessionOnce = ""
+                        actionStates.remove(topicId)
+                        actionStateOnceGens.remove(topicId)
+                    }
                     requireActionState(topicId)
                 }
-                // 消耗会话级 once，避免并发/后续写操作复用已消费的令牌。
-                latestSessionOnce = ""
+                val genBeforeBlock = synchronized(onceLock) {
+                    latestSessionOnce = ""
+                    writeProducedOnceValue = null
+                    onceGeneration
+                }
                 try {
-                    return block(state)
+                    val result = block(state)
+                    // 写操作成功消耗了本次 once：推进代际使其他话题缓存的旧 once 失效；
+                    // 若期间发生过并发登出（onceGeneration 已变化），放弃回写以避免旧会话 once 复活。
+                    synchronized(onceLock) {
+                        val produced = writeProducedOnceValue
+                        writeProducedOnceValue = null
+                        if (onceGeneration != genBeforeBlock) {
+                            latestSessionOnce = ""
+                            actionStateOnceGens.remove(topicId)
+                        } else {
+                            val nextGen = ++onceGeneration
+                            if (!produced.isNullOrBlank()) {
+                                latestSessionOnce = produced
+                                actionStateOnceGens[topicId] = nextGen
+                            } else {
+                                actionStateOnceGens.remove(topicId)
+                                latestSessionOnce = ""
+                            }
+                        }
+                    }
+                    return result
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: ForumError) {
@@ -972,12 +1030,20 @@ class V2exForumSite(
         markThanked: Boolean,
     ) {
         val nextOnce = outcome.nextOnce?.takeIf { it.isNotBlank() }.orEmpty()
-        latestSessionOnce = nextOnce
-        actionStates.computeIfPresent(topicId) { _, cached ->
-            cached.copy(
-                once = nextOnce,
-                isThanked = cached.isThanked || markThanked,
-            )
+        synchronized(onceLock) {
+            latestSessionOnce = nextOnce
+            if (nextOnce.isNotBlank()) {
+                actionStateOnceGens[topicId] = onceGeneration
+                writeProducedOnceValue = nextOnce
+            } else {
+                actionStateOnceGens.remove(topicId)
+            }
+            actionStates.computeIfPresent(topicId) { _, cached ->
+                cached.copy(
+                    once = nextOnce,
+                    isThanked = cached.isThanked || markThanked,
+                )
+            }
         }
     }
 

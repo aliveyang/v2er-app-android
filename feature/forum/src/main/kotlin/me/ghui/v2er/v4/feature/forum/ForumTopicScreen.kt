@@ -31,15 +31,12 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.automirrored.outlined.Reply
 import androidx.compose.material.icons.automirrored.outlined.Send
-import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FavoriteBorder
-import androidx.compose.material.icons.outlined.OpenInBrowser
+import me.ghui.v2er.v3.core.ui.icon.V2erIcons
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
@@ -67,6 +64,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -164,18 +162,21 @@ fun ForumTopicScreen(
         }
     }
 
+    val uniquePosts = remember(state.posts) { state.posts.distinctBy { it.id } }
     val targetFloor = viewModel.initialFloor
-    var didScrollToFloor by remember { mutableStateOf(false) }
+    var didScrollToFloor by rememberSaveable(state.siteId.value, state.topicId, targetFloor) {
+        mutableStateOf(false)
+    }
     var autoJumpPages by remember { mutableIntStateOf(0) }
     LaunchedEffect(
-        state.posts,
+        uniquePosts,
         targetFloor,
         state.nextCursor,
         state.isLoadingMore,
         state.loadMoreFailed,
     ) {
-        if (didScrollToFloor || targetFloor == null || state.posts.isEmpty()) return@LaunchedEffect
-        val exactIndex = state.posts.indexOfFirst { it.floor == targetFloor }
+        if (didScrollToFloor || targetFloor == null || uniquePosts.isEmpty()) return@LaunchedEffect
+        val exactIndex = uniquePosts.indexOfFirst { it.floor == targetFloor }
         when {
             exactIndex >= 0 -> {
                 listState.animateScrollToItem(exactIndex + 1)
@@ -183,8 +184,8 @@ fun ForumTopicScreen(
             }
             // 分页瞬时失败时仅暂停自动拉取，用户点击重试后自动恢复定位目标楼层。
             state.loadMoreFailed -> Unit
-            state.posts.last().floor > targetFloor -> {
-                state.posts.indices.minByOrNull { abs(state.posts[it].floor - targetFloor) }?.let { index ->
+            uniquePosts.last().floor > targetFloor -> {
+                uniquePosts.indices.minByOrNull { abs(uniquePosts[it].floor - targetFloor) }?.let { index ->
                     listState.animateScrollToItem(index + 1)
                 }
                 didScrollToFloor = true
@@ -196,7 +197,7 @@ fun ForumTopicScreen(
                 }
             }
             else -> {
-                state.posts.indices.minByOrNull { abs(state.posts[it].floor - targetFloor) }?.let { index ->
+                uniquePosts.indices.minByOrNull { abs(uniquePosts[it].floor - targetFloor) }?.let { index ->
                     listState.animateScrollToItem(index + 1)
                 }
                 didScrollToFloor = true
@@ -204,7 +205,7 @@ fun ForumTopicScreen(
         }
     }
 
-    val postsCount = state.posts.size
+    val postsCount = uniquePosts.size
     val shouldLoadMore by remember(postsCount, listState) {
         derivedStateOf {
             val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
@@ -289,9 +290,9 @@ fun ForumTopicScreen(
                         ) {
                             Icon(
                                 imageVector = if (state.isBookmarked) {
-                                    Icons.Filled.Bookmark
+                                    V2erIcons.Bookmark
                                 } else {
-                                    Icons.Outlined.BookmarkBorder
+                                    V2erIcons.BookmarkBorder
                                 },
                                 contentDescription = if (state.isBookmarked) "取消收藏" else "收藏",
                                 tint = if (state.isBookmarked) {
@@ -305,7 +306,7 @@ fun ForumTopicScreen(
                     val webUrl = state.detail?.webUrl.orEmpty()
                     if (webUrl.isNotBlank()) {
                         IconButton(onClick = { onOpenBrowser(webUrl) }) {
-                            Icon(Icons.Outlined.OpenInBrowser, contentDescription = "浏览器打开")
+                            Icon(V2erIcons.OpenInBrowser, contentDescription = "浏览器打开")
                         }
                     }
                 },
@@ -335,7 +336,6 @@ fun ForumTopicScreen(
 
                 else -> {
                     val detail = state.detail!!
-                    val uniquePosts = remember(state.posts) { state.posts.distinctBy { it.id } }
                     LazyColumn(
                         state = listState,
                         modifier = Modifier.fillMaxSize(),
@@ -816,7 +816,7 @@ private fun PostItemRow(
                         horizontalArrangement = Arrangement.spacedBy(3.dp),
                     ) {
                         Icon(
-                            imageVector = Icons.AutoMirrored.Outlined.Reply,
+                            imageVector = V2erIcons.Reply,
                             contentDescription = "回复",
                             tint = colors.onSurfaceVariant,
                             modifier = Modifier.size(14.dp),

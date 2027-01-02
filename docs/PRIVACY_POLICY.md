@@ -1,48 +1,56 @@
 # Privacy Policy
 
-Effective date: 2026-12-11
+Effective date: 2027-01-02
 
-V2er is an open-source Android client for V2EX. This policy describes the data
-flows of this repository's build. It does not replace the privacy policies of
-V2EX, embedded media providers, or websites you choose to open.
+V2er (`me.ghui.v2er.v4`) is an open-source multi-site Android forum client
+supporting **V2EX** (`v2ex.com`) and **Linux.do** (`linux.do`, powered by
+Discourse). This policy describes the data flows of this repository's `v4`
+build. It does not replace the privacy policies of the forums, search backends,
+DNS/proxy providers, or external websites you choose to access.
 
 ## Data processed by the app
 
-- Account and session cookies are stored locally by the Android WebView cookie
-  manager and sent to V2EX when you use the service. They are not sent to the
-  app developer.
-- Network requests go to V2EX and to image, video, iframe, or external-link
-  providers referenced by content you view. Those providers may receive your
-  IP address, device information, and request metadata under their own
-  policies.
-- Preferences, cached images, upload history, and other local app data are
-  stored on your device. Clearing app storage or uninstalling the app removes
-  this local data.
-- While the two-step verification screen is active, the app may inspect the
-  clipboard for a six-digit verification code and use it to fill that screen.
-  The value is not persisted by the app or sent to the app developer.
+- **Account sessions & cookies**: Session cookies and optional site API tokens
+  (such as a V2EX API v2 token) are stored locally on your device using
+  Android Keystore AES-256-GCM encryption (`allowBackup = false`). Each forum
+  site is isolated in its own cookie/session partition; cookies are sent only
+  over HTTPS to the corresponding site (or your explicitly configured HTTPS
+  mirror) and are never sent to the app developer.
+- **Network requests**: Requests go directly to the forum sites you browse
+  (V2EX, Linux.do), to SoV2EX (`sov2ex.com`, without cookies) when using V2EX
+  search, and to image or external-link hosts referenced in forum posts. If you
+  configure an optional HTTP/SOCKS5 proxy, DNS-over-HTTPS (DoH) endpoint, or
+  HTTPS mirror, traffic is routed through those user-configured endpoints.
+- **WebView login & security challenges**: When you sign in or complete a
+  Cloudflare security challenge, Android System WebView loads the site's HTTPS
+  authentication/challenge page and synchronizes session cookies back to the
+  app's encrypted per-site store.
+- **Local caches & preferences**: Theme/network settings, read history, image
+  cache, and short-lived feed/topic disk snapshots are stored locally in app
+  private storage. Clearing cache, clearing app storage, logging out, or
+  uninstalling removes the corresponding local data.
 
 ## Analytics and crash reporting
 
-This fork does not bundle Sentry, Flurry, or another analytics or crash
-reporting SDK, and it does not operate a developer-owned data backend.
+This fork does not bundle Sentry, Flurry, Bugly, or any other analytics or
+crash reporting SDK, and it does not operate a developer-owned data backend.
 
 ## Permissions
 
-The app requests Internet access and network-status access. User-initiated
-image uploads and external links are handled through the relevant third-party
-service or browser.
+The app requests Internet access and network-state access. Saving images writes
+only user-initiated downloads to the device gallery via Android Scoped Storage
+(`MediaStore`).
 
 ## Third-party services
 
-V2EX, embedded media providers, Imgur when you use image upload, and websites
-opened from the app are independent third parties. Their privacy policies apply
-to data they collect. The app does not control those services.
+V2EX, Linux.do, SoV2EX, image CDNs, user-configured proxies/DoH/mirrors, and
+external websites opened from the app are independent third parties governed by
+their own privacy policies.
 
 ## Your choices
 
-You can log out, clear cached data or app storage, avoid opening external
-links, or uninstall the app at any time.
+You can log out per site, clear per-site or global cached data, disable sites,
+avoid opening external links, or uninstall the app at any time.
 
 ## Changes
 

@@ -15,8 +15,8 @@ class AndroidApplicationConventionPlugin : Plugin<Project> {
                 configureKotlinAndroid(this)
                 defaultConfig.targetSdk = TARGET_SDK
                 lint {
-                    abortOnError = false
-                    checkReleaseBuilds = false
+                    abortOnError = true
+                    checkReleaseBuilds = true
                 }
             }
         }

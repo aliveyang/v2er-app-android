@@ -1,193 +1,81 @@
 # AGENTS.md
 
-This file provides guidance to Codex (Codex.ai/code) when working with code in this repository.
+This file provides guidance for coding agents and contributors working on the `v4` branch of V2er Android.
 
-## Build and Development Commands
+## Build and Verification Commands
 
-### Build Commands
+Requirements: **JDK 17**, Android SDK **36**, build-tools **36.0.0**. On Windows PowerShell, use `.\gradlew.bat`.
+
 ```bash
 # Build debug APK
 ./gradlew assembleDebug
 
-# Build signed release APK using the committed fork signing key
-./gradlew assembleRelease
+# Run all unit tests across JVM and Android modules
+./gradlew testAllUnit
 
-# Clean and rebuild
-./gradlew clean assembleDebug
-```
+# Run Android Lint across all modules (abortOnError = true)
+./gradlew lint
 
-### Testing Commands
-```bash
-# Run unit tests
-./gradlew test
+# Verify Release R8 shrinking without signing secrets
+./gradlew :app:minifyReleaseWithR8
 
-# Run specific variant tests
-./gradlew testDebugUnitTest
-./gradlew testReleaseUnitTest
-
+# Build signed release APK (requires external keystore env vars or local.properties)
+./gradlew assembleRelease -PrequireReleaseSigning=true
 ```
 
 ### Device Testing
 ```bash
-# Check connected Android devices
 adb devices
-
-# When a physical device is connected, install and smoke test the debug build
 ./gradlew installDebug
 ```
 
-When a real Android device is connected and available through `adb devices`, prefer using it for installation and smoke testing after relevant UI, navigation, or Android integration changes.
+When a physical Android device is connected through `adb devices`, prefer installing and smoke-testing after UI, navigation, or WebView changes.
 
-### Linting
-```bash
-# Run Android lint checks
-./gradlew lint
+## Architecture Overview (`v4`)
 
-# Note: Lint is configured with abortOnError false, so errors won't fail builds
-```
+V2er `v4` is a **100% Kotlin + Jetpack Compose + Material 3 + Hilt (KSP)** multi-site forum client supporting **V2EX** and **Linux.do (Discourse)** under a single reading shell (`applicationId = "me.ghui.v2er.v4"`, `minSdk = 34`, `targetSdk = 36`, `compileSdk = 36`).
 
-## Architecture Overview
+### Module Topology (13 Modules + `build-logic`)
 
-### Project Structure
-The app follows MVP (Model-View-Presenter) architecture with dependency injection:
+- `:app` — Single-Activity Compose host, Type-Safe Navigation (`V4Route`), cross-site deep-link routing, Coil 3 setup.
+- `:core:forum-api` *(pure JVM)* — Protocol-agnostic contracts (`ForumSite`, `SiteId`, `SiteCapabilities`, `PageCursor`, `ContentBlock`, `ForumError`, `SiteDataHooks`, `BoundedMapCache`).
+- `:core:model` *(pure JVM)* — Shared settings/network models (`AppSettings`, `NetworkExitConfig`, `suspendRunCatching`) and legacy V2EX parser DTOs.
+- `:core:content` — Single-pass Jsoup HTML → `ContentBlock` parser and pure Compose native renderer (no topic WebView).
+- `:core:network` — Per-site isolated `OkHttpClient` / `SiteCookieStore` (AndroidKeyStore AES-256-GCM fail-closed persistence), `SiteSessionGeneration`, `SiteTrafficGate`, `ChallengeBridge`, `ImageNetworkGuard` (SSRF & image cookie guard), V2EX HTML parsers & SoV2EX client.
+- `:core:data` — Per-site DataStore preferences (with `ReplaceFileCorruptionHandler`), `SiteSessionCoordinator`, SWR memory + `v4_snapshots_v3` disk snapshot cache, `SiteNetworkConfigSnapshotProvider`.
+- `:core:ui` — Material 3 theme (Dynamic Color + scheduled/manual Dark Mode), shared state views, `V2erIcons` (curated vector icons without `material-icons-extended`), external link opener.
+- `:engine:discourse` — Reusable Discourse JSON API engine (`DiscourseHttpClient`, `DiscourseForumSite`, `DiscourseLinkResolver`).
+- `:site:linuxdo` — Linux.do site configuration & Hilt module backed by `:engine:discourse`.
+- `:site:v2ex` — V2EX site adapter backed by HTML scraping + optional API v2 token & isolated SoV2EX search.
+- `:feature:forum` — Unified feed, topic, boards, bookmarks, notifications, search, member profile, and `SiteWebAuthScreen` (login & Cloudflare challenge bridge).
+- `:feature:gallery` — Zoomable image lightbox with streaming MediaStore save & FileProvider share.
+- `:feature:settings` — Global/per-site network settings (HTTP/SOCKS5 proxy, DoH, HTTPS mirror, API token), theme/dark-mode settings, FAQ, and hardened `WapBrowserScreen`.
 
-- **`app/src/main/java/me/ghui/v2er/`** - Main source code
-  - **`module/`** - Feature modules organized by screen/feature
-    - Each module has Contract interface defining View/Presenter interactions
-    - Base classes in `module/base/` provide common functionality
-  - **`injector/`** - Dagger 2 dependency injection setup
-    - Components define injection targets
-    - Modules provide dependencies
-  - **`network/`** - Networking layer using Retrofit
-    - `bean/` contains data models parsed from V2EX HTML
-    - Uses Fruit library for HTML parsing
-  - **`adapter/`** - RecyclerView adapters with base implementations
-  - **`widget/`** - Custom UI components and behaviors
+### Hard Architecture Guardrails (Enforced by `ArchitectureBoundaryTest`)
 
-### Key Architectural Patterns
+1. `:core:forum-api` MUST remain pure JVM — never add Android SDK, OkHttp, Jsoup, or Compose dependencies.
+2. `:feature:*` MUST NOT depend on `:site:*` or `:engine:*`, and `:feature:gallery` / `:feature:settings` MUST NOT depend directly on `:core:network`.
+3. `:site:*` MUST NOT depend on `:core:data` or other `:site:*` modules (use `SiteDataHooks` from `:core:forum-api`).
+4. Screen Composables (`*Screen.kt`) MUST NOT import `SiteCookieStore` directly.
+5. Never use `kotlin.runCatching` around `suspend` calls — always use `suspendRunCatching` so `CancellationException` propagates cleanly.
+6. Never reintroduce `material-icons-extended`; add needed vectors to `:core:ui` (`V2erIcons`).
 
-1. **MVP Pattern**: Each screen has:
-   - Contract interface defining View and Presenter interfaces
-   - Activity/Fragment implements View interface
-   - Presenter handles business logic
-   - BaseActivity provides common functionality
+## Version Management & Release Signing
 
-2. **Dependency Injection**: Dagger 2 provides:
-   - AppComponent for app-wide dependencies
-   - PerActivity scoped components for activities
-   - Modules provide Retrofit services, presenters, etc.
+- App version (`versionCode` and `versionName`) lives in `app/build.gradle.kts`.
+- SDK versions (`MIN_SDK = 34`, `COMPILE_SDK = 36`, `TARGET_SDK = 36`) live in `build-logic/convention/src/main/kotlin/me/ghui/v2er/v3/buildlogic/ProjectExtensions.kt`.
+- **Signing**: `v4` uses an external, gitignored keystore (`app/keystore-v4.jks`) supplied via environment variables (`KEYSTORE_PATH`, `KEYSTORE_STORE_PASSWORD`, `KEYSTORE_KEY_ALIAS`, `KEYSTORE_KEY_PASSWORD`), `local.properties`, or GitHub Actions Secrets (`KEYSTORE_V4_BASE64`, etc.). **Never commit any `.jks`/`.keystore` file or credentials to `v4`.** See `docs/SIGNING.md`.
 
-3. **Network Layer**:
-   - Retrofit + RxJava for API calls
-   - HTML responses parsed using Fruit library
-   - Data models in `network/bean/` map HTML structure
+## CI/CD Workflows
 
-4. **Navigation**:
-   - Navigator class handles activity transitions
-   - Deep linking supported for V2EX URLs
-   - Uses RxActivity to handle activity results
+- `.github/workflows/ci.yml` — Triggered on PRs to `main`, `v3`, `v4` and manual dispatch; runs `testAllUnit`, `lint` (with `abortOnError = true`), `assembleDebug`, and `:app:minifyReleaseWithR8`.
+- `.github/workflows/release.yml` — Triggered on `v*` tags or manual dispatch; validates tag matches `app/build.gradle.kts` `versionName`, runs `testAllUnit` + `lintRelease`, builds signed release APK with `-PrequireReleaseSigning=true`, and publishes GitHub Release.
+- `.github/dependabot.yml` — Quarterly grouped dependency checks (`kotlin-ksp`, `kotlinx`, `compose`, `androidx`, `networking-parsing`, `coil`, `hilt`, `testing`).
 
-### Core Technologies
-- **Language**: Java 8
-- **DI**: Dagger 2
-- **Networking**: Retrofit 3 + OkHttp 5 + RxJava 2
-- **View Binding**: Android ViewBinding
-- **Image Loading**: Glide 5
-- **HTML Parsing**: Fruit library
-- **Event Bus**: EventBus
+## Third-Party Services & Privacy
 
-### Important Implementation Details
+No analytics or crash reporting SDK (Sentry/Flurry/Bugly) is included. All cookies and API tokens are stored locally using Android Keystore AES-256-GCM encryption (`allowBackup = false`). See `docs/PRIVACY_POLICY.md`.
 
-1. **V2EX API**: The app parses HTML pages rather than using a JSON API
-   - Fruit library extracts data from HTML using annotations
-   - Models in `network/bean/` define HTML structure mapping
+## License
 
-2. **Theme Support**: 
-   - Day/Night mode support through Android theme system
-   - Resources in `values-night/` for dark theme
-
-3. **Build Variants**:
-   - `debug`: Standard development build
-   - `release`: Production build signed with the committed fork signing key
-
-4. **Permissions**:
-   - Internet access
-   - Network state checking
-   - External storage (for image saving)
-
-5. **Deep Linking**: Supports V2EX URLs like:
-   - `https://v2ex.com/t/*` - Topic pages
-   - `https://v2ex.com/member/*` - User profiles
-   - `https://v2ex.com/go/*` - Node pages
-
-6. **Shortcuts**: Launcher shortcuts are registered dynamically from `App`,
-   all target `RouteActivity`, and route through the existing `v2er://` URIs.
-   Do not reintroduce static `shortcuts.xml` entries or exported shortcut
-   wrapper activities.
-
-## CI/CD Configuration
-
-### GitHub Actions
-The project uses GitHub Actions for continuous integration:
-- **CI Workflow**: `.github/workflows/ci.yml` - Runs tests, lint, and builds
-- **Release Workflow**: `.github/workflows/release.yml` - Builds signed APKs and creates GitHub Releases for this fork only
-- **Dependency Updates**: `.github/dependabot.yml` - Quarterly Gradle and Actions checks
-- **CI Trigger**: Pull requests to main branch, or manual dispatch
-- **Release Trigger**: Push a `v*` tag, such as `v2.3.16`, or run the workflow manually with a tag input
-- **JDK Version**: 17
-- **Build Commands**: Various gradle tasks for test, lint, and build
-
-### Release Signing
-This fork uses a committed signing key at `app/keystore.jks` so GitHub Releases can publish installable APKs without repository secrets.
-
-- Signing credentials are pinned in `app/build.gradle`; environment variables do not override them.
-- Release APK certificate SHA-256: `7e3825b9c4d9e314953216a99cf43f66ba65924e3ff414b659b86ac18dafdfe9`
-- Keep this key stable so future fork builds can upgrade over earlier ones.
-- The key was rotated for v2.3.19. Devices with an older fork build or the upstream/Play Store app installed must uninstall it before installing this build because the package name is the same but the signing certificate differs.
-- Do not change the keystore, alias, or passwords for normal fork releases.
-## Project Configuration
-
-### Version Management
-The app version (`versionCode` and `versionName`) lives in `config.gradle`.
-SDK and build-tools versions live in `app/build.gradle`:
-- compileSdk: 36
-- minSdk: 27
-- targetSdk: 36
-- buildToolsVersion: "36.0.0"
-
-### Gradle Properties
-Key settings in `gradle.properties`:
-- AndroidX enabled
-- Jetifier disabled; the project is fully AndroidX
-- JVM args: `-Xmx2048m -XX:MaxMetaspaceSize=512m`
-- Parallel builds enabled
-- Configuration cache enabled
-
-### JDK Compatibility
-The JDK 17 module-access flags required by the build are already configured in
-`gradle.properties` under `org.gradle.jvmargs`.
-
-## Third-Party Services
-
-The upstream app shipped Sentry and Flurry integrations, but neither SDK is a
-dependency of this fork anymore (`sentry.properties` and `app/flurry.config`
-have been removed from the repository). There is currently no analytics or
-crash reporting SDK in the build.
-
-## Development Guidelines
-
-- Follow existing MVP patterns when adding new features
-- Use Dagger 2 for dependency injection
-- Parse HTML responses using Fruit annotations
-- Use RxJava for async operations
-- Test on both day and night themes
-- Ensure deep links work for new V2EX page types
-- Run `./gradlew lint` before committing (errors won't fail build)
-
-## App Distribution
-- **Google Play**: https://play.google.com/store/apps/details?id=me.ghui.v2er
-- **CoolApk**: https://www.coolapk.com/apk/me.ghui.v2er
-
-## License & Contributing
-- Licensed under GPL
-- Contributors tracked via git history
+Licensed under GPL-3.0 (`LICENSE`).

@@ -8,3 +8,19 @@ plugins {
     alias(libs.plugins.ksp) apply false
     alias(libs.plugins.hilt) apply false
 }
+
+tasks.register("testAllUnit") {
+    group = "verification"
+    description = "Runs unit tests for all JVM modules (:test) and Android modules (:testDebugUnitTest)."
+    subprojects.forEach { sub ->
+        sub.pluginManager.withPlugin("v2er.jvm.library") {
+            dependsOn("${sub.path}:test")
+        }
+        sub.pluginManager.withPlugin("com.android.application") {
+            dependsOn("${sub.path}:testDebugUnitTest")
+        }
+        sub.pluginManager.withPlugin("com.android.library") {
+            dependsOn("${sub.path}:testDebugUnitTest")
+        }
+    }
+}

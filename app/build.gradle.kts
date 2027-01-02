@@ -1,3 +1,4 @@
+import java.io.StringReader
 import java.util.Properties
 
 plugins {
@@ -8,6 +9,7 @@ plugins {
 }
 
 android {
+    // 历史兼容保留 v3 namespace（组件类仍位于 me.ghui.v2er.v3 包）；应用包名为 me.ghui.v2er.v4。
     namespace = "me.ghui.v2er.v3"
 
     defaultConfig {
@@ -16,19 +18,17 @@ android {
         versionName = "4.0.1"
     }
 
-    buildFeatures {
-        buildConfig = true
-    }
-
     val localProps = Properties().apply {
-        val localPropsFile = rootProject.file("local.properties")
-        if (localPropsFile.isFile) {
-            localPropsFile.inputStream().use(::load)
+        val text = providers.fileContents(rootProject.layout.projectDirectory.file("local.properties"))
+            .asText
+            .orNull
+        if (!text.isNullOrBlank()) {
+            load(StringReader(text))
         }
     }
 
     fun signingValue(envKey: String, propKey: String): String? =
-        System.getenv(envKey)?.takeIf { it.isNotBlank() }
+        providers.environmentVariable(envKey).orNull?.takeIf { it.isNotBlank() }
             ?: localProps.getProperty(propKey)?.takeIf { it.isNotBlank() }
 
     val releaseStorePath = signingValue("KEYSTORE_PATH", "keystore.path")
@@ -40,6 +40,15 @@ android {
         releaseStorePassword != null &&
         releaseKeyAlias != null &&
         releaseKeyPassword != null
+    val requireReleaseSigning = providers.gradleProperty("requireReleaseSigning")
+        .map { it.equals("true", ignoreCase = true) }
+        .getOrElse(false)
+
+    if (requireReleaseSigning && !hasReleaseSigning) {
+        throw GradleException(
+            "Release signing is required (-PrequireReleaseSigning=true) but keystore credentials or file are missing.",
+        )
+    }
 
     if (hasReleaseSigning) {
         signingConfigs {

@@ -338,6 +338,8 @@ fun V4NavHost(
                     ScopedChallengeViewModelStoreOwner(parentOwner)
                 }
                 DisposableEffect(scopedOwner) {
+                    // 始终清理 scopedOwner 释放旧 ViewModel 与协程；配置变更时的过盾保留由
+                    // SiteWebAuthScreen -> viewModel.markConfigurationChanging() 控制。
                     onDispose { scopedOwner.clear() }
                 }
                 CompositionLocalProvider(LocalViewModelStoreOwner provides scopedOwner) {

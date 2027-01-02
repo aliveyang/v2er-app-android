@@ -17,7 +17,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.outlined.OpenInBrowser
+import me.ghui.v2er.v3.core.ui.icon.V2erIcons
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -181,7 +181,7 @@ fun ForumMemberScreen(
                     val webUrl = state.profile?.webUrl.orEmpty()
                     if (webUrl.isNotBlank()) {
                         IconButton(onClick = { onOpenBrowser(webUrl) }) {
-                            Icon(Icons.Outlined.OpenInBrowser, contentDescription = "浏览器打开")
+                            Icon(V2erIcons.OpenInBrowser, contentDescription = "浏览器打开")
                         }
                     }
                 },

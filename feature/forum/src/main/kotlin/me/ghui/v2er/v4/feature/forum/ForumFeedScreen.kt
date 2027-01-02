@@ -31,21 +31,17 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.BookmarkBorder
-import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Notifications
-import androidx.compose.material.icons.outlined.PersonOutline
 import androidx.compose.material.icons.rounded.ArrowDropDown
-import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Search
+import me.ghui.v2er.v3.core.ui.icon.V2erIcons
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.DrawerValue
@@ -733,10 +729,10 @@ private fun CompactForumBottomBar(
                     val tint = if (selected) colors.onSurface else colors.onSurfaceVariant.copy(alpha = 0.78f)
                     val iconVector = when (tab) {
                         HomeNavTab.FEED -> if (selected) Icons.Rounded.Home else Icons.Outlined.Home
-                        HomeNavTab.BOARDS -> if (selected) Icons.Rounded.Explore else Icons.Outlined.Explore
+                        HomeNavTab.BOARDS -> if (selected) V2erIcons.ExploreFilled else V2erIcons.ExploreOutlined
                         HomeNavTab.NOTIFICATIONS -> if (selected) Icons.Rounded.Notifications else Icons.Outlined.Notifications
-                        HomeNavTab.BOOKMARKS -> if (selected) Icons.Rounded.Bookmark else Icons.Outlined.BookmarkBorder
-                        HomeNavTab.PROFILE -> if (selected) Icons.Rounded.Person else Icons.Outlined.PersonOutline
+                        HomeNavTab.BOOKMARKS -> if (selected) V2erIcons.Bookmark else V2erIcons.BookmarkBorder
+                        HomeNavTab.PROFILE -> if (selected) Icons.Rounded.Person else V2erIcons.PersonOutline
                     }
                     val interactionSource = remember { MutableInteractionSource() }
                     Column(
@@ -851,7 +847,8 @@ private fun FeedTabContent(
                 val feedListKey = "feed:${state.activeSiteId?.value.orEmpty()}:${state.selectedTabId}"
                 paneStateHolder.SaveableStateProvider(key = feedListKey) {
                     val listState = rememberLazyListState()
-                    val topicsCount = state.topics.size
+                    val uniqueTopics = remember(state.topics) { state.topics.distinctBy { it.id } }
+                    val topicsCount = uniqueTopics.size
                     val nearTop by remember(listState, headerHeightPx) {
                         derivedStateOf {
                             listState.firstVisibleItemIndex == 0 &&
@@ -881,7 +878,6 @@ private fun FeedTabContent(
                             handledScrollToTop = scrollToTopSignal
                         }
                     }
-                    val uniqueTopics = remember(state.topics) { state.topics.distinctBy { it.id } }
                     LazyColumn(
                         state = listState,
                         modifier = Modifier

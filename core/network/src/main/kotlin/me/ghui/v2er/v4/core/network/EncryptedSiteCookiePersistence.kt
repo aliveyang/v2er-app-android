@@ -8,6 +8,8 @@ import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 import me.ghui.v2er.v4.core.forum.SiteId
+import java.security.InvalidAlgorithmParameterException
+import java.security.InvalidKeyException
 import java.security.KeyStore
 import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
@@ -143,6 +145,18 @@ internal class AndroidKeystoreSiteCookieCipher(
                         version,
                         "Malformed ciphertext parameters",
                         illegalArgument,
+                    )
+                } catch (invalidParam: InvalidAlgorithmParameterException) {
+                    throw SiteCiphertextCorruptedException(
+                        version,
+                        "Invalid GCM parameters",
+                        invalidParam,
+                    )
+                } catch (invalidKey: InvalidKeyException) {
+                    throw SiteCiphertextCorruptedException(
+                        version,
+                        "Invalid keystore key",
+                        invalidKey,
                     )
                 } catch (unavailable: EncryptedStorageUnavailableException) {
                     throw unavailable
@@ -301,7 +315,7 @@ internal class AndroidKeystoreSiteCookieCipher(
     private fun parsePayload(payload: String): ParsedPayload? {
         val parts = payload.split(':')
         return try {
-            when (parts.size) {
+            val parsed = when (parts.size) {
                 3 -> {
                     val version = parts[0].removePrefix("v").toIntOrNull()
                         ?.takeIf { it > 0 }
@@ -317,8 +331,12 @@ internal class AndroidKeystoreSiteCookieCipher(
                     iv = Base64.getDecoder().decode(parts[0]),
                     encrypted = Base64.getDecoder().decode(parts[1]),
                 )
-                else -> null
+                else -> return null
             }
+            if (parsed.iv.isEmpty() || parsed.encrypted.size < GCM_TAG_BITS / 8) {
+                return null
+            }
+            parsed
         } catch (_: IllegalArgumentException) {
             null
         }

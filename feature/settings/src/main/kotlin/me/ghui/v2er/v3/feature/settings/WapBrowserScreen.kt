@@ -76,6 +76,9 @@ fun WapBrowserScreen(
     DisposableEffect(Unit) {
         onDispose {
             webViewRef?.apply {
+                runCatching { (parent as? android.view.ViewGroup)?.removeView(this) }
+                webViewClient = WebViewClient()
+                webChromeClient = null
                 stopLoading()
                 destroy()
             }
@@ -229,11 +232,24 @@ fun WapBrowserScreen(
                                     val target = request?.url ?: return true
                                     val scheme = target.scheme?.lowercase().orEmpty()
                                     if (scheme == "http" || scheme == "https") {
-                                        currentUrl = target.toString()
+                                        if (request.isForMainFrame) {
+                                            currentUrl = target.toString()
+                                        }
                                         return false
                                     }
                                     // 禁止从网页自动拉起 v2er://、intent://、file://、javascript: 等非安全 scheme。
                                     return true
+                                }
+
+                                override fun onReceivedSslError(
+                                    view: WebView?,
+                                    handler: android.webkit.SslErrorHandler?,
+                                    error: android.net.http.SslError?,
+                                ) {
+                                    handler?.cancel()
+                                    if (isMainFrameSslError(error?.url, view?.url, currentUrl, url)) {
+                                        pageError = "SSL 证书校验失败，已阻止不安全连接"
+                                    }
                                 }
 
                                 override fun onPageStarted(
@@ -289,11 +305,11 @@ fun WapBrowserScreen(
 
                             val targetUrl = currentUrl.ifBlank { url }
                             val initialScheme = runCatching { Uri.parse(targetUrl).scheme?.lowercase() }.getOrNull()
+                            // tag 始终记录外部传入的初始 url，避免崩溃重建加载 currentUrl 后在 update 中被强行重置回初始 url。
+                            tag = url
                             if (initialScheme == "http" || initialScheme == "https") {
-                                tag = targetUrl
                                 loadUrl(targetUrl)
                             } else {
-                                tag = targetUrl
                                 pageError = "不支持在内置浏览器中打开该链接协议"
                             }
                         }
@@ -323,19 +339,45 @@ fun WapBrowserScreen(
             }
 
             if (pageError != null) {
-                me.ghui.v2er.v3.core.ui.component.ErrorState(
-                    message = pageError.orEmpty(),
-                    onRetry = {
-                        pageError = null
-                        if (renderProcessCrashed || webViewRef == null) {
-                            renderProcessCrashed = false
-                            webViewInstanceKey++
-                        } else {
-                            webViewRef?.reload()
-                        }
-                    },
-                )
+                androidx.compose.material3.Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    color = androidx.compose.material3.MaterialTheme.colorScheme.background,
+                ) {
+                    me.ghui.v2er.v3.core.ui.component.ErrorState(
+                        message = pageError.orEmpty(),
+                        onRetry = {
+                            pageError = null
+                            if (renderProcessCrashed || webViewRef == null) {
+                                renderProcessCrashed = false
+                                webViewInstanceKey++
+                            } else {
+                                webViewRef?.reload()
+                            }
+                        },
+                    )
+                }
             }
         }
     }
+}
+
+internal fun isMainFrameSslError(
+    errorUrl: String?,
+    webViewUrl: String?,
+    currentUrl: String,
+    initialUrl: String,
+): Boolean {
+    fun hostOf(raw: String?): String? = raw?.trim()?.takeIf { it.isNotEmpty() }?.let { candidate ->
+        runCatching { java.net.URI(candidate).host?.lowercase(java.util.Locale.ROOT) }.getOrNull()
+    }
+
+    val failedHost = hostOf(errorUrl) ?: return true
+    val activeHosts = listOfNotNull(hostOf(webViewUrl), hostOf(currentUrl))
+    val candidateHosts = if (activeHosts.isNotEmpty()) {
+        activeHosts
+    } else {
+        listOfNotNull(hostOf(initialUrl))
+    }
+    if (candidateHosts.isEmpty()) return true
+    return candidateHosts.any { it == failedHost }
 }

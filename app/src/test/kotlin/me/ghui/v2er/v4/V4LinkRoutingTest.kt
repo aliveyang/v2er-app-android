@@ -121,6 +121,8 @@ class V4LinkRoutingTest {
         assertNull(resolveV4Route(registry, "https://www.v2ex.com/go/%2E%2E"))
         assertNull(resolveV4Route(registry, "https://www.v2ex.com/member/a%5Cb"))
         assertNull(resolveV4Route(registry, "https://www.v2ex.com/member/a%2Fb"))
+        assertNull(resolveV4IntentRoute(registry, "https://www.v2ex.com/signout"))
+        assertNull(resolveV4IntentRoute(registry, "https://sub.v2ex.com/sensitive"))
         val parsed = me.ghui.v2er.v3.navigation.DeepLinkParser.parse(
             "https://www.v2ex.com/member/..%2Fsecret",
         )

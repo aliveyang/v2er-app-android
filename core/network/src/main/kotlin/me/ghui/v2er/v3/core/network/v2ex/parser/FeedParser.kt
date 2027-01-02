@@ -69,12 +69,21 @@ object FeedParser {
             )
         }
 
-        val hasNextLink = wrapper.selectFirst("a.page_normal, td[align=right] input[onclick*=?p=]") != null
+        val hasNextNormalPage = wrapper.select("a.page_normal").any { el ->
+            val textPage = ParserUtils.parseIntSafe(el.text())
+            val hrefPage = ParserUtils.extractQueryParam(el.attr("href"), "p")?.toIntOrNull() ?: 0
+            maxOf(textPage, hrefPage) > page
+        }
+        val hasNextInput = wrapper.select("td[align=right] input[onclick*=?p=]").any { el ->
+            val targetPage = ParserUtils.extractQueryParam(el.attr("onclick"), "p")?.toIntOrNull() ?: 0
+            targetPage > page || el.attr("value").contains("下一页") || el.attr("value").contains("❯")
+        }
+        val hasNextLink = hasNextNormalPage || hasNextInput
         return NewsPage(
             items = items,
             unreadCount = unreadCount,
             page = page,
-            hasMore = hasNextLink || items.size >= 20,
+            hasMore = hasNextLink || (page == 1 && items.size >= 20),
             isTwoStepRequired = isTwoStepRequired,
         )
     }

@@ -120,5 +120,5 @@ fun resolveV4IntentRoute(
         resolveV4Route(siteRegistry, candidate)?.let { return it }
     }
 
-    return DeepLinkParser.parse(trimmed, mirrorOrigin)?.route
+    return DeepLinkParser.parse(trimmed, mirrorOrigin, allowWapFallback = false)?.route
 }

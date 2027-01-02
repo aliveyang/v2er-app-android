@@ -7,8 +7,9 @@ import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.Response
 import java.io.IOException
-import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+
+internal const val MAX_HTML_RESPONSE_BODY_BYTES: Long = 16L * 1024L * 1024L
 
 internal suspend fun Call.awaitResponse(): Response = suspendCancellableCoroutine { cont ->
     cont.invokeOnCancellation {
@@ -24,7 +25,9 @@ internal suspend fun Call.awaitResponse(): Response = suspendCancellableCoroutin
 
             override fun onResponse(call: Call, response: Response) {
                 if (cont.isActive) {
-                    cont.resume(response)
+                    cont.resume(response) { _, res, _ ->
+                        res.close()
+                    }
                 } else {
                     response.close()
                 }
@@ -42,7 +45,7 @@ class HttpStatusException(
     val url: String,
     val headers: Map<String, String>,
     val body: String,
-) : IOException("HTTP $code: $url")
+) : IOException("HTTP $code: ${url.substringBefore('?')}")
 
 data class HttpBodyResult(
     val code: Int,
@@ -51,10 +54,30 @@ data class HttpBodyResult(
     val body: String,
 )
 
-internal suspend fun Call.awaitBodyResult(): HttpBodyResult {
+internal fun readBoundedResponseBody(
+    response: Response,
+    maxBytes: Long = MAX_HTML_RESPONSE_BODY_BYTES,
+): String {
+    val body = response.body
+    val contentLength = body.contentLength()
+    if (contentLength > maxBytes) {
+        throw IOException("Response body exceeds limit ($contentLength > $maxBytes bytes)")
+    }
+    val source = body.source()
+    val probeLimit = if (maxBytes == Long.MAX_VALUE) Long.MAX_VALUE else maxBytes + 1L
+    if (source.request(probeLimit)) {
+        throw IOException("Response body exceeds limit (> $maxBytes bytes)")
+    }
+    val charset = body.contentType()?.charset(Charsets.UTF_8) ?: Charsets.UTF_8
+    return source.buffer.readString(charset)
+}
+
+internal suspend fun Call.awaitBodyResult(
+    maxBytes: Long = MAX_HTML_RESPONSE_BODY_BYTES,
+): HttpBodyResult {
     return awaitResponse().use { res ->
         withContext(Dispatchers.IO) {
-            val body = res.body.string()
+            val body = readBoundedResponseBody(res, maxBytes)
             val headers = res.headers.toMultimap()
                 .mapValues { (_, values) -> values.firstOrNull().orEmpty() }
             val url = res.request.url.toString()
@@ -76,10 +99,12 @@ internal suspend fun Call.awaitBodyString(): Pair<String, String> {
     return result.body to result.finalUrl
 }
 
-internal suspend fun Call.awaitStatusAndBody(): Triple<Boolean, Int, String> {
+internal suspend fun Call.awaitStatusAndBody(
+    maxBytes: Long = MAX_HTML_RESPONSE_BODY_BYTES,
+): Triple<Boolean, Int, String> {
     return awaitResponse().use { res ->
         withContext(Dispatchers.IO) {
-            val body = if (res.isSuccessful) res.body.string() else ""
+            val body = if (res.isSuccessful) readBoundedResponseBody(res, maxBytes) else ""
             Triple(res.isSuccessful, res.code, body)
         }
     }

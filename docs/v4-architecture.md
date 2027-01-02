@@ -1,6 +1,6 @@
 # V4 多站点极简论坛框架架构设计文档
 
-> 状态：Draft / Prototype（`v4` 分支）
+> 状态：已落地（`v4` 分支，`4.0.1`）
 > 目标：以极简阅读审美与统一交互习惯为核心，打造可扩展的多站点论坛阅读与轻量互动框架，首批支持 **V2EX** 与 **Linux.do（Discourse）**，并支持低成本接入后续任意论坛。
 
 ---
@@ -31,22 +31,17 @@
 
 ```text
 :app                       # 单壳入口、站点切换器、带 SiteId 的统一路由与 DeepLink 分发
- ├── :feature:feed         # 信息流（动态 Tab + 游标分页 + 已读置灰）
- ├── :feature:topic        # 话题详情与楼层流（全原生 ContentBlock + 轻量互动）
- ├── :feature:board        # 版块/节点/分类目录与单版块帖子流
- ├── :feature:search       # 统一搜索
- ├── :feature:member       # 用户主页
- ├── :feature:notification # 基础通知列表与未读角标
- ├── :feature:auth         # 统一登录入口（密码/WebView/Token）与 CF 过盾弹窗
- ├── :feature:gallery      # 统一图片灯箱（复用站点 OkHttpClient）
- ├── :feature:settings     # 站点管理、主题/字号、网络与缓存设置
- ├── :site:v2ex            # V2EX Adapter（HTML + API v2）
+ ├── :feature:forum        # 统一信息流、话题详情与楼层流、版块目录、收藏、搜索、用户主页、通知与 WebView 过盾/登录
+ ├── :feature:gallery      # 统一图片灯箱（复用站点 OkHttpClient、流式保存与分享）
+ ├── :feature:settings     # 站点管理、主题/字号、网络与缓存设置、内置兜底浏览器
+ ├── :site:v2ex            # V2EX Adapter（HTML + API v2 + 独立 SoV2EX）
  ├── :site:linuxdo         # Linux.do 站点实例（基于 :engine:discourse）
- └── :core:data            # 按 SiteId 隔离的 Session / Cache / History + SiteRegistry
+ └── :core:data            # 按 SiteId 隔离的 Session / Cache / History + SiteRegistry + SiteDataHooks
 
 :site:linuxdo ──► :engine:discourse ──► :core:network ──► :core:forum-api
 :site:v2ex    ────────────────────────► :core:network ──► :core:forum-api
-:feature:*    ──► :core:ui + :core:content + :core:data ──► :core:forum-api
+:core:data    ──► :core:network + :core:model + :core:forum-api
+:feature:*    ──► :core:ui + :core:content + :core:data + :core:forum-api
 ```
 
 ### 强约束（架构护栏）
@@ -131,14 +126,15 @@
 
 ## 5. 数据隔离与路由规范
 
-1. **路由强携带 `SiteId`**：
-   - `Route.Feed(siteId)`
-   - `Route.Topic(siteId, topicId, initialFloor = null)`
-   - `Route.Board(siteId, boardId)`
-   - `Route.Member(siteId, userId)`
-   - `Route.Search(siteId)`
-   - `Route.Notifications(siteId)`
-   - `Route.Auth(siteId)`
+1. **路由强携带 `SiteId`**（见 `app/.../V4Routes.kt`）：
+   - `V4Route.Home`
+   - `V4Route.Topic(siteId, topicId, initialFloor = null)`
+   - `V4Route.BoardTopics(siteId, boardId, boardName = "")`
+   - `V4Route.Member(siteId, username)`
+   - `V4Route.Search(siteId)`
+   - `V4Route.WebAuth(siteId, url, title = "")`
+   - `V4Route.SiteSettings(siteId)`
+   - 全局路由：`V4Route.Gallery`、`V4Route.Settings`、`V4Route.DarkModeSettings`、`V4Route.NetworkSettings`、`V4Route.Faq`、`V4Route.WapBrowser`
 2. **存储命名空间隔离**：
    - `CookieStore`：按 `siteId` 独立持久化并绑定对应 `User-Agent`。
    - `SessionStore`：`Map<SiteId, UserAccount>`。
@@ -150,8 +146,8 @@
 
 ## 6. 分阶段实施路线图
 
-- **M0（当前）**：确立 `v4` 架构设计文档 + `:core:forum-api` 纯接口原型与单元测试。
-- **M1（核心底座）**：搭建 `:core:network`（按 `SiteId` 隔离的 OkHttp/CookieJar + WebView 过盾桥）、`:core:content`（HTML → `ContentBlock` 解析器 + Compose 原生块级渲染组件）与 `:core:data`（隔离存储 + `SiteRegistry`）。
-- **M2（双站只读闭环）**：实现 `:site:v2ex`、`:engine:discourse` + `:site:linuxdo` 的只读能力，接入 `:app` 站点切换器与 `:feature:feed` / `:feature:topic` / `:feature:board` / `:feature:gallery`，实现双站原生极简刷帖。
-- **M3（轻量互动闭环）**：补齐双站登录、CF 过盾自动重放、回复、点赞/感谢、收藏、搜索、用户主页与基础通知。
-- **M4（扩展验证）**：验证接入第二个 Discourse 站点或第三个异构论坛，检验抽象层零耦合度。
+- **M0（已完成）**：确立 `v4` 架构设计文档 + `:core:forum-api` 纯接口原型与单元测试。
+- **M1（已完成）**：搭建 `:core:network`（按 `SiteId` 隔离的 OkHttp/加密 CookieJar + WebView 过盾桥）、`:core:content`（HTML → `ContentBlock` 解析器 + Compose 原生块级渲染组件）与 `:core:data`（隔离存储 + `SiteRegistry`）。
+- **M2（已完成）**：实现 `:site:v2ex`、`:engine:discourse` + `:site:linuxdo` 的只读能力，接入 `:app` 站点切换器与 `:feature:forum` / `:feature:gallery`，实现双站原生极简刷帖。
+- **M3（已完成）**：补齐双站登录、CF 过盾自动重放、回复、点赞/感谢、收藏、搜索、用户主页、基础通知与全维度安全加固。
+- **M4（后续演进）**：验证接入第二个 Discourse 站点或第三个异构论坛，进一步下沉 `:core:model` 中的 v3 遗留解析 DTO。

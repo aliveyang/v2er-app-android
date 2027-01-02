@@ -213,7 +213,7 @@ class SiteHttpClientFactory internal constructor(
         }
         evictImageClients()
         siteDohHolders[siteId.value]?.getAndSet(null)?.let { old ->
-            runCatching { old.bootstrapClient.connectionPool.evictAll() }
+            shutdownBootstrapClient(old.bootstrapClient)
         }
     }
 
@@ -227,9 +227,14 @@ class SiteHttpClientFactory internal constructor(
         evictImageClients()
         siteDohHolders.values.forEach { ref ->
             ref.getAndSet(null)?.let { old ->
-                runCatching { old.bootstrapClient.connectionPool.evictAll() }
+                shutdownBootstrapClient(old.bootstrapClient)
             }
         }
+    }
+
+    private fun shutdownBootstrapClient(client: OkHttpClient) {
+        runCatching { client.connectionPool.evictAll() }
+        runCatching { client.dispatcher.executorService.shutdown() }
     }
 
     private fun evictImageClients() {
@@ -446,6 +451,8 @@ class SiteHttpClientFactory internal constructor(
             val bootstrap = OkHttpClient.Builder()
                 .dns(Dns.SYSTEM)
                 .proxySelector(fixedProxySelector)
+                .followRedirects(false)
+                .followSslRedirects(false)
                 .connectTimeout(5, TimeUnit.SECONDS)
                 .readTimeout(5, TimeUnit.SECONDS)
                 .callTimeout(8, TimeUnit.SECONDS)
@@ -468,7 +475,7 @@ class SiteHttpClientFactory internal constructor(
                 resolver = resolver,
             )
             val prev = holderRef.getAndSet(next)
-            prev?.bootstrapClient?.connectionPool?.evictAll()
+            prev?.let { shutdownBootstrapClient(it.bootstrapClient) }
             return resolver
         }
     }
@@ -483,7 +490,13 @@ class SiteHttpClientFactory internal constructor(
      * The optional [baseClient] parameter is kept for source compatibility only; its DNS and
      * proxy selector are used as the unmatched-host fallback when no per-site provider exists.
      */
-    fun createMultiSiteImageClient(baseClient: OkHttpClient? = null): OkHttpClient {
+    fun createMultiSiteImageClient(baseClient: OkHttpClient? = null): OkHttpClient =
+        createMultiSiteImageClient(baseClient = baseClient, enforcePublicAddresses = true)
+
+    internal fun createMultiSiteImageClient(
+        baseClient: OkHttpClient? = null,
+        enforcePublicAddresses: Boolean,
+    ): OkHttpClient {
         val builder = OkHttpClient.Builder()
             .followRedirects(true)
             .followSslRedirects(false)
@@ -499,12 +512,64 @@ class SiteHttpClientFactory internal constructor(
         val provider = siteNetworkConfigProvider
         val fallbackProxySelector = proxySelector ?: baseClient?.proxySelector
         val fallbackDns = dns ?: baseClient?.dns
-        if (provider != null) {
+        val rawDns = if (provider != null) {
             builder.proxySelector(createHostRoutingProxySelector(provider, fallbackProxySelector))
-            builder.dns(createHostRoutingDns(provider, fallbackDns))
+            createHostRoutingDns(provider, fallbackDns)
         } else {
             fallbackProxySelector?.let { builder.proxySelector(it) }
-            builder.dns(fallbackDns ?: Dns.SYSTEM)
+            fallbackDns ?: Dns.SYSTEM
+        }
+        val proxyBypassHostsProvider: () -> Set<String> = {
+            buildSet {
+                provider?.globalConfig()?.takeIf { it.hasValidProxy }
+                    ?.let { add(normalizeProxyHost(it.proxyHost)) }
+                val knownSites = buildSet {
+                    add(SiteId.V2EX)
+                    add(SiteId.LINUX_DO)
+                    addAll(cookieStore.registeredSiteIds())
+                }
+                for (siteId in knownSites) {
+                    provider?.effectiveConfigFor(siteId)?.takeIf { it.hasValidProxy }
+                        ?.let { add(normalizeProxyHost(it.proxyHost)) }
+                }
+            }
+        }
+        val effectiveDns = if (enforcePublicAddresses) {
+            ImageNetworkGuard.wrapDns(rawDns, proxyBypassHostsProvider)
+        } else {
+            rawDns
+        }
+        fun validateImageTargetUrl(url: okhttp3.HttpUrl) {
+            ImageNetworkGuard.validateTargetUrl(url)
+            val normalizedHost = url.host.trim().lowercase(java.util.Locale.ROOT).trimEnd('.')
+            val bypassHosts = proxyBypassHostsProvider()
+            if (bypassHosts.any { it.equals(normalizedHost, ignoreCase = true) }) {
+                // 允许 OkHttp 连接私网/本地域名代理本身，但禁止图片请求把该域名当作目标地址绕过 DNS 守卫；
+                // 混合解析包含任意私网地址即拒绝，防止双栈/多记录绕过。
+                val resolved = runCatching { rawDns.lookup(normalizedHost) }.getOrNull()
+                if (resolved.isNullOrEmpty() || resolved.any(ImageNetworkGuard::isBlockedAddress)) {
+                    throw BlockedImageTargetException("Blocked proxy host target for image request: $normalizedHost")
+                }
+            }
+        }
+        builder.dns(effectiveDns)
+        builder.addInterceptor { chain ->
+            val request = chain.request()
+            if (enforcePublicAddresses) {
+                validateImageTargetUrl(request.url)
+            }
+            val initialSiteId = cookieStore.findSiteIdForHost(request.url.host)
+            val tagged = request.newBuilder()
+                .tag(ImageInitialSiteTag::class.java, ImageInitialSiteTag(initialSiteId))
+                .build()
+            chain.proceed(tagged)
+        }
+        if (enforcePublicAddresses) {
+            // 对每一跳（含重定向目标）在发包前校验目标 URL，防止 HTTP 代理或 bypassHosts 绕过 DNS 拦截。
+            builder.addNetworkInterceptor { chain ->
+                validateImageTargetUrl(chain.request().url)
+                chain.proceed(chain.request())
+            }
         }
         builder.addNetworkInterceptor(
             SiteImageInterceptor(
@@ -583,7 +648,7 @@ class SiteHttpClientFactory internal constructor(
         private val GLOBAL_DOH_SITE_ID = SiteId("__global__")
 
         internal fun normalizeProxyHost(rawHost: String): String {
-            val trimmed = rawHost.trim()
+            val trimmed = rawHost.trim().trimEnd('.')
             return if (trimmed.startsWith("[") && trimmed.endsWith("]") && trimmed.length > 2) {
                 trimmed.substring(1, trimmed.length - 1)
             } else {

@@ -22,8 +22,8 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Share
+import me.ghui.v2er.v3.core.ui.icon.V2erIcons
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -41,6 +41,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -95,8 +96,6 @@ fun GalleryScreen(
     var isSharing by remember { mutableStateOf(false) }
     var dismissProgress by remember { mutableFloatStateOf(0f) }
 
-    val backgroundAlpha = (1f - dismissProgress * 0.7f).coerceIn(0.25f, 1f)
-
     val view = androidx.compose.ui.platform.LocalView.current
     androidx.compose.runtime.DisposableEffect(view) {
         val window = (context as? android.app.Activity)?.window
@@ -120,7 +119,10 @@ fun GalleryScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .background(Color.Black.copy(alpha = backgroundAlpha)),
+                .drawBehind {
+                    val alpha = (1f - dismissProgress * 0.7f).coerceIn(0.25f, 1f)
+                    drawRect(Color.Black.copy(alpha = alpha))
+                },
         ) {
             HorizontalPager(
                 state = pagerState,
@@ -203,7 +205,7 @@ fun GalleryScreen(
                                 )
                             } else {
                                 Icon(
-                                    imageVector = Icons.Outlined.Download,
+                                    imageVector = V2erIcons.Download,
                                     contentDescription = "保存到相册",
                                     tint = Color.White,
                                 )
@@ -365,11 +367,14 @@ private fun ZoomableGalleryImage(
             },
         contentAlignment = Alignment.Center,
     ) {
-        SubcomposeAsyncImage(
-            model = ImageRequest.Builder(context)
+        val imageRequest = remember(imageUrl, context) {
+            ImageRequest.Builder(context)
                 .data(imageUrl)
                 .crossfade(true)
-                .build(),
+                .build()
+        }
+        SubcomposeAsyncImage(
+            model = imageRequest,
             contentDescription = "图片预览",
             contentScale = ContentScale.Fit,
             loading = {

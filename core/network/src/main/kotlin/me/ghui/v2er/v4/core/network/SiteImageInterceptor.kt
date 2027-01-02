@@ -41,7 +41,11 @@ class SiteImageInterceptor(
 
         val builder = request.newBuilder()
             .header(HEADER_USER_AGENT, userAgentProvider.userAgentFor(siteId))
-        if (originalUrl.isHttps) {
+            .header(HEADER_SEC_FETCH_DEST, "image")
+        val initialTag = request.tag(ImageInitialSiteTag::class.java)
+        val sameInitialSite = initialTag == null || initialTag.initialSiteId == siteId
+        val allowedPath = ImageNetworkGuard.isAllowedImageCookiePath(logicalUrl.encodedPath)
+        if (originalUrl.isHttps && sameInitialSite && allowedPath) {
             val cookies = cookieStore.cookieJarFor(siteId).loadForRequest(logicalUrl)
                 .filter { cookie ->
                     if (SiteCookieStore.isSensitiveSessionCookie(cookie.name)) {
@@ -58,7 +62,7 @@ class SiteImageInterceptor(
                 builder.removeHeader(HEADER_COOKIE)
             }
         } else {
-            // 明文 HTTP 请求严禁携带站点 Cookie。
+            // 明文 HTTP、跨站重定向回站内或非图片路径严禁携带站点 Cookie。
             builder.removeHeader(HEADER_COOKIE)
         }
         return chain.proceed(builder.build())
@@ -67,5 +71,6 @@ class SiteImageInterceptor(
     companion object {
         const val HEADER_USER_AGENT = "User-Agent"
         const val HEADER_COOKIE = "Cookie"
+        const val HEADER_SEC_FETCH_DEST = "Sec-Fetch-Dest"
     }
 }

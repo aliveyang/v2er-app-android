@@ -242,7 +242,7 @@ class SiteNetworkIsolationTest {
             val userAgentProvider = SiteUserAgentProvider()
             userAgentProvider.setUserAgent(SiteId.V2EX, "V2EX-Image-UA/1.0")
             val factory = SiteHttpClientFactory(store, userAgentProvider)
-            val imageClient = factory.createMultiSiteImageClient()
+            val imageClient = factory.createMultiSiteImageClient(enforcePublicAddresses = false)
 
             imageClient.newCall(
                 Request.Builder().url(server.url("/avatar.png")).build(),
@@ -358,7 +358,7 @@ class SiteNetworkIsolationTest {
                 .followRedirects(false)
                 .followSslRedirects(false)
                 .build()
-            val imageClient = factory.createMultiSiteImageClient(baseClient)
+            val imageClient = factory.createMultiSiteImageClient(baseClient, enforcePublicAddresses = false)
 
             assertTrue(imageClient.followRedirects)
             assertFalse(imageClient.followSslRedirects)
@@ -423,7 +423,7 @@ class SiteNetworkIsolationTest {
                         }
                 })
                 .build()
-            val imageClient = factory.createMultiSiteImageClient(baseClient)
+            val imageClient = factory.createMultiSiteImageClient(baseClient, enforcePublicAddresses = false)
 
             imageClient.newCall(
                 Request.Builder().url(siteServer.url("/uploads/short-url/abc")).build(),

@@ -21,6 +21,7 @@ import me.ghui.v2er.v3.core.model.FontScale
 import me.ghui.v2er.v3.core.model.NetworkExitConfig
 import me.ghui.v2er.v3.core.model.ProxyType
 import me.ghui.v2er.v3.core.model.ThemeStyle
+import me.ghui.v2er.v3.core.model.suspendRunCatching
 import me.ghui.v2er.v4.core.data.HomeNavTab
 import me.ghui.v2er.v4.core.data.MultiSitePreferencesStore
 import me.ghui.v2er.v4.core.data.SiteConfig
@@ -160,29 +161,32 @@ class SettingsViewModel @Inject constructor(
         val appContext = context.applicationContext
         viewModelScope.launch {
             isClearingCache.value = true
-            withContext(Dispatchers.IO) {
-                runCatching {
-                    val loader = SingletonImageLoader.get(appContext)
-                    loader.memoryCache?.clear()
-                    loader.diskCache?.clear()
-                }
-                runCatching {
-                    cacheCoordinator.feedCache.clear()
-                    cacheCoordinator.topicCache.clear()
-                    siteIds.forEach { id ->
-                        cacheCoordinator.epochManager.advance(id)
-                        cacheCoordinator.diskCache.clearSessionSnapshots(id)
+            try {
+                withContext(Dispatchers.IO) {
+                    suspendRunCatching {
+                        val loader = SingletonImageLoader.get(appContext)
+                        loader.memoryCache?.clear()
+                        loader.diskCache?.clear()
+                    }
+                    suspendRunCatching {
+                        cacheCoordinator.feedCache.clear()
+                        cacheCoordinator.topicCache.clear()
+                        siteIds.forEach { id ->
+                            cacheCoordinator.epochManager.advance(id)
+                            cacheCoordinator.diskCache.clearSessionSnapshots(id)
+                        }
+                    }
+                    suspendRunCatching {
+                        File(appContext.cacheDir, "shared_images").deleteRecursively()
                     }
                 }
-                runCatching {
-                    File(appContext.cacheDir, "shared_images").deleteRecursively()
+                cacheSizeBytes.value = withContext(Dispatchers.IO) {
+                    computeCacheBytes(appContext)
                 }
+                onComplete()
+            } finally {
+                isClearingCache.value = false
             }
-            cacheSizeBytes.value = withContext(Dispatchers.IO) {
-                computeCacheBytes(appContext)
-            }
-            isClearingCache.value = false
-            onComplete()
         }
     }
 

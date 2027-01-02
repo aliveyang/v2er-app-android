@@ -161,6 +161,26 @@ class DeepLinkParserTest {
     }
 
     @Test
+    fun `preserves literal plus in board path and blocks wap fallback when disabled`() {
+        assertEquals(
+            ParsedDeepLink(
+                route = V4Route.BoardTopics(
+                    siteId = SiteId.V2EX.value,
+                    boardId = "c++",
+                    boardName = "c++",
+                ),
+            ),
+            DeepLinkParser.parse("https://www.v2ex.com/go/c++"),
+        )
+        assertNull(
+            DeepLinkParser.parse(
+                rawUrl = "https://www.v2ex.com/signout",
+                allowWapFallback = false,
+            ),
+        )
+    }
+
+    @Test
     fun `returns null for external or invalid urls`() {
         assertNull(DeepLinkParser.parse("https://github.com/ghuiii/v2er-app-android"))
         assertNull(DeepLinkParser.parse("mailto:test@example.com"))

@@ -69,9 +69,13 @@ fun SiteWebAuthScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val snackbarScope = rememberCoroutineScope()
 
+    val context = androidx.compose.ui.platform.LocalContext.current
+
     fun isAllowedNavigationUrl(targetUrl: String?): Boolean {
-        val scheme = targetUrl?.trim()?.substringBefore(':', "")?.lowercase(Locale.ROOT)
-        return scheme == "https"
+        val cleaned = targetUrl?.trim().orEmpty()
+        if (cleaned.isEmpty() || cleaned.any { it.isISOControl() }) return false
+        val uri = runCatching { java.net.URI(cleaned) }.getOrNull() ?: return false
+        return uri.scheme.equals("https", ignoreCase = true) && !uri.host.isNullOrBlank()
     }
 
     fun shouldBlockNavigation(request: WebResourceRequest?): Boolean =
@@ -87,7 +91,7 @@ fun SiteWebAuthScreen(
             loadWithOverviewMode = true
             useWideViewPort = true
             setSupportMultipleWindows(true)
-            javaScriptCanOpenWindowsAutomatically = true
+            javaScriptCanOpenWindowsAutomatically = false
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
             allowFileAccess = false
             allowContentAccess = false
@@ -151,7 +155,28 @@ fun SiteWebAuthScreen(
             viewModel.trackLogin(siteId, url)
         }
         onDispose {
-            viewModel.cancel(challengeRequestId)
+            val changingConfig = context.findActivity()?.isChangingConfigurations == true
+            if (changingConfig) {
+                viewModel.markConfigurationChanging()
+            } else {
+                viewModel.cancel(challengeRequestId)
+            }
+        }
+    }
+
+    fun loadAuthUrl(target: WebView, targetUrl: String) {
+        target.tag = targetUrl
+        viewModel.syncToWebView(siteId, targetUrl) {
+            if (webViewRef === target && target.tag == targetUrl) {
+                if (isAllowedNavigationUrl(targetUrl)) {
+                    target.loadUrl(targetUrl)
+                } else {
+                    snackbarScope.launch {
+                        snackbarHostState.showSnackbar("拒绝加载非 HTTPS 认证链接")
+                    }
+                    onCancel()
+                }
+            }
         }
     }
 
@@ -263,6 +288,17 @@ fun SiteWebAuthScreen(
                                             return true
                                         }
 
+                                        override fun onReceivedSslError(
+                                            childView: WebView?,
+                                            handler: android.webkit.SslErrorHandler?,
+                                            error: android.net.http.SslError?,
+                                        ) {
+                                            handler?.cancel()
+                                            snackbarScope.launch {
+                                                snackbarHostState.showSnackbar("授权窗口 SSL 证书校验失败，已阻止不安全连接")
+                                            }
+                                        }
+
                                         override fun onPageFinished(childView: WebView?, pageUrl: String?) {
                                             if (!pageUrl.isNullOrBlank()) {
                                                 popupUrl = pageUrl
@@ -306,6 +342,17 @@ fun SiteWebAuthScreen(
                                 return true
                             }
 
+                            override fun onReceivedSslError(
+                                view: WebView?,
+                                handler: android.webkit.SslErrorHandler?,
+                                error: android.net.http.SslError?,
+                            ) {
+                                handler?.cancel()
+                                snackbarScope.launch {
+                                    snackbarHostState.showSnackbar("SSL 证书校验失败，已阻止不安全连接")
+                                }
+                            }
+
                             override fun onPageFinished(view: WebView?, pageUrl: String?) {
                                 val finishedUrl = pageUrl ?: currentUrl
                                 currentUrl = finishedUrl
@@ -319,12 +366,12 @@ fun SiteWebAuthScreen(
                             }
                         }
                         webViewRef = this
-                        val target = this
-                        viewModel.syncToWebView(siteId, url) {
-                            if (webViewRef === target) {
-                                target.loadUrl(url)
-                            }
-                        }
+                        loadAuthUrl(this, url)
+                    }
+                },
+                update = { target ->
+                    if (target.tag != url) {
+                        loadAuthUrl(target, url)
                     }
                 },
             )
@@ -380,6 +427,12 @@ fun SiteWebAuthScreen(
             }
         }
     }
+}
+
+private tailrec fun android.content.Context.findActivity(): android.app.Activity? = when (this) {
+    is android.app.Activity -> this
+    is android.content.ContextWrapper -> baseContext?.findActivity()
+    else -> null
 }
 
 /**

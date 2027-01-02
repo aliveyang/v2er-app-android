@@ -12,13 +12,20 @@ import me.ghui.v2er.v4.core.forum.SiteCapabilities
 import me.ghui.v2er.v4.core.forum.SiteId
 import me.ghui.v2er.v4.core.network.SiteCookieStore
 import me.ghui.v2er.v4.core.network.SiteNetworkConfigProvider
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import javax.inject.Inject
 import javax.inject.Singleton
+
+/**
+ * Narrow write-only facade exposed to `:feature:settings` so it can push per-site network config
+ * snapshots without transitively exposing `:core:network`'s [SiteNetworkConfigProvider] supertype.
+ */
+interface SiteNetworkConfigUpdater {
+    fun updateSiteSnapshot(siteId: SiteId, siteConfig: SiteConfig)
+}
 
 /**
  * Thread-safe synchronous [SiteNetworkConfigProvider] backed by an in-memory snapshot of:
@@ -33,11 +40,10 @@ class SiteNetworkConfigSnapshotProvider @Inject constructor(
     settingsDataStore: SettingsDataStore,
     preferencesStore: MultiSitePreferencesStore,
     private val siteCookieStore: SiteCookieStore,
-) : SiteNetworkConfigProvider {
+) : SiteNetworkConfigProvider, SiteNetworkConfigUpdater {
 
     private val globalSnapshot = AtomicReference(NetworkExitConfig())
-    private val siteSnapshots = ConcurrentHashMap<String, SiteConfig>()
-    private val savedSiteKeys = ConcurrentHashMap.newKeySet<String>()
+    private val siteSnapshotState = AtomicReference<Map<String, SiteConfig>>(emptyMap())
     private val hydrated = AtomicBoolean(false)
     private val hydrationLatch = CountDownLatch(1)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -52,13 +58,7 @@ class SiteNetworkConfigSnapshotProvider @Inject constructor(
                     global to storedSites
                 }.collectLatest { (global, storedSites) ->
                     globalSnapshot.set(global)
-                    val activeKeys = storedSites.keys.mapTo(HashSet()) { it.value }
-                    siteSnapshots.keys.retainAll(activeKeys)
-                    savedSiteKeys.retainAll(activeKeys)
-                    storedSites.forEach { (siteId, config) ->
-                        siteSnapshots[siteId.value] = config
-                        savedSiteKeys.add(siteId.value)
-                    }
+                    siteSnapshotState.set(storedSites.mapKeys { it.key.value })
                     syncV2exMirrorHost()
                     markHydrated()
                 }
@@ -81,31 +81,34 @@ class SiteNetworkConfigSnapshotProvider @Inject constructor(
         }
         val global = globalSnapshot.get()
         val capabilities = defaultCapabilitiesFor(siteId)
-        val rawSiteConfig = siteSnapshots[siteId.value] ?: SiteConfig()
-        val migratedConfig = applyLegacyMigration(siteId, rawSiteConfig, global, capabilities)
+        val sitesMap = siteSnapshotState.get()
+        val rawSiteConfig = sitesMap[siteId.value] ?: SiteConfig()
+        val migratedConfig = applyLegacyMigration(siteId, rawSiteConfig, global, capabilities, sitesMap.containsKey(siteId.value))
         return migratedConfig.toEffectiveNetworkConfig(global, capabilities)
     }
 
     fun updateGlobalSnapshot(globalConfig: NetworkExitConfig) {
         globalSnapshot.set(globalConfig)
         syncV2exMirrorHost()
-        markHydrated()
     }
 
-    fun updateSiteSnapshot(siteId: SiteId, siteConfig: SiteConfig) {
-        siteSnapshots[siteId.value] = siteConfig
-        savedSiteKeys.add(siteId.value)
+    override fun updateSiteSnapshot(siteId: SiteId, siteConfig: SiteConfig) {
+        while (true) {
+            val current = siteSnapshotState.get()
+            val updated = HashMap(current).apply { put(siteId.value, siteConfig) }
+            if (siteSnapshotState.compareAndSet(current, updated)) break
+        }
         if (siteId == SiteId.V2EX) {
             syncV2exMirrorHost()
         }
-        markHydrated()
     }
 
     private fun syncV2exMirrorHost() {
         val global = globalSnapshot.get()
         val capabilities = defaultCapabilitiesFor(SiteId.V2EX)
-        val rawSiteConfig = siteSnapshots[SiteId.V2EX.value] ?: SiteConfig()
-        val migrated = applyLegacyMigration(SiteId.V2EX, rawSiteConfig, global, capabilities)
+        val sitesMap = siteSnapshotState.get()
+        val rawSiteConfig = sitesMap[SiteId.V2EX.value] ?: SiteConfig()
+        val migrated = applyLegacyMigration(SiteId.V2EX, rawSiteConfig, global, capabilities, sitesMap.containsKey(SiteId.V2EX.value))
         val mirror = migrated.toEffectiveNetworkConfig(global, capabilities).mirrorOrigin
         siteCookieStore.setSiteMirrorHost(SiteId.V2EX, mirror.takeIf { it.isNotBlank() })
     }
@@ -122,8 +125,9 @@ class SiteNetworkConfigSnapshotProvider @Inject constructor(
         siteConfig: SiteConfig,
         global: NetworkExitConfig,
         capabilities: SiteCapabilities,
+        isExplicitlySaved: Boolean,
     ): SiteConfig {
-        if (siteId != SiteId.V2EX || siteId.value in savedSiteKeys) return siteConfig
+        if (siteId != SiteId.V2EX || isExplicitlySaved) return siteConfig
         if (!capabilities.supportsMirrorOrigin && !capabilities.supportsApiV2Token) return siteConfig
         val legacyMirror = if (siteConfig.mirrorOrigin.isBlank()) global.mirrorOrigin.trim() else siteConfig.mirrorOrigin
         val legacyToken = if (siteConfig.apiV2Token.isBlank()) global.v2exApiV2Token.trim() else siteConfig.apiV2Token

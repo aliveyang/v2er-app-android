@@ -15,7 +15,7 @@ class AndroidLibraryConventionPlugin : Plugin<Project> {
             extensions.configure<LibraryExtension> {
                 configureKotlinAndroid(this)
                 lint {
-                    abortOnError = false
+                    abortOnError = true
                 }
             }
 

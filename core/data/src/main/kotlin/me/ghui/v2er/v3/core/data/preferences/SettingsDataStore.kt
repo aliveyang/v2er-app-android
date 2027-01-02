@@ -23,6 +23,7 @@ import me.ghui.v2er.v3.core.model.FontScale
 import me.ghui.v2er.v3.core.model.NetworkExitConfig
 import me.ghui.v2er.v3.core.model.ProxyType
 import me.ghui.v2er.v3.core.model.ThemeStyle
+import me.ghui.v2er.v3.core.model.suspendRunCatching
 import me.ghui.v2er.v4.core.data.MultiSitePreferencesStore
 import me.ghui.v2er.v4.core.forum.SiteId
 import me.ghui.v2er.v4.core.network.SiteSecretStore
@@ -104,19 +105,19 @@ class SettingsDataStore(
     suspend fun migrateLegacyApiV2Token(
         store: SiteSecretStore? = secretStore,
     ): String? {
-        val legacy = dataStore.data.first()[KEY_V2EX_API_V2_TOKEN]?.trim().orEmpty()
+        val legacy = safeData.first()[KEY_V2EX_API_V2_TOKEN]?.trim().orEmpty()
         val target = store ?: return legacy.ifEmpty { null }
         val existing = runCatching {
             target.getSecret(SiteId.V2EX, MultiSitePreferencesStore.SECRET_KEY_API_V2_TOKEN)
         }.getOrNull()?.trim().orEmpty()
         if (existing.isNotEmpty()) {
             if (legacy.isNotEmpty()) {
-                runCatching { dataStore.edit { it.remove(KEY_V2EX_API_V2_TOKEN) } }
+                suspendRunCatching { dataStore.edit { it.remove(KEY_V2EX_API_V2_TOKEN) } }
             }
             return existing
         }
         if (legacy.isEmpty()) return null
-        runCatching {
+        suspendRunCatching {
             target.putSecretIfAbsent(SiteId.V2EX, MultiSitePreferencesStore.SECRET_KEY_API_V2_TOKEN, legacy)
             dataStore.edit { it.remove(KEY_V2EX_API_V2_TOKEN) }
         }

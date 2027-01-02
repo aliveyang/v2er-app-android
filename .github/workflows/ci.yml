@@ -7,13 +7,14 @@ on:
 
 permissions:
   contents: read
-  checks: write
-  pull-requests: write
 
 jobs:
   test:
     name: Run Tests
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      checks: write
     
     steps:
     - name: Checkout code
@@ -30,7 +31,7 @@ jobs:
       run: chmod +x gradlew
       
     - name: Run unit tests
-      run: ./gradlew :core:forum-api:test :core:model:test testDebugUnitTest --stacktrace
+      run: ./gradlew testAllUnit --stacktrace
 
     - name: Generate test report
       uses: dorny/test-reporter@v2
@@ -94,7 +95,9 @@ jobs:
       if: always()
       with:
         name: lint-results
-        path: app/build/reports/lint-results-*.html
+        path: |
+          **/build/reports/lint-results-*.html
+          **/build/reports/lint-results-*.xml
         retention-days: 7
         
     - name: Lint Summary
@@ -127,8 +130,8 @@ jobs:
     - name: Grant execute permission for gradlew
       run: chmod +x gradlew
       
-    - name: Build debug APK
-      run: ./gradlew assembleDebug --stacktrace
+    - name: Build debug APK and verify R8 release shrink
+      run: ./gradlew assembleDebug :app:minifyReleaseWithR8 --stacktrace
       
     - name: Upload debug APK
       uses: actions/upload-artifact@v6

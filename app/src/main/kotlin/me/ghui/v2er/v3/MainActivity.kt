@@ -22,31 +22,28 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.navigation.NavHostController
 import androidx.navigation.compose.rememberNavController
-import androidx.navigation.toRoute
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.ghui.v2er.v3.core.data.repository.SettingsRepository
 import me.ghui.v2er.v3.core.model.AppSettings
 import me.ghui.v2er.v3.core.model.DarkModeMode
+import me.ghui.v2er.v3.core.model.suspendRunCatching
 import me.ghui.v2er.v3.core.ui.theme.LocalV2erDarkTheme
 import me.ghui.v2er.v3.core.ui.theme.V2erTheme
 import me.ghui.v2er.v3.navigation.DeepLinkParser
-import me.ghui.v2er.v4.core.data.SiteSessionCoordinator
 import me.ghui.v2er.v4.core.forum.SiteId
 import me.ghui.v2er.v4.core.forum.SiteRegistry
 import me.ghui.v2er.v4.core.network.ChallengeBridge
 import me.ghui.v2er.v4.core.network.SiteCookieStore
 import me.ghui.v2er.v4.core.network.SiteNetworkConfigProvider
+import me.ghui.v2er.v4.core.network.SiteSecretStore
 import me.ghui.v2er.v4.core.network.SiteSessionGeneration
 import me.ghui.v2er.v4.core.network.SiteUserAgentProvider
 import me.ghui.v2er.v4.navigation.V4NavHost
-import me.ghui.v2er.v4.navigation.V4Route
 import me.ghui.v2er.v4.navigation.resolveV4IntentRoute
 import javax.inject.Inject
 
@@ -72,7 +69,7 @@ class MainActivity : ComponentActivity() {
     lateinit var siteNetworkConfigProvider: SiteNetworkConfigProvider
 
     @Inject
-    lateinit var siteSessionCoordinator: SiteSessionCoordinator
+    lateinit var siteSecretStore: SiteSecretStore
 
     @Inject
     lateinit var siteSessionGeneration: SiteSessionGeneration
@@ -99,8 +96,8 @@ class MainActivity : ComponentActivity() {
         }
 
         setContent {
-            DisposableEffect(siteCookieStore) {
-                siteCookieStore.onRequiresReauthChanged = { requiresReauth ->
+            DisposableEffect(siteCookieStore, siteSecretStore) {
+                val cookieListener: (Boolean) -> Unit = { requiresReauth ->
                     if (requiresReauth) {
                         Handler(Looper.getMainLooper()).post {
                             if (siteCookieStore.requiresReauth) {
@@ -114,8 +111,30 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
+                val secretListener: (Boolean) -> Unit = { requiresReauth ->
+                    if (requiresReauth) {
+                        Handler(Looper.getMainLooper()).post {
+                            if (siteSecretStore.requiresReauth) {
+                                siteSecretStore.clearRequiresReauth()
+                                Toast.makeText(
+                                    applicationContext,
+                                    "本地加密凭据已失效，请重新配置 Token 或登录",
+                                    Toast.LENGTH_LONG,
+                                ).show()
+                            }
+                        }
+                    }
+                }
+                siteCookieStore.onRequiresReauthChanged = cookieListener
+                siteSecretStore.onRequiresReauthChanged = secretListener
                 onDispose {
-                    siteCookieStore.onRequiresReauthChanged = null
+                    // 仅清除自身注册的回调，避免配置变更重建时旧 Activity 的 onDispose 覆盖新 Activity 回调。
+                    if (siteCookieStore.onRequiresReauthChanged === cookieListener) {
+                        siteCookieStore.onRequiresReauthChanged = null
+                    }
+                    if (siteSecretStore.onRequiresReauthChanged === secretListener) {
+                        siteSecretStore.onRequiresReauthChanged = null
+                    }
                 }
             }
             val settings by settingsRepository.settings.collectAsStateWithLifecycle(
@@ -157,17 +176,29 @@ class MainActivity : ComponentActivity() {
                             Toast.LENGTH_LONG,
                         ).show()
                     }
+                    if (siteSecretStore.requiresReauth) {
+                        siteSecretStore.clearRequiresReauth()
+                        Toast.makeText(
+                            applicationContext,
+                            "本地加密凭据已失效，请重新配置 Token 或登录",
+                            Toast.LENGTH_LONG,
+                        ).show()
+                    }
                     val intentToHandle = incomingIntent ?: return@LaunchedEffect
                     try {
                         val rawUrl = intentToHandle.dataString
-                        val resolvedMirrorOrigin = runCatching {
+                        val resolvedMirrorOrigin = suspendRunCatching {
                             withContext(Dispatchers.IO) {
                                 siteNetworkConfigProvider.effectiveConfigFor(SiteId.V2EX)
                             }.mirrorOrigin
                         }.getOrDefault(settings.networkExitConfig.mirrorOrigin)
 
                         runCatching {
-                            DeepLinkParser.parse(rawUrl, resolvedMirrorOrigin)?.shortcutId?.let { shortcutId ->
+                            DeepLinkParser.parse(
+                                rawUrl = rawUrl,
+                                mirrorOrigin = resolvedMirrorOrigin,
+                                allowWapFallback = false,
+                            )?.shortcutId?.let { shortcutId ->
                                 getSystemService(ShortcutManager::class.java)?.reportShortcutUsed(shortcutId)
                             }
                         }
@@ -177,11 +208,13 @@ class MainActivity : ComponentActivity() {
                             rawUrl = rawUrl,
                             mirrorOrigin = resolvedMirrorOrigin,
                         ) ?: return@LaunchedEffect
-                        navController.navigate(route) {
-                            launchSingleTop = true
+                        runCatching {
+                            navController.navigate(route) {
+                                launchSingleTop = true
+                            }
                         }
                     } finally {
-                        pendingIntent.value = null
+                        pendingIntent.compareAndSet(intentToHandle, null)
                     }
                 }
 

@@ -1,5 +1,6 @@
 package me.ghui.v2er.v4.core.content
 
+import android.content.ClipData
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
@@ -26,7 +27,6 @@ import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -35,9 +35,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -49,8 +49,15 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathFillType
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.Placeholder
@@ -71,13 +78,81 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import me.ghui.v2er.v4.core.forum.ContentBlock
 import me.ghui.v2er.v4.core.forum.InlineSpan
+import java.net.URI
+
+private val ContentCopyVector: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "ContentCopy",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).path(
+        fill = SolidColor(Color.Black),
+        stroke = null,
+        strokeLineCap = StrokeCap.Butt,
+        strokeLineJoin = StrokeJoin.Bevel,
+        pathFillType = PathFillType.NonZero,
+    ) {
+        moveTo(16f, 1f)
+        horizontalLineTo(4f)
+        curveToRelative(-1.1f, 0f, -2f, 0.9f, -2f, 2f)
+        verticalLineToRelative(14f)
+        horizontalLineToRelative(2f)
+        verticalLineTo(3f)
+        horizontalLineToRelative(12f)
+        verticalLineTo(1f)
+        close()
+        moveTo(19f, 5f)
+        horizontalLineTo(8f)
+        curveToRelative(-1.1f, 0f, -2f, 0.9f, -2f, 2f)
+        verticalLineToRelative(14f)
+        curveToRelative(0f, 1.1f, 0.9f, 2f, 2f, 2f)
+        horizontalLineToRelative(11f)
+        curveToRelative(1.1f, 0f, 2f, -0.9f, 2f, -2f)
+        verticalLineTo(7f)
+        curveToRelative(0f, -1.1f, -0.9f, -2f, -2f, -2f)
+        close()
+        moveTo(19f, 21f)
+        horizontalLineTo(8f)
+        verticalLineTo(7f)
+        horizontalLineToRelative(11f)
+        verticalLineToRelative(14f)
+        close()
+    }.build()
+}
 
 private const val SMALL_IMAGE_MAX_SIDE_DP = 160
 private const val IMAGE_HEIGHT_CAP_DP = 360
 private const val MIN_IMAGE_ASPECT_RATIO = 0.5f
 private const val MAX_IMAGE_ASPECT_RATIO = 4f
+private const val MAX_RENDER_NESTING_DEPTH = 6
+private const val MAX_CODE_DISPLAY_CHARS = 32_000
+private const val MAX_CODE_CLIPBOARD_CHARS = 256_000
+private const val MAX_INLINE_EMOJIS_PER_PARAGRAPH = 64
+
+internal fun isSafeRenderHttpUrl(raw: String?): Boolean {
+    val trimmed = raw?.trim().orEmpty()
+    if (trimmed.isEmpty() || trimmed.any { it.isISOControl() }) return false
+    val uri = runCatching { URI(trimmed) }.getOrNull() ?: return false
+    val scheme = uri.scheme?.lowercase() ?: return false
+    return (scheme == "https" || scheme == "http") && !uri.host.isNullOrBlank()
+}
+
+internal fun isSafeClickableUrl(raw: String?): Boolean {
+    val trimmed = raw?.trim().orEmpty()
+    if (trimmed.isEmpty() || trimmed.any { it.isISOControl() }) return false
+    val uri = runCatching { URI(trimmed) }.getOrNull() ?: return false
+    val scheme = uri.scheme?.lowercase() ?: return false
+    return when (scheme) {
+        "https", "http" -> !uri.host.isNullOrBlank()
+        "mailto" -> !uri.schemeSpecificPart.isNullOrBlank()
+        else -> false
+    }
+}
 private val CONTENT_BLOCK_RADIUS = 8.dp
 
 /**
@@ -136,23 +211,23 @@ private fun BlockColumn(
     onImageClick: (String, List<String>) -> Unit,
     modifier: Modifier = Modifier,
     spacing: Dp = 10.dp,
+    nestingDepth: Int = 0,
 ) {
     Column(
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(spacing),
     ) {
-        blocks.forEachIndexed { index, block ->
-            key(index) {
-                BlockItem(
-                    block = block,
-                    allImages = allImages,
-                    bodyTextStyle = bodyTextStyle,
-                    linkColor = linkColor,
-                    onLinkClick = onLinkClick,
-                    onMentionClick = onMentionClick,
-                    onImageClick = onImageClick,
-                )
-            }
+        blocks.forEach { block ->
+            BlockItem(
+                block = block,
+                allImages = allImages,
+                bodyTextStyle = bodyTextStyle,
+                linkColor = linkColor,
+                onLinkClick = onLinkClick,
+                onMentionClick = onMentionClick,
+                onImageClick = onImageClick,
+                nestingDepth = nestingDepth,
+            )
         }
     }
 }
@@ -166,6 +241,7 @@ private fun BlockItem(
     onLinkClick: (String) -> Unit,
     onMentionClick: (String) -> Unit,
     onImageClick: (String, List<String>) -> Unit,
+    nestingDepth: Int = 0,
 ) {
     val colors = MaterialTheme.colorScheme
     val typography = MaterialTheme.typography
@@ -226,6 +302,7 @@ private fun BlockItem(
             onLinkClick = onLinkClick,
             onMentionClick = onMentionClick,
             onImageClick = onImageClick,
+            nestingDepth = nestingDepth,
         )
 
         is ContentBlock.CodeBlock -> CodeBlockView(block)
@@ -246,6 +323,7 @@ private fun BlockItem(
             onLinkClick = onLinkClick,
             onMentionClick = onMentionClick,
             onImageClick = onImageClick,
+            nestingDepth = nestingDepth,
         )
 
         is ContentBlock.OrderedList -> ListBlock(
@@ -258,6 +336,7 @@ private fun BlockItem(
             onLinkClick = onLinkClick,
             onMentionClick = onMentionClick,
             onImageClick = onImageClick,
+            nestingDepth = nestingDepth,
         )
 
         is ContentBlock.Collapsible -> CollapsibleBlock(
@@ -268,6 +347,7 @@ private fun BlockItem(
             onLinkClick = onLinkClick,
             onMentionClick = onMentionClick,
             onImageClick = onImageClick,
+            nestingDepth = nestingDepth,
         )
 
         is ContentBlock.Table -> TableBlock(block)
@@ -299,7 +379,7 @@ private fun BlockItem(
                     color = colors.onSurface,
                 )
             }
-            val sourceUrl = block.sourceUrl
+            val sourceUrl = block.sourceUrl?.takeIf(::isSafeClickableUrl)
             if (!sourceUrl.isNullOrBlank()) {
                 Text(
                     text = sourceUrl,
@@ -320,6 +400,7 @@ private fun ImageBlock(
     allImages: List<String>,
     onImageClick: (String, List<String>) -> Unit,
 ) {
+    if (!isSafeRenderHttpUrl(block.url)) return
     val colors = MaterialTheme.colorScheme
     val width = block.width ?: 0
     val height = block.height ?: 0
@@ -364,7 +445,24 @@ private fun QuoteBlock(
     onLinkClick: (String) -> Unit,
     onMentionClick: (String) -> Unit,
     onImageClick: (String, List<String>) -> Unit,
+    nestingDepth: Int = 0,
 ) {
+    if (nestingDepth >= MAX_RENDER_NESTING_DEPTH) {
+        if (quote.blocks.isNotEmpty()) {
+            BlockColumn(
+                blocks = quote.blocks,
+                allImages = allImages,
+                bodyTextStyle = bodyTextStyle,
+                linkColor = linkColor,
+                onLinkClick = onLinkClick,
+                onMentionClick = onMentionClick,
+                onImageClick = onImageClick,
+                spacing = 4.dp,
+                nestingDepth = nestingDepth,
+            )
+        }
+        return
+    }
     val colors = MaterialTheme.colorScheme
     val typography = MaterialTheme.typography
     val shape = RoundedCornerShape(CONTENT_BLOCK_RADIUS)
@@ -421,6 +519,7 @@ private fun QuoteBlock(
                 onMentionClick = onMentionClick,
                 onImageClick = onImageClick,
                 spacing = 6.dp,
+                nestingDepth = nestingDepth + 1,
             )
         }
     }
@@ -431,8 +530,21 @@ private fun CodeBlockView(block: ContentBlock.CodeBlock) {
     val colors = MaterialTheme.colorScheme
     val typography = MaterialTheme.typography
     val language = block.language?.takeIf { it.isNotBlank() }
-    val clipboardManager = LocalClipboardManager.current
+    val clipboard = LocalClipboard.current
+    val scope = rememberCoroutineScope()
     var copied by remember(block.code) { mutableStateOf(false) }
+    val displayedCode = remember(block.code) {
+        if (block.code.length > MAX_CODE_DISPLAY_CHARS) {
+            val copyHint = if (block.code.length > MAX_CODE_CLIPBOARD_CHARS) {
+                "代码过长已截断显示，复制将截取前 $MAX_CODE_CLIPBOARD_CHARS 字符"
+            } else {
+                "代码过长已截断显示，点击右上角可复制完整代码"
+            }
+            block.code.take(MAX_CODE_DISPLAY_CHARS) + "\n…（$copyHint）"
+        } else {
+            block.code
+        }
+    }
 
     LaunchedEffect(copied) {
         if (copied) {
@@ -483,15 +595,31 @@ private fun CodeBlockView(block: ContentBlock.CodeBlock) {
                 modifier = Modifier
                     .clip(RoundedCornerShape(4.dp))
                     .clickable {
-                        clipboardManager.setText(AnnotatedString(block.code))
-                        copied = true
+                        scope.launch {
+                            val copiedOk = try {
+                                val textToCopy = if (block.code.length > MAX_CODE_CLIPBOARD_CHARS) {
+                                    block.code.take(MAX_CODE_CLIPBOARD_CHARS)
+                                } else {
+                                    block.code
+                                }
+                                clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("code", textToCopy)))
+                                true
+                            } catch (cancel: kotlinx.coroutines.CancellationException) {
+                                throw cancel
+                            } catch (_: Throwable) {
+                                false
+                            }
+                            if (copiedOk) {
+                                copied = true
+                            }
+                        }
                     }
                     .padding(horizontal = 6.dp, vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(3.dp),
             ) {
                 Icon(
-                    imageVector = if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+                    imageVector = if (copied) Icons.Rounded.Check else ContentCopyVector,
                     contentDescription = if (copied) "已复制" else "复制代码",
                     tint = colors.onSurfaceVariant,
                     modifier = Modifier.size(13.dp),
@@ -510,7 +638,7 @@ private fun CodeBlockView(block: ContentBlock.CodeBlock) {
                 .padding(horizontal = 12.dp, vertical = 10.dp),
         ) {
             Text(
-                text = block.code,
+                text = displayedCode,
                 style = codeStyle,
                 color = colors.onSurface,
                 softWrap = false,
@@ -530,8 +658,10 @@ private fun ListBlock(
     onLinkClick: (String) -> Unit,
     onMentionClick: (String) -> Unit,
     onImageClick: (String, List<String>) -> Unit,
+    nestingDepth: Int = 0,
 ) {
     val colors = MaterialTheme.colorScheme
+    val nextDepth = (nestingDepth + 1).coerceAtMost(MAX_RENDER_NESTING_DEPTH)
 
     Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
         items.forEachIndexed { index, itemBlocks ->
@@ -540,7 +670,7 @@ private fun ListBlock(
                 verticalAlignment = Alignment.Top,
             ) {
                 Text(
-                    text = if (ordered) "${start + index}." else "•",
+                    text = if (ordered) "${start.toLong() + index}." else "•",
                     style = bodyTextStyle,
                     color = colors.onSurfaceVariant,
                     modifier = Modifier.widthIn(min = 20.dp),
@@ -555,6 +685,7 @@ private fun ListBlock(
                     onImageClick = onImageClick,
                     modifier = Modifier.weight(1f),
                     spacing = 5.dp,
+                    nestingDepth = nextDepth,
                 )
             }
         }
@@ -570,6 +701,7 @@ private fun CollapsibleBlock(
     onLinkClick: (String) -> Unit,
     onMentionClick: (String) -> Unit,
     onImageClick: (String, List<String>) -> Unit,
+    nestingDepth: Int = 0,
 ) {
     val colors = MaterialTheme.colorScheme
     val typography = MaterialTheme.typography
@@ -623,6 +755,7 @@ private fun CollapsibleBlock(
                         onMentionClick = onMentionClick,
                         onImageClick = onImageClick,
                         spacing = 6.dp,
+                        nestingDepth = (nestingDepth + 1).coerceAtMost(MAX_RENDER_NESTING_DEPTH),
                     )
                 }
             }
@@ -739,8 +872,9 @@ private fun LinkCardBlock(
     val colors = MaterialTheme.colorScheme
     val typography = MaterialTheme.typography
     val shape = RoundedCornerShape(CONTENT_BLOCK_RADIUS)
-    val clickModifier = if (card.url.isNotBlank()) {
-        Modifier.clickable { onLinkClick(card.url) }
+    val safeUrl = card.url.takeIf(::isSafeClickableUrl)
+    val clickModifier = if (!safeUrl.isNullOrBlank()) {
+        Modifier.clickable { onLinkClick(safeUrl) }
     } else {
         Modifier
     }
@@ -755,7 +889,7 @@ private fun LinkCardBlock(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        val thumbnailUrl = card.thumbnailUrl
+        val thumbnailUrl = card.thumbnailUrl?.takeIf(::isSafeRenderHttpUrl)
         if (!thumbnailUrl.isNullOrBlank()) {
             AsyncImage(
                 model = thumbnailUrl,
@@ -911,13 +1045,17 @@ private fun buildAnnotatedSpans(
                     append(span.code)
                 }
 
-                is InlineSpan.Link -> addClickableSpan(
-                    text = span.text,
-                    color = linkColor,
-                    tag = "link:${span.url}",
-                    fontWeight = null,
-                    onClick = { onLinkClick(span.url) },
-                )
+                is InlineSpan.Link -> if (isSafeClickableUrl(span.url)) {
+                    addClickableSpan(
+                        text = span.text,
+                        color = linkColor,
+                        tag = "link:${span.url}",
+                        fontWeight = null,
+                        onClick = { onLinkClick(span.url) },
+                    )
+                } else {
+                    append(span.text)
+                }
 
                 is InlineSpan.Mention -> addClickableSpan(
                     text = span.displayText,
@@ -936,12 +1074,12 @@ private fun buildAnnotatedSpans(
                         unicode ?: ""
                     }
                     when {
-                        // 有图片地址时优先渲染图片，避免自定义表情 alt 被误当成 Unicode 文本
-                        !imageUrl.isNullOrBlank() -> {
+                        // 有合法图片地址且未超单段上限时渲染图片，避免海量并发图片请求或非 http(s) URI 注入
+                        isSafeRenderHttpUrl(imageUrl) && emojiCounter < MAX_INLINE_EMOJIS_PER_PARAGRAPH -> {
                             val id = "emoji_${emojiCounter++}"
                             emojis += EmojiInline(
                                 id = id,
-                                imageUrl = imageUrl,
+                                imageUrl = imageUrl!!,
                                 alt = span.shortcode.ifBlank { null },
                             )
                             appendInlineContent(id, alternativeText)
@@ -975,10 +1113,8 @@ private fun AnnotatedString.Builder.addClickableSpan(
         ),
         linkInteractionListener = { onClick() },
     )
-    withStyle(spanStyle) {
-        val start = length
-        append(text)
-        val end = length
-        addLink(annotation, start, end)
-    }
+    val start = length
+    append(text)
+    val end = length
+    addLink(annotation, start, end)
 }
