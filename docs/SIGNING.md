@@ -1,54 +1,58 @@
 # Signing Configuration
 
-This document describes how signing works for the V2er Android fork.
+This document describes how release signing works for the V2er Android fork.
 
-## Current Scheme: Committed Fork Signing Key
-
-This fork uses a committed signing key so GitHub Releases can publish
-installable APKs without repository secrets:
+## Current Scheme
 
 - **v4 branch (`me.ghui.v2er.v4`)**:
-  - Keystore file: `app/keystore-v4.jks` (committed to the repository)
-  - Alias and passwords: pinned in `app/build.gradle.kts` (`v2er-v4-release`)
+  - Keystore file: `app/keystore-v4.jks` (**gitignored / external**, NOT committed to the repository).
+  - Signing credentials are supplied at build time via environment variables, `local.properties`, or GitHub Actions Secrets.
   - Installs side-by-side with v2.x/v3.x builds without uninstalling them.
-- **v2/v3 branches (`me.ghui.v2er` / `me.ghui.v2er.v3`)**:
-  - Keystore file: `app/keystore.jks` (committed to the repository)
-  - Release APK certificate SHA-256:
-    `7e3825b9c4d9e314953216a99cf43f66ba65924e3ff414b659b86ac18dafdfe9`
+- **Legacy v2/v3 branches (`me.ghui.v2er` / `me.ghui.v2er.v3`)**:
+  - Keystore file: `app/keystore.jks` (retained on legacy branches for backward compatibility).
 
-The key and passwords are intentionally committed. Do not rely on environment
-variables or repository secrets for release signing.
+### Configuration Precedence (`app/build.gradle.kts`)
 
-### Security Implications (read this)
+For `v4` release builds, `app/build.gradle.kts` reads signing credentials in this order:
 
-- The keystore and its password are **public by design**. Anyone can build an
-  APK signed with the same certificate.
-- The signature does **not** provide tamper-evidence or publisher verification
-  for fork builds. Only trust APKs taken from the official GitHub Releases page
-  of this repository.
-- The signing key was rotated for v2.3.19. Existing users of older fork builds
-  must uninstall once before installing a new build; upgrades preserve the new
-  key from then on.
-- If a device has the upstream/Play Store app installed, uninstall it before
-  installing this fork (same package name, different signing certificate).
-- The `.gitignore` excludes `*.jks`/`*.keystore` except `app/keystore.jks`
-  (`!app/keystore.jks`), which is intentional.
+1. Environment variables:
+   - `KEYSTORE_PATH`
+   - `KEYSTORE_STORE_PASSWORD`
+   - `KEYSTORE_KEY_ALIAS`
+   - `KEYSTORE_KEY_PASSWORD`
+2. `local.properties` (gitignored):
+   - `keystore.path`
+   - `keystore.storePassword`
+   - `keystore.keyAlias`
+   - `keystore.keyPassword`
+
+If any value is missing or the keystore file does not exist, `signingConfigs.release` is left unconfigured so local/CI debug builds continue to work cleanly without exposing credentials.
+
+### Never Commit Credentials
+
+- Do **not** commit `app/keystore-v4.jks`, plaintext passwords, or `local.properties`.
+- Do **not** rotate `keystore-v4.jks` unless you explicitly intend to break overwrite-install upgrades for existing devices.
 
 ## CI/CD (GitHub Actions)
 
-- `release.yml` builds signed APKs with the committed fork key and does not use
-  signing secrets.
+`.github/workflows/release.yml` requires the following repository secrets to publish signed `v4.x` release APKs:
+
+- `KEYSTORE_V4_BASE64` — base64-encoded contents of `keystore-v4.jks`
+- `KEYSTORE_STORE_PASSWORD` — keystore password
+- `KEYSTORE_KEY_ALIAS` — key alias
+- `KEYSTORE_KEY_PASSWORD` — key password
+
+During the release job, the workflow decodes the keystore to `$RUNNER_TEMP/keystore-v4.jks`, passes the four signing environment variables to `./gradlew assembleRelease --stacktrace`, fails loudly if any secret is missing, and deletes the temporary keystore in an `if: always()` cleanup step.
 
 ## Local Development
 
-For local development, use the debug build variant which uses Android's
-default debug keystore:
+For local development, use the debug build variant (default Android debug keystore):
 
 ```bash
 ./gradlew assembleDebug
 ```
 
-Release builds work out of the box with the committed key:
+To build a signed release APK locally, provide the 4 environment variables or add the `keystore.*` entries to `local.properties`, then run:
 
 ```bash
 ./gradlew assembleRelease

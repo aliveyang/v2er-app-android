@@ -2,10 +2,7 @@
 
 A multi-site minimalist forum client for Android (supporting **V2EX** and **Linux.do / Discourse** on the `v4` branch).
 
-This repository is a security-hardened fork of the original V2er project. Fork
-APKs use the committed public signing key described in [SIGNING.md](docs/SIGNING.md).
-The `v4` build uses applicationId `me.ghui.v2er.v4` (`minSdk = 34`, `targetSdk = 36`),
-so it can be installed side-by-side with v2.x/v3.x builds.
+This repository is a security-hardened fork of the original V2er project. The `v4` build uses applicationId `me.ghui.v2er.v4` (`minSdk = 34`, `targetSdk = 36`), so it can be installed side-by-side with v2.x/v3.x builds. Release signing for `v4` uses an external, gitignored keystore (`app/keystore-v4.jks`) configured via environment variables, `local.properties`, or GitHub Secrets as described in [SIGNING.md](docs/SIGNING.md).
 
 ## Build
 
@@ -22,8 +19,7 @@ On Windows, use `gradlew.bat` instead of `./gradlew`.
 
 ## Signing
 
-Release builds on `v4` use `app/keystore-v4.jks` with the fork signing credentials configured
-in `app/build.gradle.kts`. See [SIGNING.md](docs/SIGNING.md) before publishing.
+Release builds on `v4` use an external, gitignored `app/keystore-v4.jks` supplied via environment variables (`KEYSTORE_PATH`, `KEYSTORE_STORE_PASSWORD`, `KEYSTORE_KEY_ALIAS`, `KEYSTORE_KEY_PASSWORD`), `local.properties`, or GitHub Secrets (`KEYSTORE_V4_BASE64`, `KEYSTORE_STORE_PASSWORD`, `KEYSTORE_KEY_ALIAS`, `KEYSTORE_KEY_PASSWORD`). See [SIGNING.md](docs/SIGNING.md) before publishing.
 
 ## Documentation
 

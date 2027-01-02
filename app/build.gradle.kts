@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.v2er.android.application)
     alias(libs.plugins.v2er.android.compose)
@@ -18,14 +20,38 @@ android {
         buildConfig = true
     }
 
-    signingConfigs {
-        create("release") {
-            // Committed fork signing key. Credentials are pinned here for reproducible releases.
-            storeFile = file("keystore-v4.jks")
-            storePassword = "dd71886ffc7761802f7da6e2a0e340c6ac1a67d6793bc12e"
-            keyAlias = "v2er-v4-release"
-            keyPassword = "dd71886ffc7761802f7da6e2a0e340c6ac1a67d6793bc12e"
+    val localProps = Properties().apply {
+        val localPropsFile = rootProject.file("local.properties")
+        if (localPropsFile.isFile) {
+            localPropsFile.inputStream().use(::load)
         }
+    }
+
+    fun signingValue(envKey: String, propKey: String): String? =
+        System.getenv(envKey)?.takeIf { it.isNotBlank() }
+            ?: localProps.getProperty(propKey)?.takeIf { it.isNotBlank() }
+
+    val releaseStorePath = signingValue("KEYSTORE_PATH", "keystore.path")
+    val releaseStorePassword = signingValue("KEYSTORE_STORE_PASSWORD", "keystore.storePassword")
+    val releaseKeyAlias = signingValue("KEYSTORE_KEY_ALIAS", "keystore.keyAlias")
+    val releaseKeyPassword = signingValue("KEYSTORE_KEY_PASSWORD", "keystore.keyPassword")
+    val releaseStoreFile = releaseStorePath?.let(rootProject::file)
+    val hasReleaseSigning = releaseStoreFile?.isFile == true &&
+        releaseStorePassword != null &&
+        releaseKeyAlias != null &&
+        releaseKeyPassword != null
+
+    if (hasReleaseSigning) {
+        signingConfigs {
+            create("release") {
+                storeFile = releaseStoreFile
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    } else {
+        logger.warn("Release signing config is not fully configured; release builds will remain unsigned.")
     }
 
     buildTypes {
@@ -36,7 +62,7 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
-            signingConfig = signingConfigs.getByName("release")
+            signingConfig = if (hasReleaseSigning) signingConfigs.getByName("release") else null
         }
     }
 

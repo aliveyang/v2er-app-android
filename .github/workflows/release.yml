@@ -66,11 +66,28 @@ jobs:
 
       - name: Build APK
         id: build
+        env:
+          KEYSTORE_V4_BASE64: ${{ secrets.KEYSTORE_V4_BASE64 }}
+          KEYSTORE_STORE_PASSWORD: ${{ secrets.KEYSTORE_STORE_PASSWORD }}
+          KEYSTORE_KEY_ALIAS: ${{ secrets.KEYSTORE_KEY_ALIAS }}
+          KEYSTORE_KEY_PASSWORD: ${{ secrets.KEYSTORE_KEY_PASSWORD }}
         run: |
-          echo "Building signed release APK with the fork signing key"
+          if [ -z "$KEYSTORE_V4_BASE64" ] || [ -z "$KEYSTORE_STORE_PASSWORD" ] || [ -z "$KEYSTORE_KEY_ALIAS" ] || [ -z "$KEYSTORE_KEY_PASSWORD" ]; then
+            echo "::error::Missing required signing secrets (KEYSTORE_V4_BASE64, KEYSTORE_STORE_PASSWORD, KEYSTORE_KEY_ALIAS, KEYSTORE_KEY_PASSWORD)."
+            exit 1
+          fi
+
+          export KEYSTORE_PATH="$RUNNER_TEMP/keystore-v4.jks"
+          printf '%s' "$KEYSTORE_V4_BASE64" | tr -d '\r\n ' | base64 --decode > "$KEYSTORE_PATH"
+
+          echo "Building signed release APK using CI signing secrets"
           ./gradlew assembleRelease --stacktrace
           echo "apk_dir=app/build/outputs/apk/release" >> "$GITHUB_OUTPUT"
           echo "signing_label=release-signed" >> "$GITHUB_OUTPUT"
+
+      - name: Clean up temporary keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/keystore-v4.jks"
 
       - name: Prepare release assets
         id: assets
