@@ -14,8 +14,8 @@ android {
 
     defaultConfig {
         applicationId = "me.ghui.v2er.v4"
-        versionCode = 401
-        versionName = "4.0.1"
+        versionCode = 402
+        versionName = "4.0.2"
     }
 
     val localProps = Properties().apply {

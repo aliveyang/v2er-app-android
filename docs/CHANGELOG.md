@@ -2,10 +2,15 @@
 
 All notable changes to V2er Android app will be documented in this file.
 
+## v4.0.2 (Build 402)
+1. Security: Externalized v4 release signing (`app/keystore-v4.jks` gitignored, wired CI secrets, untracked legacy `app/keystore.jks`), added SSRF / privileged-port / octal-IPv4 / private proxy-host & image cookie path/origin guard (`ImageNetworkGuard`), blocked cross-origin 307/308 POST redirects, hardened WebView URL/SSL (main-frame aware)/iframe/external-intent boundaries, and added DataStore corruption handlers.
+2. Reliability: Fixed logout/re-login race in `SiteSessionCoordinator`, `SiteCookieStore` delayed-hydration persistence & lock-scoped hydration checks, `MultiSiteDiskSnapshotCache` write-generation concurrency guard, Discourse cancellable HTTP execution / CSRF generation / path-traversal / deleted-chunk pagination / stale bookmark username / category cache isolation, V2EX reply dedupe hash / write-isolated `once` invalidation / tail-page pagination / locked-topic `once` extraction / user profile parsing, nested `<blockquote>` preservation, safe large-code clipboard copy, gallery share temp-file cleanup, and WebAuth configuration-change challenge preservation.
+3. Architecture, UX & Build: Decoupled `:site:linuxdo` from `:core:data` via `SiteDataHooks` and `:feature:settings` from `:core:network`, replaced `material-icons-extended` with curated `V2erIcons`, narrowed `compose_compiler_config.conf`, disabled accidental avatar click-to-profile on the home feed list, added stable `@SerialName` on `PageCursor` with `v4_snapshots_v3` cache upgrade, enabled Lint `abortOnError = true`, added `testAllUnit` + R8 release shrink checks in CI, and synchronized `AGENTS.md` and `PRIVACY_POLICY.md`.
+
 ## v4.0.1 (Build 401)
-1. Security: Externalized v4 release signing (`app/keystore-v4.jks` gitignored, wired CI secrets, untracked legacy `app/keystore.jks`), added SSRF & image cookie path/origin guard (`ImageNetworkGuard`), blocked cross-origin 307/308 POST redirects, hardened WebView URL/SSL/iframe/external-intent boundaries, and added DataStore corruption handlers.
-2. Reliability: Fixed logout/re-login race in `SiteSessionCoordinator`, Discourse cancellable HTTP execution / CSRF generation / path-traversal / deleted-chunk pagination / stale bookmark username / category cache isolation, V2EX reply dedupe hash / cross-topic `once` invalidation / tail-page pagination / locked-topic `once` extraction / user profile parsing, nested `<blockquote>` preservation, and configuration-change challenge preservation.
-3. Architecture & Build: Decoupled `:site:linuxdo` from `:core:data` via `SiteDataHooks` and `:feature:settings` from `:core:network`, replaced `material-icons-extended` with curated `V2erIcons`, added stable `@SerialName` on `PageCursor` with `v4_snapshots_v3` cache upgrade, enabled Lint `abortOnError = true`, added `testAllUnit` + R8 release shrink checks in CI, and synchronized `AGENTS.md` and `PRIVACY_POLICY.md`.
+1. Auth & Session: Fixed V2EX mobile login account detection, cookie sync, and auth completion flow; removed deprecated Discourse User-Api-Key browser auth flow.
+2. Discourse Hardening: Hardened CSRF refresh singleflight, Cloudflare challenge circuit breaker, and cookie flush consistency.
+3. WebView Fix: Fixed `WapBrowserScreen` layout clipping with `MATCH_PARENT` sizing and overlay progress bar.
 
 ## v4.0.0 (Build 400)
 1. Architecture: Multi-site forum framework (`me.ghui.v2er.v4`, `minSdk = 34`, `targetSdk = 36`) supporting both **V2EX** and **Linux.do (Discourse)** under a protocol-agnostic `:core:forum-api` contract, `:engine:discourse` reusable engine, and independent `:site:*` adapters.
