@@ -19,6 +19,8 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 class DiscourseHttpClientTest {
@@ -97,17 +99,22 @@ class DiscourseHttpClientTest {
         val server = MockWebServer()
         val csrfHits = AtomicInteger(0)
         val postHits = AtomicInteger(0)
+        val concurrency = 4
+        val allStalePostsArrived = CountDownLatch(concurrency)
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 return when (request.path) {
                     "/session/csrf.json" -> {
                         val n = csrfHits.incrementAndGet()
-                        Thread.sleep(50)
                         jsonResponse("""{"csrf":"fresh-$n"}""")
                     }
                     "/posts.json" -> {
                         postHits.incrementAndGet()
                         if (request.getHeader("X-CSRF-Token") == "stale-token") {
+                            allStalePostsArrived.countDown()
+                            check(allStalePostsArrived.await(5, TimeUnit.SECONDS)) {
+                                "Timed out waiting for all $concurrency stale POST requests"
+                            }
                             MockResponse()
                                 .setResponseCode(403)
                                 .setHeader("Content-Type", "application/json")
@@ -122,11 +129,12 @@ class DiscourseHttpClientTest {
         }
         server.start()
         try {
-            val client = newClient(server)
+            val now = 1_000L
+            val client = newClient(server, clock = { now })
             client.seedCsrfToken("stale-token")
 
             val results = coroutineScope {
-                (1..4).map {
+                (1..concurrency).map {
                     async(Dispatchers.IO) {
                         client.postJson("/posts.json", JsonObject(emptyMap()))
                     }
@@ -134,7 +142,7 @@ class DiscourseHttpClientTest {
             }
 
             assertEquals(1, csrfHits.get())
-            assertEquals(8, postHits.get())
+            assertEquals(concurrency * 2, postHits.get())
             assertTrue(results.all { it.contains("42") })
         } finally {
             server.shutdown()
