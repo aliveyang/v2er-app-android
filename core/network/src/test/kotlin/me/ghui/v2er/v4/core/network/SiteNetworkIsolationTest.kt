@@ -460,7 +460,7 @@ class SiteNetworkIsolationTest {
             val factory = SiteHttpClientFactory(store, userAgentProvider)
             val client = factory.clientFor(SiteId.V2EX, server.url("/").toString())
 
-            assertTrue(client.followRedirects)
+            assertFalse(client.followRedirects)
             assertFalse(client.followSslRedirects)
 
             client.newCall(

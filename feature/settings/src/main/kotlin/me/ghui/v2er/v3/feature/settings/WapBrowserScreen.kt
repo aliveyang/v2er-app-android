@@ -32,7 +32,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -67,7 +66,6 @@ fun WapBrowserScreen(
     var currentUrl by remember(url) { mutableStateOf(url) }
     var pageTitle by remember(title, url) { mutableStateOf(title?.takeIf { it.isNotBlank() } ?: url) }
     var progress by remember { mutableIntStateOf(0) }
-    var isRefreshing by remember { mutableStateOf(false) }
     var canGoBack by remember { mutableStateOf(false) }
     var menuExpanded by remember { mutableStateOf(false) }
 
@@ -194,7 +192,7 @@ fun WapBrowserScreen(
                             webViewRef = this
                             val cookieManager = CookieManager.getInstance()
                             cookieManager.setAcceptCookie(true)
-                            cookieManager.setAcceptThirdPartyCookies(this, true)
+                            cookieManager.setAcceptThirdPartyCookies(this, false)
 
                             settings.javaScriptEnabled = true
                             settings.domStorageEnabled = true
@@ -214,9 +212,6 @@ fun WapBrowserScreen(
                             webChromeClient = object : WebChromeClient() {
                                 override fun onProgressChanged(view: WebView?, newProgress: Int) {
                                     progress = newProgress
-                                    if (newProgress >= 100) {
-                                        isRefreshing = false
-                                    }
                                 }
 
                                 override fun onReceivedTitle(view: WebView?, receivedTitle: String?) {
@@ -254,7 +249,6 @@ fun WapBrowserScreen(
                                 }
 
                                 override fun onPageFinished(view: WebView?, finishedUrl: String?) {
-                                    isRefreshing = false
                                     if (!finishedUrl.isNullOrBlank()) {
                                         currentUrl = finishedUrl
                                     }
@@ -268,7 +262,6 @@ fun WapBrowserScreen(
                                     error: android.webkit.WebResourceError?,
                                 ) {
                                     if (request?.isForMainFrame == true) {
-                                        isRefreshing = false
                                         pageError = error?.description?.toString()
                                             ?.takeIf { it.isNotBlank() }
                                             ?: "网页加载失败，请检查网络连接"
@@ -297,14 +290,25 @@ fun WapBrowserScreen(
                             val targetUrl = currentUrl.ifBlank { url }
                             val initialScheme = runCatching { Uri.parse(targetUrl).scheme?.lowercase() }.getOrNull()
                             if (initialScheme == "http" || initialScheme == "https") {
+                                tag = targetUrl
                                 loadUrl(targetUrl)
                             } else {
+                                tag = targetUrl
                                 pageError = "不支持在内置浏览器中打开该链接协议"
                             }
                         }
                     },
                     update = { webView ->
                         webView.settings.isAlgorithmicDarkeningAllowed = isDarkTheme
+                        if (webView.tag != url) {
+                            val nextScheme = runCatching { Uri.parse(url).scheme?.lowercase() }.getOrNull()
+                            webView.tag = url
+                            if (nextScheme == "http" || nextScheme == "https") {
+                                webView.loadUrl(url)
+                            } else {
+                                pageError = "不支持在内置浏览器中打开该链接协议"
+                            }
+                        }
                     },
                 )
                 }

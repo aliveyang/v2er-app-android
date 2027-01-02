@@ -10,7 +10,8 @@ object SensitiveLogRedactor {
 
     private const val SENSITIVE_KEYS =
         "password|passwd|pwd|pass|code|once|token|access_token|refresh_token|" +
-            "auth|authorization|csrf|csrf_token|nonce|secret|session|api_key|apikey"
+            "auth|authorization|csrf|csrf_token|nonce|secret|session|api_key|apikey|" +
+            "cookie|_t|_forum_session|A2|cf_clearance"
 
     private val queryOrFormRegex = Regex(
         pattern = "(?i)\\b($SENSITIVE_KEYS)=([^&\\s]+)",
@@ -29,15 +30,15 @@ object SensitiveLogRedactor {
     )
 
     private val authHeaderRegex = Regex(
-        pattern = "(?i)(^|\\n)((?:Proxy-)?Authorization\\s*:\\s*)(Bearer|Client-ID|Basic)?\\s*([^\\r\\n]+)",
+        pattern = "(?i)(^|[\\r\\n]|(?<=\\s))((?:Proxy-)?Authorization\\s*:\\s*)(Bearer|Client-ID|Basic)?\\s*([^\\r\\n]+)",
     )
 
     private val apiKeyHeaderRegex = Regex(
-        pattern = "(?i)(^|\\n)((?:User-Api-Key|Api-Key|X-Api-Key|X-CSRF-Token)\\s*:\\s*)([^\\r\\n]+)",
+        pattern = "(?i)(^|[\\r\\n]|(?<=\\s))((?:User-Api-Key|Api-Key|X-Api-Key|X-CSRF-Token)\\s*:\\s*)([^\\r\\n]+)",
     )
 
     private val cookieHeaderRegex = Regex(
-        pattern = "(?i)(^|\\n)((?:Set-)?Cookie2?\\s*:\\s*)([^\\r\\n]+)",
+        pattern = "(?i)(^|[\\r\\n]|(?<=\\s))((?:Set-)?Cookie2?\\s*:\\s*)([^\\r\\n]+)",
     )
 
     private val bearerInlineRegex = Regex(

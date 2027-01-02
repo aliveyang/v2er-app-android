@@ -174,13 +174,12 @@ class SiteHttpClientFactory internal constructor(
                     effectiveProxySelector?.let { proxySelector(it) }
                     effectiveDns?.let { dns(it) }
                     addInterceptor(SessionGenerationInterceptor(siteId, sessionGeneration))
-                    if (useSiteRequestInterceptor) {
-                        addInterceptor(
-                            SiteRequestInterceptor(
-                                NetworkConfigProvider { siteNetworkConfigProvider!!.effectiveConfigFor(siteId) },
-                            ),
-                        )
+                    val redirectConfigProvider = if (useSiteRequestInterceptor) {
+                        NetworkConfigProvider { siteNetworkConfigProvider!!.effectiveConfigFor(siteId) }
+                    } else {
+                        NetworkConfigProvider { NetworkExitConfig() }
                     }
+                    addInterceptor(SiteRequestInterceptor(redirectConfigProvider))
                 }
                 .addInterceptor(userAgentInterceptor)
                 .apply { createLoggingInterceptor()?.let { addInterceptor(it) } }
@@ -189,7 +188,7 @@ class SiteHttpClientFactory internal constructor(
                 .writeTimeout(WRITE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
                 .callTimeout(CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
                 .retryOnConnectionFailure(true)
-                .followRedirects(!useSiteRequestInterceptor)
+                .followRedirects(false)
                 .followSslRedirects(false)
                 .build()
         }

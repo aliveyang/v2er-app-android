@@ -881,6 +881,7 @@ private fun FeedTabContent(
                             handledScrollToTop = scrollToTopSignal
                         }
                     }
+                    val uniqueTopics = remember(state.topics) { state.topics.distinctBy { it.id } }
                     LazyColumn(
                         state = listState,
                         modifier = Modifier
@@ -892,10 +893,10 @@ private fun FeedTabContent(
                         ),
                     ) {
                         items(
-                            count = state.topics.size,
-                            key = { index -> "${state.topics[index].id}-$index" },
+                            count = uniqueTopics.size,
+                            key = { index -> uniqueTopics[index].id },
                         ) { index ->
-                            val card = state.topics[index]
+                            val card = uniqueTopics[index]
                             TopicCardItem(
                                 card = card,
                                 isRead = card.id in state.readTopicIds,

@@ -856,6 +856,7 @@ class DiscourseForumSite(
 
         override suspend fun logout() {
             http.clearCsrfToken()
+            http.clearChallengeCooldown()
             cookieStore.clearSite(siteId)
             lastKnownUsername = null
             lastKnownUnreadCount = 0

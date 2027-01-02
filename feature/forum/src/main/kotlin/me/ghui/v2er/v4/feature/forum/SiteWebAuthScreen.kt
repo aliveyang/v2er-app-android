@@ -248,7 +248,7 @@ class SiteWebAuthViewModel internal constructor(
                     urls.forEach { targetUrl ->
                         cookieStore.syncFromWebView(siteId, targetUrl)
                     }
-                    if (hasDiscourseSessionCookie(siteId, urls)) {
+                    if (hasCoreLoginCookie(siteId, urls)) {
                         flushWebViewCookies()
                         cookieStore.flushPersistence(siteId)
                     }
@@ -536,13 +536,6 @@ class SiteWebAuthViewModel internal constructor(
             tracking.lastRefreshedHeader = currentHeader
         }
     }
-
-    private fun hasDiscourseSessionCookie(siteId: SiteId, urls: List<String>): Boolean =
-        urls.any { url ->
-            DISCOURSE_SESSION_COOKIE_NAMES.any { name ->
-                !cookieStore.cookieValue(siteId, url, name).isNullOrBlank()
-            }
-        }
 
     private fun coreLoginCookieNames(siteId: SiteId): List<String> = when (siteId) {
         SiteId.V2EX -> listOf("A2")
@@ -834,6 +827,10 @@ fun SiteWebAuthScreen(
                 modifier = Modifier.fillMaxSize(),
                 factory = { context ->
                     WebView(context).apply {
+                        layoutParams = android.view.ViewGroup.LayoutParams(
+                            android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                            android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                        )
                         configureAuthWebView(this)
                         webChromeClient = object : WebChromeClient() {
                             override fun onCreateWindow(
@@ -847,6 +844,10 @@ fun SiteWebAuthScreen(
                                 val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
                                 closePopup()
                                 val child = WebView(context).apply {
+                                    layoutParams = android.view.ViewGroup.LayoutParams(
+                                        android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                                        android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                                    )
                                     configureAuthWebView(this)
                                     webChromeClient = object : WebChromeClient() {
                                         override fun onCloseWindow(window: WebView?) {

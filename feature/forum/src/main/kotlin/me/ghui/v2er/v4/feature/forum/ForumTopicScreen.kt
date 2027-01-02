@@ -335,6 +335,7 @@ fun ForumTopicScreen(
 
                 else -> {
                     val detail = state.detail!!
+                    val uniquePosts = remember(state.posts) { state.posts.distinctBy { it.id } }
                     LazyColumn(
                         state = listState,
                         modifier = Modifier.fillMaxSize(),
@@ -358,8 +359,8 @@ fun ForumTopicScreen(
                         }
 
                         itemsIndexed(
-                            items = state.posts,
-                            key = { index, post -> "${post.id}-$index" },
+                            items = uniquePosts,
+                            key = { _, post -> post.id },
                         ) { _, post ->
                             PostItemRow(
                                 post = post,

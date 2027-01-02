@@ -22,6 +22,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.ResponseBody
 import java.io.IOException
 import java.util.Locale
 
@@ -45,6 +46,7 @@ class DiscourseHttpClient(
     private val clock: () -> Long = System::currentTimeMillis,
     private val csrfRefreshWindowMs: Long = DEFAULT_CSRF_REFRESH_WINDOW_MS,
     private val cfCircuitBreakerCooldownMs: Long = DEFAULT_CF_COOLDOWN_MS,
+    private val maxResponseBodyBytes: Long = DEFAULT_MAX_RESPONSE_BODY_BYTES,
 ) {
     private val baseUrl: String = baseUrl.trimEnd('/')
     private val baseHttpUrl: HttpUrl? = this.baseUrl.toHttpUrlOrNull()
@@ -202,7 +204,6 @@ class DiscourseHttpClient(
     fun clearCsrfToken() {
         cachedCsrf = null
         lastCsrfRefreshAtMs = -1L
-        cfCooldownUntilMs = -1L
     }
 
     /** Resets any active Cloudflare challenge circuit breaker cooldown. */
@@ -241,9 +242,12 @@ class DiscourseHttpClient(
     }
 
     /** Seeds the CSRF cache with a token obtained elsewhere (e.g. `/session/current.json`). */
-    fun seedCsrfToken(token: String?) {
+    suspend fun seedCsrfToken(token: String?) {
         if (!token.isNullOrBlank()) {
-            cachedCsrf = token
+            csrfMutex.withLock {
+                cachedCsrf = token
+                lastCsrfRefreshAtMs = clock()
+            }
         }
     }
 
@@ -325,7 +329,7 @@ class DiscourseHttpClient(
                 RawResponse(
                     code = response.code,
                     headers = response.headers.toMap(),
-                    body = response.body?.string().orEmpty(),
+                    body = readBodyWithLimit(response.body),
                     finalUrl = response.request.url.toString(),
                 )
             }
@@ -333,6 +337,19 @@ class DiscourseHttpClient(
             // 不向用户透传底层异常 message，避免泄露代理地址、凭据或内部路径。
             throw ForumError.NetworkFailure(siteId, "网络请求失败，请检查网络或代理设置", e)
         }
+    }
+
+    private fun readBodyWithLimit(body: ResponseBody?): String {
+        if (body == null) return ""
+        val declaredLength = body.contentLength()
+        if (declaredLength > maxResponseBodyBytes) {
+            throw ForumError.NetworkFailure(siteId, "响应内容过大")
+        }
+        val source = body.source()
+        if (source.request(maxResponseBodyBytes + 1) || source.buffer.size > maxResponseBodyBytes) {
+            throw ForumError.NetworkFailure(siteId, "响应内容过大")
+        }
+        return source.buffer.readUtf8()
     }
 
     private fun handleSuccess(
@@ -497,6 +514,7 @@ class DiscourseHttpClient(
     companion object {
         const val DEFAULT_CSRF_REFRESH_WINDOW_MS = 2_000L
         const val DEFAULT_CF_COOLDOWN_MS = 15_000L
+        const val DEFAULT_MAX_RESPONSE_BODY_BYTES = 16L * 1024L * 1024L
         private const val HEADER_CSRF_TOKEN = "X-CSRF-Token"
         private const val HEADER_CONTENT_TYPE = "Content-Type"
         private const val HEADER_DISCOURSE_PRESENT = "Discourse-Present"

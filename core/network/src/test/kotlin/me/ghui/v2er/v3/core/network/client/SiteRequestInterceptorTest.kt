@@ -228,4 +228,55 @@ class SiteRequestInterceptorTest {
         assertEquals("::1", addr.hostString)
         assertEquals(1080, addr.port)
     }
+
+    @Test
+    fun siteHttpClientFactory_nonMirrorClient_stripsSensitiveHeadersOnCrossOriginRedirect() {
+        val originServer = MockWebServer()
+        val targetServer = MockWebServer()
+        originServer.start()
+        targetServer.start()
+        try {
+            val targetUrl = targetServer.url("/landing")
+            originServer.enqueue(
+                MockResponse()
+                    .setResponseCode(302)
+                    .setHeader("Location", targetUrl.toString()),
+            )
+            targetServer.enqueue(MockResponse().setResponseCode(200).setBody("ok"))
+
+            val factory = SiteHttpClientFactory(
+                cookieStore = me.ghui.v2er.v4.core.network.SiteCookieStore(),
+                userAgentProvider = me.ghui.v2er.v4.core.network.SiteUserAgentProvider(),
+            )
+            val client = factory.clientFor(
+                siteId = me.ghui.v2er.v4.core.forum.SiteId("linuxdo-redirect-test"),
+                baseUrl = originServer.url("/").toString(),
+                supportsMirrorRewrite = false,
+            )
+
+            val request = Request.Builder()
+                .url(originServer.url("/start"))
+                .header("X-CSRF-Token", "secret-csrf")
+                .header("Authorization", "Bearer secret-auth")
+                .header("User-Api-Key", "secret-uak")
+                .header("Origin", originServer.url("/").toString().trimEnd('/'))
+                .header("Referer", originServer.url("/start").toString())
+                .build()
+
+            client.newCall(request).execute().use { response ->
+                assertEquals(200, response.code)
+                assertEquals("ok", response.body?.string())
+            }
+
+            val redirected = targetServer.takeRequest()
+            assertNull(redirected.getHeader("X-CSRF-Token"))
+            assertNull(redirected.getHeader("Authorization"))
+            assertNull(redirected.getHeader("User-Api-Key"))
+            assertNull(redirected.getHeader("Origin"))
+            assertNull(redirected.getHeader("Referer"))
+        } finally {
+            originServer.shutdown()
+            targetServer.shutdown()
+        }
+    }
 }

@@ -210,11 +210,92 @@ class DiscourseHttpClientTest {
         }
     }
 
+    @Test
+    fun responseBodyOverLimit_throwsNetworkFailure() = runTest {
+        val server = MockWebServer()
+        server.start()
+        try {
+            val client = newClient(server, maxResponseBodyBytes = 64L)
+            server.enqueue(jsonResponse("""{"data":"${"a".repeat(128)}"}"""))
+
+            try {
+                client.get("/latest.json")
+                fail("Expected ForumError.NetworkFailure for oversized response body")
+            } catch (_: ForumError.NetworkFailure) {
+                // expected
+            }
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun clearCsrfToken_doesNotClearChallengeCooldown() = runTest {
+        val server = MockWebServer()
+        server.start()
+        try {
+            val now = 30_000L
+            val client = newClient(server, clock = { now }, cfCooldownMs = 15_000L)
+            server.enqueue(cfChallengeResponse(403))
+
+            try {
+                client.get("/latest.json")
+                fail("Expected ForumError.ChallengeRequired")
+            } catch (_: ForumError.ChallengeRequired) {
+                // expected
+            }
+            assertEquals(1, server.requestCount)
+
+            client.clearCsrfToken()
+            try {
+                client.get("/latest.json")
+                fail("Expected cooldown to remain active after clearCsrfToken()")
+            } catch (_: ForumError.ChallengeRequired) {
+                // expected
+            }
+            assertEquals(1, server.requestCount)
+
+            client.clearChallengeCooldown()
+            server.enqueue(jsonResponse("""{"topic_list":{}}"""))
+            val body = client.get("/latest.json")
+            assertTrue(body.contains("topic_list"))
+            assertEquals(2, server.requestCount)
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun seedCsrfToken_syncsRefreshTimestampWithinWindow() = runTest {
+        val server = MockWebServer()
+        server.start()
+        try {
+            var now = 5_000L
+            val client = newClient(server, clock = { now }, csrfRefreshWindowMs = 2_000L)
+            client.seedCsrfToken("seeded-token")
+
+            // Within window, forceRefresh reuses seeded token without hitting /session/csrf.json.
+            val reused = client.ensureCsrfToken(forceRefresh = true)
+            assertEquals("seeded-token", reused)
+            assertEquals(0, server.requestCount)
+
+            // Once window elapses, forceRefresh fetches a new token.
+            now += 2_000L
+            server.enqueue(jsonResponse("""{"csrf":"fetched-after-window"}"""))
+            val refreshed = client.ensureCsrfToken(forceRefresh = true)
+            assertEquals("fetched-after-window", refreshed)
+            assertEquals(1, server.requestCount)
+        } finally {
+            server.shutdown()
+        }
+    }
+
     private fun newClient(
         server: MockWebServer,
         clock: () -> Long = System::currentTimeMillis,
         csrfRefreshWindowMs: Long = DiscourseHttpClient.DEFAULT_CSRF_REFRESH_WINDOW_MS,
         cfCooldownMs: Long = DiscourseHttpClient.DEFAULT_CF_COOLDOWN_MS,
+        maxResponseBodyBytes: Long = DiscourseHttpClient.DEFAULT_MAX_RESPONSE_BODY_BYTES,
     ): DiscourseHttpClient = DiscourseHttpClient(
         siteId = testSiteId,
         baseUrl = server.url("/").toString().trimEnd('/'),
@@ -223,6 +304,7 @@ class DiscourseHttpClientTest {
         clock = clock,
         csrfRefreshWindowMs = csrfRefreshWindowMs,
         cfCircuitBreakerCooldownMs = cfCooldownMs,
+        maxResponseBodyBytes = maxResponseBodyBytes,
     )
 
     private fun jsonResponse(body: String): MockResponse =
